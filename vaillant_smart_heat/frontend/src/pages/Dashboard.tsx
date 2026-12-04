@@ -699,7 +699,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       </span>
                     ) : (
                       <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                        权重 {pct}%
+                        {pct === 0 ? '仅参考 0%' : `权重 ${pct}%`}
                       </span>
                     )}
                   </div>
@@ -739,8 +739,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       style={{ width: `${Math.min(100, Math.max(4, pct))}%` }}
                     />
                   </div>
-                  <div className="mt-1.5 truncate text-[10px] text-slate-500" title={room.temp_entity}>
-                    {room.temp_entity}
+                  <div
+                    className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400"
+                    title={room.temp_entity}
+                  >
+                    <span>
+                      {room.stale
+                        ? '传感器离线'
+                        : room.open_window
+                        ? '疑开窗 · 暂不计入权重'
+                        : room.spike_rejected
+                        ? '异常跳变 · 已隔离'
+                        : room.simulated
+                        ? '离线曲线模拟中'
+                        : pct === 0
+                        ? '仅作面板参考 · 不参与控温'
+                        : '在线 · 参与加权控温'}
+                    </span>
                   </div>
                 </div>
               );
