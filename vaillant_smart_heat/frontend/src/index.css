@@ -38,13 +38,19 @@ html.pwa-standalone .safe-top {
 
 @media (display-mode: standalone) and (min-width: 600px) {
   .safe-top {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 0.5rem), 2.75rem);
+    padding-top: max(calc(env(safe-area-inset-top, 0px) + 0.5rem), 2.5rem);
+  }
+  .header-safe-x {
+    padding-right: max(6.5rem, calc(env(safe-area-inset-right, 0px) + 6rem));
   }
 }
 
 @media (min-width: 600px) {
   html.pwa-standalone .safe-top {
-    padding-top: max(calc(env(safe-area-inset-top, 0px) + 0.5rem), 2.75rem);
+    padding-top: max(calc(env(safe-area-inset-top, 0px) + 0.5rem), 2.5rem);
+  }
+  html.pwa-standalone .header-safe-x {
+    padding-right: max(6.5rem, calc(env(safe-area-inset-right, 0px) + 6rem));
   }
 }
 

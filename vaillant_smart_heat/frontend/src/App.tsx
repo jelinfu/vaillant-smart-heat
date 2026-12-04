@@ -153,7 +153,7 @@ export function App() {
     <div className="min-h-screen bg-slate-950 pb-24 text-slate-100 lg:pb-6">
       {/* Top Bar */}
       <header className="safe-top sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-md">
-        <div className="safe-x mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+        <div className="safe-x header-safe-x mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 shadow-lg shadow-amber-500/20 sm:h-10 sm:w-10">
               <Flame className="h-5 w-5 text-slate-950" />
@@ -162,7 +162,7 @@ export function App() {
               <h1 className="truncate text-sm font-bold tracking-wide text-white sm:text-base">
                 威能智能供暖 <span className="hidden font-normal text-amber-400 sm:inline">SmartHeat</span>
                 <span className="ml-1.5 rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
-                  V1.3
+                  V1.3.1
                 </span>
               </h1>
               <div className="flex items-center gap-2 text-[11px] text-slate-400">
