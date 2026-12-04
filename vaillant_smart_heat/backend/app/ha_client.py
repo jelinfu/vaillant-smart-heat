@@ -1,0 +1,652 @@
+"""Home Assistant REST/WebSocket client and realistic physics DemoSimulator."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+import logging
+import math
+import os
+import random
+import socket
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
+
+import aiohttp
+
+from .models import HAConfig
+
+logger = logging.getLogger("smartheat.ha_client")
+
+
+def is_supervisor_env() -> bool:
+    """Detect whether running inside Home Assistant OS Supervisor."""
+    return bool(os.environ.get("SUPERVISOR_TOKEN"))
+
+
+def preferred_socket_family(url: str) -> int:
+    """Prefer IPv4 for mDNS/hostnames to avoid unreachable IPv6 ULA routes on macOS/VMs."""
+    host = (urlparse(url).hostname or "").strip()
+    return socket.AF_INET6 if ":" in host else socket.AF_INET
+
+
+class DemoSimulator:
+    """Physics-based virtual home with Vaillant boiler and Xiaomi/Aqara sensors."""
+
+    def __init__(self) -> None:
+        self.rng = random.Random(42)
+        self.flow_setpoint = 44.0
+        self.heating_curve = 1.15
+        self.climate_target = 21.0
+        self.hvac_mode = "heat"
+        self.dhw_mode = "on"
+        self.dhw_setpoint = 42.0
+        self.burning = True
+        self.flow_temp = 43.2
+        self.return_temp = 35.8
+        self.pressure_bar = 1.6
+        self.room_temps: Dict[str, float] = {
+            "sensor.xiaomi_living_room_temperature": 20.6,
+            "sensor.aqara_master_bedroom_temperature": 20.1,
+            "sensor.aqara_study_temperature": 20.5,
+            "sensor.xiaomi_guest_bedroom_temperature": 19.6,
+        }
+        self.room_humidities: Dict[str, float] = {
+            "sensor.xiaomi_living_room_humidity": 44.2,
+            "sensor.aqara_master_bedroom_humidity": 47.0,
+            "sensor.aqara_study_humidity": 42.8,
+            "sensor.xiaomi_guest_bedroom_humidity": 46.1,
+        }
+        self.last_step = datetime.now(timezone.utc)
+
+    def _outdoor_temps(self, now: datetime) -> Dict[str, float]:
+        local_hour = now.astimezone().hour + now.astimezone().minute / 60.0
+        t_out = 4.2 + 3.6 * math.sin((local_hour - 9.0) * math.pi / 12.0)
+        t_2h = 4.2 + 3.6 * math.sin((local_hour - 7.0) * math.pi / 12.0)
+        return {"now": round(t_out, 2), "2h": round(t_2h, 2)}
+
+    def step(self, dt_seconds: float = 30.0) -> None:
+        """Advance virtual home thermal state."""
+        now = datetime.now(timezone.utc)
+        dt_h = max(0.001, dt_seconds / 3600.0)
+        temps = self._outdoor_temps(now)
+        t_out = temps["now"]
+
+        # Simple thermostat + flow temperature coupled behavior
+        living_t = self.room_temps["sensor.xiaomi_living_room_temperature"]
+        if self.hvac_mode == "off":
+            self.burning = False
+        else:
+            # If user/controller lowered climate target significantly below thermostat reading
+            if self.climate_target < living_t - 0.5:
+                self.burning = False
+            elif self.climate_target >= living_t - 0.1 and self.flow_setpoint >= 34.0:
+                self.burning = True
+
+        target_flow = self.flow_setpoint if self.burning else max(living_t + 1.5, 25.0)
+        alpha = min(1.0, dt_seconds / 90.0)
+        self.flow_temp += (target_flow - self.flow_temp) * alpha
+        self.return_temp = self.flow_temp - (7.2 if self.burning else 1.2)
+
+        # Room thermal dynamics (different heat loss & radiator weights per room)
+        room_params = {
+            "sensor.xiaomi_living_room_temperature": (0.044, 0.029),
+            "sensor.aqara_master_bedroom_temperature": (0.039, 0.027),
+            "sensor.aqara_study_temperature": (0.046, 0.031),
+            "sensor.xiaomi_guest_bedroom_temperature": (0.025, 0.026),
+        }
+        for eid, (gain_k, loss_u) in room_params.items():
+            t_r = self.room_temps[eid]
+            heat_in = gain_k * max(0.0, self.flow_temp - t_r) if self.burning else 0.008 * max(0.0, self.flow_temp - t_r)
+            loss = loss_u * (t_r - t_out)
+            noise = self.rng.uniform(-0.006, 0.006)
+            self.room_temps[eid] = round(t_r + (heat_in - loss) * dt_h + noise, 2)
+
+        self.last_step = now
+
+    async def test_connection(self) -> Dict[str, Any]:
+        return {"ok": True, "message": "本地演示模拟引擎运行正常", "ha_version": "Demo-2026.1"}
+
+    async def get_states(self) -> List[Dict[str, Any]]:
+        now = datetime.now(timezone.utc)
+        temps = self._outdoor_temps(now)
+        forecast_list = []
+        for h in range(1, 5):
+            ft = now + timedelta(hours=h)
+            lh = ft.astimezone().hour + ft.astimezone().minute / 60.0
+            f_val = 4.2 + 3.6 * math.sin((lh - 9.0) * math.pi / 12.0)
+            forecast_list.append(
+                {"datetime": ft.isoformat(), "temperature": round(f_val, 1), "condition": "cloudy"}
+            )
+
+        states: List[Dict[str, Any]] = [
+            {
+                "entity_id": "climate.vaillant_home_heating",
+                "state": self.hvac_mode,
+                "attributes": {
+                    "friendly_name": "威能锅炉采暖温控",
+                    "current_temperature": self.room_temps["sensor.xiaomi_living_room_temperature"],
+                    "temperature": round(self.climate_target, 1),
+                    "min_temp": 12.0,
+                    "max_temp": 30.0,
+                    "hvac_action": "heating" if self.burning else "idle",
+                    "hvac_modes": ["heat", "auto", "off"],
+                },
+            },
+            {
+                "entity_id": "number.vaillant_flow_temperature_setpoint",
+                "state": str(round(self.flow_setpoint, 1)),
+                "attributes": {
+                    "friendly_name": "威能采暖目标出水温度",
+                    "unit_of_measurement": "°C",
+                    "min": 30.0,
+                    "max": 70.0,
+                    "step": 0.5,
+                },
+            },
+            {
+                "entity_id": "number.vaillant_heating_curve",
+                "state": str(round(self.heating_curve, 2)),
+                "attributes": {
+                    "friendly_name": "威能气候补偿曲线斜率",
+                    "min": 0.2,
+                    "max": 3.0,
+                    "step": 0.05,
+                },
+            },
+            {
+                "entity_id": "sensor.vaillant_flow_temperature",
+                "state": str(round(self.flow_temp, 1)),
+                "attributes": {
+                    "friendly_name": "威能锅炉实时出水温度",
+                    "unit_of_measurement": "°C",
+                    "device_class": "temperature",
+                },
+            },
+            {
+                "entity_id": "sensor.vaillant_return_temperature",
+                "state": str(round(self.return_temp, 1)),
+                "attributes": {
+                    "friendly_name": "威能锅炉实时回水温度",
+                    "unit_of_measurement": "°C",
+                    "device_class": "temperature",
+                },
+            },
+            {
+                "entity_id": "binary_sensor.vaillant_burner_flame",
+                "state": "on" if self.burning else "off",
+                "attributes": {
+                    "friendly_name": "威能锅炉燃烧火焰状态",
+                    "device_class": "heat",
+                },
+            },
+            {
+                "entity_id": "sensor.vaillant_water_pressure",
+                "state": str(self.pressure_bar),
+                "attributes": {
+                    "friendly_name": "威能系统水压",
+                    "unit_of_measurement": "bar",
+                    "device_class": "pressure",
+                },
+            },
+            {
+                "entity_id": "binary_sensor.vaillant_boiler_need_refill_water",
+                "state": "off",
+                "attributes": {
+                    "friendly_name": "威能锅炉需要加水",
+                    "device_class": "problem",
+                },
+            },
+            {
+                "entity_id": "sensor.vaillant_gas_today_kwh",
+                "state": "64.8",
+                "attributes": {
+                    "friendly_name": "威能采暖今日燃气消耗",
+                    "unit_of_measurement": "kWh",
+                    "device_class": "energy",
+                },
+            },
+            {
+                "entity_id": "sensor.vaillant_gas_yesterday_kwh",
+                "state": "118.4",
+                "attributes": {
+                    "friendly_name": "威能采暖昨日燃气消耗",
+                    "unit_of_measurement": "kWh",
+                    "device_class": "energy",
+                },
+            },
+            {
+                "entity_id": "sensor.vaillant_gas_monthly_kwh",
+                "state": "1842.0",
+                "attributes": {
+                    "friendly_name": "威能采暖本月燃气消耗",
+                    "unit_of_measurement": "kWh",
+                    "device_class": "energy",
+                },
+            },
+            {
+                "entity_id": "sensor.vaillant_central_heating_gas_consumption_yearly_raw",
+                "state": "12480.0",
+                "attributes": {
+                    "friendly_name": "威能采暖本年燃气消耗",
+                    "unit_of_measurement": "kWh",
+                    "device_class": "energy",
+                },
+            },
+            {
+                "entity_id": "sensor.vaillant_domestic_hot_water_gas_consumption_today_raw",
+                "state": "12.0",
+                "attributes": {
+                    "friendly_name": "威能热水今日燃气消耗",
+                    "unit_of_measurement": "kWh",
+                    "device_class": "energy",
+                },
+            },
+            {
+                "entity_id": "sensor.vaillant_domestic_hot_water_gas_consumption_yesterday_raw",
+                "state": "15.0",
+                "attributes": {
+                    "friendly_name": "威能热水昨日燃气消耗",
+                    "unit_of_measurement": "kWh",
+                    "device_class": "energy",
+                },
+            },
+            {
+                "entity_id": "sensor.vaillant_domestic_hot_water_gas_consumption_monthly_raw",
+                "state": "360.0",
+                "attributes": {
+                    "friendly_name": "威能热水本月燃气消耗",
+                    "unit_of_measurement": "kWh",
+                    "device_class": "energy",
+                },
+            },
+            {
+                "entity_id": "sensor.vaillant_domestic_hot_water_gas_consumption_yearly_raw",
+                "state": "2840.0",
+                "attributes": {
+                    "friendly_name": "威能热水本年燃气消耗",
+                    "unit_of_measurement": "kWh",
+                    "device_class": "energy",
+                },
+            },
+            {
+                "entity_id": "sensor.vaillant_pump_status",
+                "state": "1" if self.burning else "0",
+                "attributes": {"friendly_name": "威能水泵状态"},
+            },
+            {
+                "entity_id": "sensor.vaillant_fan_status",
+                "state": "1" if self.burning else "0",
+                "attributes": {"friendly_name": "威能风机状态"},
+            },
+            {
+                "entity_id": "sensor.vaillant_fan_speed",
+                "state": "2400" if self.burning else "0",
+                "attributes": {"friendly_name": "威能风机转速"},
+            },
+            {
+                "entity_id": "sensor.vaillant_ebus_status",
+                "state": "1",
+                "attributes": {"friendly_name": "威能 eBUS 状态"},
+            },
+            {
+                "entity_id": "sensor.vaillant_wi_fi_rssi",
+                "state": "-52",
+                "attributes": {
+                    "friendly_name": "威能 Wi-Fi 信号强度",
+                    "unit_of_measurement": "dBm",
+                    "device_class": "signal_strength",
+                },
+            },
+            {
+                "entity_id": "water_heater.vaillant_demo_water_heater",
+                "state": self.dhw_mode,
+                "attributes": {
+                    "friendly_name": "生活热水温度控制",
+                    "min_temp": 35.0,
+                    "max_temp": 65.0,
+                    "operation_list": ["on", "off"],
+                    "current_temperature": round(self.flow_temp, 1),
+                    "temperature": round(self.dhw_setpoint, 1),
+                },
+            },
+            {
+                "entity_id": "sensor.vaillant_outdoor_temperature",
+                "state": str(temps["now"]),
+                "attributes": {
+                    "friendly_name": "威能室外温度探头",
+                    "unit_of_measurement": "°C",
+                    "device_class": "temperature",
+                },
+            },
+            {
+                "entity_id": "weather.home",
+                "state": "cloudy",
+                "attributes": {
+                    "friendly_name": "家庭天气预报",
+                    "temperature": temps["now"],
+                    "forecast": forecast_list,
+                },
+            },
+        ]
+
+        room_labels = {
+            "living_room": "客厅小米温湿度计",
+            "master_bedroom": "主卧 Aqara 温湿度计",
+            "study": "书房 Aqara 温湿度计",
+            "guest_bedroom": "次卧小米温湿度计",
+        }
+        for key, label in room_labels.items():
+            prefix = "xiaomi" if "living" in key or "guest" in key else "aqara"
+            t_eid = f"sensor.{prefix}_{key}_temperature"
+            h_eid = f"sensor.{prefix}_{key}_humidity"
+            states.append(
+                {
+                    "entity_id": t_eid,
+                    "state": str(self.room_temps[t_eid]),
+                    "attributes": {
+                        "friendly_name": f"{label}温度",
+                        "unit_of_measurement": "°C",
+                        "device_class": "temperature",
+                        "battery_level": 88,
+                    },
+                }
+            )
+            states.append(
+                {
+                    "entity_id": h_eid,
+                    "state": str(self.room_humidities[h_eid]),
+                    "attributes": {
+                        "friendly_name": f"{label}湿度",
+                        "unit_of_measurement": "%",
+                        "device_class": "humidity",
+                    },
+                }
+            )
+        return states
+
+    async def get_weather_forecast(self, weather_entity: str) -> Optional[float]:
+        temps = self._outdoor_temps(datetime.now(timezone.utc))
+        return temps["2h"]
+
+    async def call_service(self, domain: str, service: str, data: Dict[str, Any]) -> bool:
+        entity_id = data.get("entity_id")
+        if domain == "number" and service == "set_value":
+            val = float(data["value"])
+            if entity_id == "number.vaillant_flow_temperature_setpoint":
+                self.flow_setpoint = val
+            elif entity_id == "number.vaillant_heating_curve":
+                self.heating_curve = val
+            return True
+        if domain == "climate" and service == "set_temperature":
+            if "temperature" in data:
+                self.climate_target = float(data["temperature"])
+            if "hvac_mode" in data:
+                self.hvac_mode = str(data["hvac_mode"])
+            return True
+        if domain == "climate" and service == "set_hvac_mode":
+            self.hvac_mode = str(data.get("hvac_mode", "heat"))
+            return True
+        if domain == "water_heater":
+            if service == "set_operation_mode" and "operation_mode" in data:
+                self.dhw_mode = str(data["operation_mode"])
+            elif service == "set_temperature" and "temperature" in data:
+                self.dhw_setpoint = float(data["temperature"])
+                if "operation_mode" in data:
+                    self.dhw_mode = str(data["operation_mode"])
+            return True
+        return True
+
+
+class HAClient:
+    """Home Assistant REST + WebSocket client with Supervisor fallback."""
+
+    def __init__(self, config: HAConfig) -> None:
+        self.config = config
+        self.demo = DemoSimulator()
+        self._state_cache: Dict[str, Dict[str, Any]] = {}
+        self._ws_task: Optional[asyncio.Task] = None
+        self._ws_connected = False
+        self._stop_event = asyncio.Event()
+
+    def update_config(self, config: HAConfig) -> None:
+        self.config = config
+
+    def _effective_base_and_token(self) -> Dict[str, str]:
+        sup_token = os.environ.get("SUPERVISOR_TOKEN")
+        if sup_token:
+            return {"url": "http://supervisor/core", "token": sup_token}
+        url = self.config.ha_url.strip().rstrip("/")
+        return {"url": url, "token": self.config.ha_token.strip()}
+
+    @staticmethod
+    def _build_ws_url(base_url: str) -> str:
+        clean = base_url.strip().rstrip("/")
+        ws_base = clean.replace("https://", "wss://").replace("http://", "ws://")
+        if clean == "http://supervisor/core":
+            return f"{ws_base}/websocket"
+        return f"{ws_base}/api/websocket"
+
+    def _headers(self, token: str) -> Dict[str, str]:
+        return {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        }
+
+    @staticmethod
+    def _make_connector(url: str) -> aiohttp.TCPConnector:
+        return aiohttp.TCPConnector(family=preferred_socket_family(url))
+
+    async def test_connection(self) -> Dict[str, Any]:
+        if self.config.connection_mode == "demo":
+            return await self.demo.test_connection()
+        creds = self._effective_base_and_token()
+        if not creds["url"] or not creds["token"]:
+            return {"ok": False, "message": "请填写 Home Assistant 地址和长期访问令牌（Token）"}
+        timeout = aiohttp.ClientTimeout(total=8)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout, connector=self._make_connector(creds["url"])) as session:
+                async with session.get(f"{creds['url']}/api/", headers=self._headers(creds["token"])) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        return {
+                            "ok": True,
+                            "message": f"已成功连接 Home Assistant（{data.get('message', 'API running')}）",
+                        }
+                    if resp.status == 401:
+                        return {"ok": False, "message": "Token 鉴权失败（401），请检查长期访问令牌是否有效"}
+                    text = await resp.text()
+                    return {"ok": False, "message": f"HA 返回异常状态 {resp.status}: {text[:120]}"}
+        except Exception as exc:
+            return {"ok": False, "message": f"连接失败: {exc}"}
+
+    async def get_states(self) -> List[Dict[str, Any]]:
+        if self.config.connection_mode == "demo":
+            self.demo.step(5.0)
+            states = await self.demo.get_states()
+            self._state_cache = {s["entity_id"]: s for s in states}
+            return states
+
+        creds = self._effective_base_and_token()
+        timeout = aiohttp.ClientTimeout(total=10)
+        for attempt in range(2):
+            try:
+                async with aiohttp.ClientSession(timeout=timeout, connector=self._make_connector(creds["url"])) as session:
+                    async with session.get(f"{creds['url']}/api/states", headers=self._headers(creds["token"])) as resp:
+                        resp.raise_for_status()
+                        states = await resp.json()
+                        self._state_cache = {s["entity_id"]: s for s in states}
+                        return states
+            except (aiohttp.ClientError, OSError):
+                if attempt == 0:
+                    await asyncio.sleep(0.5)
+                    continue
+                raise
+        return []
+
+    def get_cached_states_map(self) -> Dict[str, Dict[str, Any]]:
+        return dict(self._state_cache)
+
+    async def get_weather_forecast(self, weather_entity: str) -> Optional[float]:
+        if not weather_entity:
+            return None
+        if self.config.connection_mode == "demo":
+            return await self.demo.get_weather_forecast(weather_entity)
+
+        creds = self._effective_base_and_token()
+        timeout = aiohttp.ClientTimeout(total=8)
+        # Try HA >= 2024.3 weather.get_forecasts?return_response first
+        try:
+            async with aiohttp.ClientSession(timeout=timeout, connector=self._make_connector(creds["url"])) as session:
+                url = f"{creds['url']}/api/services/weather/get_forecasts?return_response"
+                payload = {"entity_id": weather_entity, "type": "hourly"}
+                async with session.post(url, headers=self._headers(creds["token"]), json=payload) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        resp_map = data.get("service_response", data)
+                        entity_data = resp_map.get(weather_entity, {})
+                        forecast = entity_data.get("forecast", [])
+                        if forecast:
+                            idx = min(1, len(forecast) - 1)
+                            temp = forecast[idx].get("temperature")
+                            if temp is not None:
+                                return float(temp)
+        except Exception as exc:
+            logger.debug("weather.get_forecasts failed, trying attribute fallback: %s", exc)
+
+        # Fallback to legacy state attributes.forecast
+        state = self._state_cache.get(weather_entity)
+        if state:
+            fc = state.get("attributes", {}).get("forecast")
+            if isinstance(fc, list) and fc:
+                idx = min(1, len(fc) - 1)
+                temp = fc[idx].get("temperature")
+                if temp is not None:
+                    return float(temp)
+        return None
+
+    async def call_service(self, domain: str, service: str, data: Dict[str, Any]) -> bool:
+        if self.config.connection_mode == "demo":
+            return await self.demo.call_service(domain, service, data)
+
+        creds = self._effective_base_and_token()
+        timeout = aiohttp.ClientTimeout(total=10)
+        url = f"{creds['url']}/api/services/{domain}/{service}"
+        for attempt in range(2):
+            try:
+                async with aiohttp.ClientSession(timeout=timeout, connector=self._make_connector(creds["url"])) as session:
+                    async with session.post(url, headers=self._headers(creds["token"]), json=data) as resp:
+                        if resp.status >= 400:
+                            body = await resp.text()
+                            raise RuntimeError(f"HA service {domain}.{service} failed ({resp.status}): {body[:200]}")
+                        return True
+            except (aiohttp.ClientError, OSError):
+                if attempt == 0:
+                    await asyncio.sleep(0.5)
+                    continue
+                raise
+        return True
+
+    async def list_notify_services(self) -> List[str]:
+        """Discover available Home Assistant notify.* services (prioritizing mobile_app)."""
+        if self.config.connection_mode == "demo":
+            return ["notify.mobile_app_demo_iphone", "notify.persistent_notification"]
+
+        creds = self._effective_base_and_token()
+        if not creds["url"] or not creds["token"]:
+            return []
+        timeout = aiohttp.ClientTimeout(total=8)
+        async with aiohttp.ClientSession(timeout=timeout, connector=self._make_connector(creds["url"])) as session:
+            async with session.get(f"{creds['url']}/api/services", headers=self._headers(creds["token"])) as resp:
+                resp.raise_for_status()
+                items = await resp.json()
+        raw_names: List[str] = []
+        for item in items:
+            if item.get("domain") == "notify":
+                raw_names = list((item.get("services") or {}).keys())
+                break
+        # Prioritize mobile_app_*, exclude generic notify.notify unless nothing else
+        services = [f"notify.{n}" for n in raw_names if n not in ("send_message",)]
+        services.sort(
+            key=lambda s: (
+                0 if "mobile_app_" in s else (1 if "persistent_notification" in s else 2),
+                s,
+            )
+        )
+        return services
+
+    async def send_notification(self, notify_service: str, title: str, message: str) -> bool:
+        """Send a push notification via the configured Home Assistant notify service."""
+        target = (notify_service or "").strip()
+        if not target:
+            return False
+        if "." in target:
+            domain, service = target.split(".", 1)
+        else:
+            domain, service = "notify", target
+        return await self.call_service(domain, service, {"title": title, "message": message})
+
+    def start_ws_listener(self) -> None:
+        """Start background WebSocket state_changed subscription."""
+        if self._ws_task is None or self._ws_task.done():
+            self._stop_event.clear()
+            self._ws_task = asyncio.create_task(self._ws_loop())
+
+    async def stop_ws_listener(self) -> None:
+        self._stop_event.set()
+        if self._ws_task and not self._ws_task.done():
+            self._ws_task.cancel()
+            try:
+                await self._ws_task
+            except asyncio.CancelledError:
+                pass
+
+    async def _ws_loop(self) -> None:
+        backoff = 3
+        while not self._stop_event.is_set():
+            if self.config.connection_mode != "ha":
+                self._ws_connected = False
+                await asyncio.sleep(5)
+                continue
+            creds = self._effective_base_and_token()
+            if not creds["url"] or not creds["token"]:
+                await asyncio.sleep(5)
+                continue
+
+            ws_url = self._build_ws_url(creds["url"])
+            try:
+                async with aiohttp.ClientSession(connector=self._make_connector(creds["url"])) as session:
+                    async with session.ws_connect(ws_url, heartbeat=30) as ws:
+                        msg = await ws.receive_json()
+                        if msg.get("type") == "auth_required":
+                            await ws.send_json({"type": "auth", "access_token": creds["token"]})
+                            auth_resp = await ws.receive_json()
+                            if auth_resp.get("type") != "auth_ok":
+                                logger.warning("HA WebSocket auth failed: %s", auth_resp)
+                                await asyncio.sleep(15)
+                                continue
+
+                        self._ws_connected = True
+                        backoff = 3
+                        await ws.send_json({"id": 1, "type": "subscribe_events", "event_type": "state_changed"})
+                        async for ws_msg in ws:
+                            if self._stop_event.is_set():
+                                break
+                            if ws_msg.type == aiohttp.WSMsgType.TEXT:
+                                payload = ws_msg.json()
+                                if payload.get("type") == "event":
+                                    event_data = payload.get("event", {}).get("data", {})
+                                    new_state = event_data.get("new_state")
+                                    if new_state and "entity_id" in new_state:
+                                        self._state_cache[new_state["entity_id"]] = new_state
+                            elif ws_msg.type in (aiohttp.WSMsgType.ERROR, aiohttp.WSMsgType.CLOSED):
+                                break
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug("HA WebSocket disconnected (%s), retrying in %ss", exc, backoff)
+            finally:
+                self._ws_connected = False
+
+            await asyncio.sleep(backoff)
+            backoff = min(60, backoff * 2)

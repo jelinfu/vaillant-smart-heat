@@ -1,0 +1,297 @@
+export type DriverModeChoice = 'auto' | 'flow_temp' | 'heating_curve' | 'setpoint_offset';
+export type ResolvedDriverMode = 'flow_temp' | 'heating_curve' | 'setpoint_offset';
+export type ConnectionMode = 'demo' | 'ha';
+export type ControlMode = 'shadow' | 'active';
+
+export interface HAConfig {
+  connection_mode: ConnectionMode;
+  ha_url: string;
+  ha_token: string;
+  control_mode: ControlMode;
+  notify_enabled?: boolean;
+  notify_service?: string;
+}
+
+export interface RoomSensorConfig {
+  id: string;
+  name: string;
+  temp_entity: string;
+  humidity_entity?: string | null;
+  battery_entity?: string | null;
+  default_weight: number;
+  enabled: boolean;
+}
+
+export interface EntityBinding {
+  climate_entity?: string | null;
+  flow_temp_number?: string | null;
+  heating_curve_number?: string | null;
+  flow_temp_sensor?: string | null;
+  return_temp_sensor?: string | null;
+  flame_sensor?: string | null;
+  pressure_sensor?: string | null;
+  outdoor_temp_sensor?: string | null;
+  weather_entity?: string | null;
+  gas_today_sensor?: string | null;
+  gas_yesterday_sensor?: string | null;
+  gas_monthly_sensor?: string | null;
+  boiler_refill_sensor?: string | null;
+  water_heater_entity?: string | null;
+  driver_mode: DriverModeChoice;
+  rooms: RoomSensorConfig[];
+}
+
+export interface ScheduleBlock {
+  id: string;
+  name: string;
+  days: number[];
+  start_time: string;
+  end_time: string;
+  target_temp: number;
+  room_weights: Record<string, number>;
+  preheat_enabled?: boolean;
+  max_preheat_minutes?: number;
+  ramp_down_minutes?: number;
+  early_coast_minutes?: number;
+}
+
+export interface ControllerParams {
+  kp: number;
+  ki: number;
+  kd: number;
+  curve_slope: number;
+  curve_intercept: number;
+  forecast_weight: number;
+  min_flow_temp: number;
+  standby_flow_temp?: number;
+  max_flow_temp: number;
+  hysteresis_c: number;
+  command_min_interval_sec: number;
+  open_window_drop_c: number;
+  open_window_window_min: number;
+  max_step_jump_c?: number;
+  trv_rise_rate_alert_c_per_min: number;
+  estimated_warmup_rate_c_per_h?: number;
+  retention_days?: number;
+  sensor_stale_minutes?: number;
+  gas_calibration_factor?: number;
+  dhw_gas_calibration_factor?: number;
+  auto_apply_learning?: boolean;
+}
+
+export interface ManualOverride {
+  active: boolean;
+  target_temp: number;
+  expires_at?: string | null;
+  reason: string;
+}
+
+export interface AppConfig {
+  ha: HAConfig;
+  entities: EntityBinding;
+  schedules: ScheduleBlock[];
+  params: ControllerParams;
+  override: ManualOverride;
+}
+
+export interface RoomReading {
+  id: string;
+  name: string;
+  temp_entity: string;
+  humidity_entity?: string | null;
+  temperature?: number | null;
+  humidity?: number | null;
+  battery_pct?: number | null;
+  raw_weight: number;
+  effective_weight: number;
+  open_window: boolean;
+  stale: boolean;
+  simulated?: boolean;
+  spike_rejected?: boolean;
+}
+
+export interface GuardStatus {
+  state: 'idle' | 'burning' | 'deadband_hold';
+  burning: boolean;
+  lock_remaining_sec: number;
+  cycles_last_hour: number;
+  command_throttled: boolean;
+  command_cooldown_sec: number;
+  trv_choking_alert: boolean;
+  trv_alert_message?: string | null;
+  reason: string;
+}
+
+export interface ControllerBreakdown {
+  active_driver_mode: ResolvedDriverMode;
+  feedforward_flow_temp: number;
+  p_term: number;
+  i_term: number;
+  d_term: number;
+  desired_flow_temp: number;
+  recommended_command_value: number;
+  recommended_command_unit: string;
+  recommended_service: string;
+  recommended_entity?: string | null;
+  trend_prediction_30m: number;
+  effective_outdoor_temp: number;
+}
+
+export interface BoilerStatus {
+  burning: boolean;
+  dhw_active?: boolean;
+  modulation_pct?: number | null;
+  flow_temp?: number | null;
+  return_temp?: number | null;
+  pressure_bar?: number | null;
+  need_refill_water?: boolean;
+  gas_today_kwh?: number | null;
+  gas_yesterday_kwh?: number | null;
+  gas_monthly_kwh?: number | null;
+  gas_raw_yesterday_kwh?: number | null;
+  gas_calibration_factor?: number;
+  climate_current_temp?: number | null;
+  climate_target_temp?: number | null;
+  climate_hvac_action?: string | null;
+  flow_setpoint?: number | null;
+  heating_curve?: number | null;
+  pump_running?: boolean | null;
+  fan_running?: boolean | null;
+  fan_speed?: number | null;
+  ebus_ok?: boolean | null;
+  wifi_rssi?: number | null;
+  boiler_faults?: string[];
+  gateway_faults?: string[];
+  water_heater_entity?: string | null;
+  dhw_mode?: string | null;
+  dhw_setpoint?: number | null;
+  dhw_min_temp?: number;
+  dhw_max_temp?: number;
+  gas_yearly_kwh?: number | null;
+  dhw_gas_today_kwh?: number | null;
+  dhw_gas_yesterday_kwh?: number | null;
+  dhw_gas_monthly_kwh?: number | null;
+  dhw_gas_yearly_kwh?: number | null;
+  dhw_gas_calibration_factor?: number;
+}
+
+export interface ControlSnapshot {
+  timestamp: string;
+  connection_mode: ConnectionMode;
+  connection_ok: boolean;
+  connection_message: string;
+  control_mode: ControlMode;
+  supervisor_detected: boolean;
+  active_schedule_name: string;
+  schedule_phase?: 'steady' | 'preheat' | 'ramp_down' | 'early_coast' | 'override';
+  schedule_phase_detail?: string;
+  manual_override: ManualOverride;
+  weighted_temp?: number | null;
+  target_temp: number;
+  indoor_slope_c_per_h: number;
+  outdoor_temp?: number | null;
+  forecast_temp_2h?: number | null;
+  rooms: RoomReading[];
+  boiler: BoilerStatus;
+  controller: ControllerBreakdown;
+  guard: GuardStatus;
+  last_applied_output?: number | null;
+  last_applied_at?: string | null;
+  sensor_fallback_active?: boolean;
+  sensor_fallback_message?: string;
+}
+
+export interface EntityCandidate {
+  entity_id: string;
+  friendly_name: string;
+  state: string;
+  unit?: string | null;
+  device_class?: string | null;
+  min_value?: number | null;
+  max_value?: number | null;
+  step?: number | null;
+  score: number;
+}
+
+export interface DiscoveredRoomCandidate {
+  id: string;
+  name: string;
+  temp_entity: string;
+  humidity_entity?: string | null;
+  battery_entity?: string | null;
+  current_temp?: number | null;
+  current_humidity?: number | null;
+  battery_pct?: number | null;
+}
+
+export interface DiscoveredEntities {
+  total_states: number;
+  resolved_driver_mode: ResolvedDriverMode;
+  driver_mode_reason: string;
+  climates: EntityCandidate[];
+  flow_temp_numbers: EntityCandidate[];
+  heating_curve_numbers: EntityCandidate[];
+  flow_temp_sensors: EntityCandidate[];
+  return_temp_sensors: EntityCandidate[];
+  flame_sensors: EntityCandidate[];
+  pressure_sensors: EntityCandidate[];
+  outdoor_temp_sensors: EntityCandidate[];
+  weather_entities: EntityCandidate[];
+  gas_today_sensors?: EntityCandidate[];
+  gas_yesterday_sensors?: EntityCandidate[];
+  gas_monthly_sensors?: EntityCandidate[];
+  boiler_refill_sensors?: EntityCandidate[];
+  room_temp_sensors: EntityCandidate[];
+  room_humidity_sensors: EntityCandidate[];
+  suggested_binding: EntityBinding;
+  suggested_rooms: DiscoveredRoomCandidate[];
+}
+
+export interface TelemetryPoint {
+  id: number;
+  ts: string;
+  outdoor_temp: number | null;
+  forecast_temp_2h: number | null;
+  weighted_temp: number | null;
+  target_temp: number | null;
+  indoor_slope_c_per_h: number | null;
+  flow_temp: number | null;
+  return_temp: number | null;
+  boiler_burning: boolean;
+  active_driver_mode: string;
+  recommended_output: number | null;
+  applied_output: number | null;
+  control_mode: string;
+  room_temps: Record<string, number | null>;
+  guard_reason: string;
+  gas_today_kwh?: number | null;
+}
+
+export interface ControlActionLog {
+  id: number;
+  ts: string;
+  mode: string;
+  driver_mode: string;
+  entity_id: string | null;
+  service: string;
+  payload: Record<string, unknown>;
+  applied: boolean;
+  reason: string;
+}
+
+export interface LearningSnapshot {
+  id: number;
+  ts: string;
+  rmse: number;
+  max_overshoot: number;
+  cycles_per_hour: number;
+  comfort_score: number;
+  efficiency_score: number;
+  estimated_loss_u: number;
+  estimated_heat_gain: number;
+  old_params: Record<string, number>;
+  new_params: Record<string, number>;
+  summary: string;
+  applied: boolean;
+  status?: 'pending' | 'applied' | 'dismissed' | 'rolled_back' | 'no_change';
+}

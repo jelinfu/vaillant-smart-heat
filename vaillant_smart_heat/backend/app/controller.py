@@ -1,0 +1,213 @@
+"""Dual-loop indoor/outdoor predictive heating controller for Vaillant boilers."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, Optional, Tuple
+
+from .models import (
+    BoilerStatus,
+    ControllerBreakdown,
+    ControllerParams,
+    EntityBinding,
+    ResolvedDriverMode,
+)
+
+
+def is_flow_temp_climate_attrs(climate_attrs: Optional[Dict[str, Any]]) -> bool:
+    """Return True when a climate entity directly sets boiler flow water temperature (e.g. 30..75°C)."""
+    if not climate_attrs:
+        return False
+    try:
+        max_t = float(climate_attrs.get("max_temp"))
+    except (TypeError, ValueError):
+        return False
+    try:
+        min_t = float(climate_attrs.get("min_temp")) if climate_attrs.get("min_temp") is not None else 20.0
+    except (TypeError, ValueError):
+        min_t = 20.0
+    return max_t >= 55.0 and min_t >= 20.0
+
+
+class DualLoopController:
+    """Outdoor climate feedforward + weighted indoor PID + thermal slope damping."""
+
+    def __init__(self) -> None:
+        self._integral: float = 0.0
+
+    def reset_integral(self) -> None:
+        self._integral = 0.0
+
+    @staticmethod
+    def resolve_driver_mode(
+        entities: EntityBinding,
+        climate_attrs: Optional[Dict[str, Any]] = None,
+    ) -> ResolvedDriverMode:
+        if entities.driver_mode != "auto":
+            return entities.driver_mode
+        if entities.flow_temp_number:
+            return "flow_temp"
+        if entities.climate_entity and is_flow_temp_climate_attrs(climate_attrs):
+            return "flow_temp"
+        if entities.heating_curve_number and entities.climate_entity:
+            return "heating_curve"
+        return "setpoint_offset"
+
+    def compute(
+        self,
+        weighted_temp: Optional[float],
+        target_temp: float,
+        indoor_slope_c_per_h: float,
+        outdoor_temp: Optional[float],
+        forecast_temp_2h: Optional[float],
+        params: ControllerParams,
+        entities: EntityBinding,
+        boiler: BoilerStatus,
+        climate_attrs: Optional[Dict[str, Any]] = None,
+        dt_seconds: float = 30.0,
+        allow_integral: bool = True,
+        schedule_phase: str = "steady",
+    ) -> Tuple[ControllerBreakdown, Dict[str, Any]]:
+        """Compute desired flow temperature and driver-specific HA service payload."""
+        t_out = outdoor_temp if outdoor_temp is not None else 5.0
+        t_fc = forecast_temp_2h if forecast_temp_2h is not None else t_out
+        w_f = params.forecast_weight
+        t_out_eff = (1.0 - w_f) * t_out + w_f * t_fc
+
+        # Outdoor feedforward baseline calibrated for radiator systems
+        feedforward = params.curve_intercept + params.curve_slope * max(0.0, target_temp - t_out_eff) * 1.45
+
+        t_in = weighted_temp if weighted_temp is not None else (boiler.climate_current_temp or target_temp)
+        error = target_temp - t_in
+        is_coasting = schedule_phase in ("early_coast", "ramp_down")
+
+        # Anti-windup integral update with equilibrium bleed near target
+        dt_h = dt_seconds / 3600.0
+        if is_coasting and self._integral > 0.0:
+            self._integral = 0.0
+        if allow_integral:
+            if error > 0.6 and not is_coasting:
+                # Freeze integral accumulation during large-deficit warm-up (handled by boost_term)
+                pass
+            elif self._integral > 0.0 and error <= 0.12 and indoor_slope_c_per_h > 0.05 and not is_coasting:
+                # Room reached target and is still warming: smoothly bleed excess integral
+                bleed = min(self._integral, (0.6 + indoor_slope_c_per_h * 1.5) * dt_h)
+                self._integral -= bleed
+            else:
+                self._integral += error * dt_h
+            self._integral = max(-3.5, min(4.2, self._integral))
+
+        # Large-deficit radiator boost: accelerate warm-up when room is far below target (>0.6°C)
+        boost_term = min(14.0, (error - 0.6) * 7.5) if (error > 0.6 and not is_coasting) else 0.0
+        p_term = params.kp * error + boost_term
+        i_term = params.ki * self._integral * 6.0
+        # Ignore apparent negative slope during bedtime weight transitions to prevent heating boosts
+        eff_slope = max(0.0, indoor_slope_c_per_h) if is_coasting else indoor_slope_c_per_h
+        # Derivative damping opposes rapid temperature rise when approaching target;
+        # attenuate positive-slope braking during large-deficit warm-up so boiler won't cut out early
+        if eff_slope > 0.0 and error > 0.5:
+            d_scale = max(0.2, 1.0 - ((error - 0.5) / 0.7) * 0.8)
+        else:
+            d_scale = 1.0
+        d_term = params.kd * eff_slope * d_scale
+
+        raw_flow = feedforward + p_term + i_term - d_term
+        desired_flow = max(params.min_flow_temp, min(params.max_flow_temp, raw_flow))
+
+        # Thermodynamic 30-minute forward prediction combining measured slope + RC expectation
+        if error > -params.hysteresis_c:
+            eff_flow = boiler.flow_temp if (boiler.burning and boiler.flow_temp) else desired_flow
+            raw_thermal_slope = 0.042 * max(0.0, eff_flow - t_in) - 0.028 * max(0.0, t_in - t_out_eff)
+            if not boiler.burning:
+                raw_thermal_slope *= 0.7
+            raw_thermal_slope = max(-1.5, min(params.estimated_warmup_rate_c_per_h * 1.3, raw_thermal_slope))
+        else:
+            raw_thermal_slope = -0.028 * max(0.0, t_in - t_out_eff)
+
+        if abs(indoor_slope_c_per_h) >= 0.05:
+            pred_slope = 0.55 * indoor_slope_c_per_h + 0.45 * raw_thermal_slope
+        else:
+            pred_slope = raw_thermal_slope
+
+        trend_30m = round(t_in + pred_slope * 0.5, 2)
+        if error > -params.hysteresis_c and t_in < target_temp:
+            trend_30m = min(round(target_temp + 0.4, 2), trend_30m)
+
+        driver_mode = self.resolve_driver_mode(entities, climate_attrs)
+        service_domain = "climate"
+        service_name = "set_temperature"
+        target_entity = entities.climate_entity
+        cmd_value = target_temp
+        cmd_unit = "°C"
+        payload: Dict[str, Any] = {}
+
+        if driver_mode == "flow_temp" and entities.flow_temp_number:
+            service_domain = "number"
+            service_name = "set_value"
+            target_entity = entities.flow_temp_number
+            cmd_value = round(desired_flow * 2.0) / 2.0
+            cmd_unit = "°C 出水"
+            payload = {"entity_id": target_entity, "value": cmd_value}
+
+        elif driver_mode == "flow_temp" and entities.climate_entity:
+            # Vaillant Plus / familyCONNECT exposes boiler flow temperature via climate.set_temperature
+            min_t = float((climate_attrs or {}).get("min_temp", 30.0))
+            max_t = float((climate_attrs or {}).get("max_temp", 75.0))
+            step = float((climate_attrs or {}).get("target_temp_step", 0.5) or 0.5)
+            clamped = max(min_t, min(max_t, desired_flow))
+            cmd_value = round(round(clamped / step) * step, 1)
+            service_domain = "climate"
+            service_name = "set_temperature"
+            target_entity = entities.climate_entity
+            cmd_unit = "°C 采暖出水"
+            payload = {"entity_id": target_entity, "temperature": cmd_value}
+
+        elif driver_mode == "heating_curve" and entities.heating_curve_number:
+            # Map desired flow adjustment into heating curve slope adjustment (bounded 0.4..2.8)
+            base_flow = max(1.0, feedforward)
+            ratio = desired_flow / base_flow
+            curve_val = max(0.4, min(2.8, round(params.curve_slope * ratio, 2)))
+            service_domain = "number"
+            service_name = "set_value"
+            target_entity = entities.heating_curve_number
+            cmd_value = curve_val
+            cmd_unit = "曲线斜率"
+            payload = {"entity_id": target_entity, "value": cmd_value}
+
+        else:
+            # Mode C: Virtual setpoint offset relative to Vaillant's own panel sensor
+            driver_mode = "setpoint_offset"
+            panel_temp = boiler.climate_current_temp if boiler.climate_current_temp is not None else t_in
+            flow_span = max(1.0, params.max_flow_temp - params.min_flow_temp)
+            heat_demand_bias = ((desired_flow - feedforward) / flow_span) * 3.0
+            raw_setpoint = panel_temp + error + heat_demand_bias
+            min_t = float((climate_attrs or {}).get("min_temp", 12.0))
+            max_t = float((climate_attrs or {}).get("max_temp", 30.0))
+            cmd_value = round(max(min_t, min(max_t, raw_setpoint)) * 2.0) / 2.0
+            cmd_unit = "°C 虚拟设定"
+            service_domain = "climate"
+            service_name = "set_temperature"
+            target_entity = entities.climate_entity
+            payload = {"entity_id": target_entity, "temperature": cmd_value}
+
+        breakdown = ControllerBreakdown(
+            active_driver_mode=driver_mode,
+            feedforward_flow_temp=round(feedforward, 1),
+            p_term=round(p_term, 2),
+            i_term=round(i_term, 2),
+            d_term=round(d_term, 2),
+            desired_flow_temp=round(desired_flow, 1),
+            recommended_command_value=round(cmd_value, 2),
+            recommended_command_unit=cmd_unit,
+            recommended_service=f"{service_domain}.{service_name}",
+            recommended_entity=target_entity,
+            trend_prediction_30m=trend_30m,
+            effective_outdoor_temp=round(t_out_eff, 1),
+        )
+        command_spec = {
+            "domain": service_domain,
+            "service": service_name,
+            "entity_id": target_entity,
+            "payload": payload,
+            "value": cmd_value,
+        }
+        return breakdown, command_spec

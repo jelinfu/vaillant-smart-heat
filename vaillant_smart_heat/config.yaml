@@ -1,0 +1,27 @@
+name: "威能智能供暖 SmartHeat"
+description: "Home Assistant 威能锅炉全屋多传感器双闭环趋势预测供暖控制系统（适配暖气片与机械温控阀）"
+version: "1.2.0"
+slug: "vaillant_smart_heat"
+url: "https://github.com/jelinfu/vaillant-smart-heat"
+image: "ghcr.io/jelinfu/vaillant-smart-heat-{arch}"
+init: false
+startup: application
+boot: auto
+map:
+  - share:rw
+arch:
+  - aarch64
+  - amd64
+ingress: true
+ingress_port: 8099
+panel_icon: "mdi:radiator"
+panel_title: "威能智能供暖"
+homeassistant_api: true
+ports:
+  8099/tcp: 8099
+ports_description:
+  8099/tcp: "SmartHeat Web 控制台端口（Ingress 内嵌时可留空）"
+options:
+  log_level: "info"
+schema:
+  log_level: "list(debug|info|warning|error)"

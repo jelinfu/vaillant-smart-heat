@@ -1,0 +1,297 @@
+"""Anti-short-cycling guard and mechanical TRV choking detector."""
+
+from __future__ import annotations
+
+from collections import deque
+from datetime import datetime, timedelta
+from typing import Any, Deque, Dict, Optional, Tuple
+
+from .models import ControllerBreakdown, ControllerParams, GuardStatus
+
+
+class AntiShortCycleGuard:
+    """Protects radiator boilers against frequent ignition cycles and API flooding."""
+
+    def __init__(self) -> None:
+        self._last_burning: Optional[bool] = None
+        self._state_changed_at: Optional[datetime] = None
+        self._ignition_timestamps: Deque[datetime] = deque(maxlen=60)
+        self._flow_history: Deque[Tuple[datetime, float]] = deque(maxlen=40)
+        self._last_command_at: Optional[datetime] = None
+        self._last_command_value: Optional[float] = None
+        self._last_burn_ended_at: Optional[datetime] = None
+        self._last_command_deadband: Optional[bool] = None
+        self._forced_hold_state: Optional[bool] = None  # True=keep heat, False=keep off
+        self._in_deadband_hold: bool = False
+
+    @property
+    def in_deadband_hold(self) -> bool:
+        return self._in_deadband_hold
+
+    @staticmethod
+    def _set_flow_payload(cmd: Dict[str, Any], value: float) -> None:
+        cmd["value"] = value
+        if cmd.get("domain") == "climate":
+            cmd["payload"] = {"entity_id": cmd["entity_id"], "temperature": value}
+        else:
+            cmd["payload"] = {"entity_id": cmd["entity_id"], "value": value}
+
+    def reset_command_cooldown(self) -> None:
+        """Clear gateway command throttle so mode switch dispatches immediately."""
+        self._last_command_at = None
+        self._last_command_value = None
+        self._last_command_deadband = None
+
+    def evaluate(
+        self,
+        now: datetime,
+        weighted_temp: Optional[float],
+        target_temp: float,
+        boiler_burning: bool,
+        flow_temp: Optional[float],
+        breakdown: ControllerBreakdown,
+        command_spec: Dict[str, Any],
+        params: ControllerParams,
+        schedule_phase: str = "steady",
+        boiler_min_flow_temp: Optional[float] = None,
+        coast_floor_temp: Optional[float] = None,
+        dhw_active: bool = False,
+        current_gateway_target: Optional[float] = None,
+        boiler_in_s08: bool = False,
+        boiler_burn_status_code: Optional[int] = None,
+    ) -> Tuple[GuardStatus, bool, Dict[str, Any]]:
+        """Decide whether to emit a gateway command and report safety/TRV diagnostics."""
+        # Track actual CH boiler flame transitions (exclude DHW domestic hot water ignitions)
+        ch_burning = bool(boiler_burning and not dhw_active)
+        if self._last_burning is None:
+            self._last_burning = ch_burning
+            self._state_changed_at = now if ch_burning else None
+        elif ch_burning != self._last_burning:
+            if ch_burning:
+                self._ignition_timestamps.append(now)
+            else:
+                self._last_burn_ended_at = now
+            self._last_burning = ch_burning
+            self._state_changed_at = now
+
+        # Prune ignition counts older than 1h
+        one_hour_ago = now - timedelta(hours=1)
+        while self._ignition_timestamps and self._ignition_timestamps[0] < one_hour_ago:
+            self._ignition_timestamps.popleft()
+        cycles_last_hour = len(self._ignition_timestamps)
+
+        # Track flow temperature climb rate for mechanical TRV choking detection
+        trv_alert = False
+        trv_msg: Optional[str] = None
+        burn_elapsed_sec = (
+            int((now - self._state_changed_at).total_seconds())
+            if (ch_burning and self._state_changed_at)
+            else 0
+        )
+        if flow_temp is not None and not dhw_active:
+            self._flow_history.append((now, flow_temp))
+            recent = [(ts, f) for ts, f in self._flow_history if ts >= now - timedelta(minutes=3)]
+            if (
+                len(recent) >= 2
+                and ch_burning
+                and burn_elapsed_sec >= 180
+                and flow_temp > breakdown.desired_flow_temp + 3.0
+            ):
+                dt_min = max(0.2, (recent[-1][0] - recent[0][0]).total_seconds() / 60.0)
+                rise_rate = (recent[-1][1] - recent[0][1]) / dt_min
+                if rise_rate >= params.trv_rise_rate_alert_c_per_min and (
+                    weighted_temp is not None and weighted_temp < target_temp - 0.3
+                ):
+                    trv_alert = True
+                    trv_msg = (
+                        f"检测到水温冲过设定值且骤升（+{rise_rate:.1f}°C/min）但室内偏冷，疑似暖气片机械温控阀"
+                        "（TRV）开度过小导致回水憋热停机，建议将主要房间阀门拧至 5 档全开。"
+                    )
+
+        if not trv_alert and cycles_last_hour >= 5 and (
+            weighted_temp is not None and weighted_temp < target_temp - 0.3
+        ):
+            trv_alert = True
+            trv_msg = (
+                f"过去 1 小时锅炉点火达 {cycles_last_hour} 次且室温未达标，疑似暖气片水路循环不畅或"
+                "机械温控阀关小导致频繁启停。"
+            )
+
+        # Desired heating demand with stateful hysteresis (unaffected by transient Vaillant S.08 pauses)
+        t_in = weighted_temp if weighted_temp is not None else target_temp
+        floor_t = coast_floor_temp if coast_floor_temp is not None else target_temp
+        if schedule_phase in ("early_coast", "ramp_down"):
+            if t_in >= target_temp + 0.1 or (t_in >= floor_t + 0.15 and t_in >= target_temp - 0.5):
+                self._in_deadband_hold = True
+            elif t_in <= floor_t - 0.1 or t_in <= target_temp - 0.55:
+                self._in_deadband_hold = False
+        else:
+            wake_margin = min(0.15, params.hysteresis_c)
+            if t_in >= target_temp + params.hysteresis_c:
+                self._in_deadband_hold = True
+            elif t_in <= target_temp - wake_margin:
+                self._in_deadband_hold = False
+            elif self._last_command_at is None and not self._in_deadband_hold:
+                if (
+                    current_gateway_target is not None
+                    and current_gateway_target <= params.standby_flow_temp + 0.5
+                    and t_in > target_temp - wake_margin
+                ) or (t_in >= target_temp + 0.1 and not ch_burning):
+                    self._in_deadband_hold = True
+
+        want_heat = not self._in_deadband_hold
+        lock_remaining = 0
+        guard_state = "burning" if ch_burning else "idle"
+        reason = "双闭环预测稳态运行中"
+        final_command = dict(command_spec)
+
+        if not want_heat:
+            guard_state = "deadband_hold"
+            if breakdown.active_driver_mode == "flow_temp":
+                hw_min = boiler_min_flow_temp if boiler_min_flow_temp is not None else 20.0
+                standby_val = round(
+                    max(hw_min, min(params.standby_flow_temp, params.min_flow_temp)) * 2.0
+                ) / 2.0
+                self._set_flow_payload(final_command, standby_val)
+                if schedule_phase in ("early_coast", "ramp_down"):
+                    reason = (
+                        f"睡前滑行降温中（当前 {t_in:.1f}°C，夜间目标 {floor_t:.1f}°C），"
+                        f"下发待机水温 {standby_val:.1f}°C 静默省气"
+                    )
+                else:
+                    reason = (
+                        f"当前室温 {t_in:.1f}°C 已进入死区上限（目标 {target_temp:.1f}°C），"
+                        f"下发待机水温 {standby_val:.1f}°C 静默保温"
+                    )
+            elif breakdown.active_driver_mode == "setpoint_offset":
+                hold_sp = round(max(12.0, (t_in - 1.0)), 1)
+                final_command["payload"] = {"entity_id": final_command["entity_id"], "temperature": hold_sp}
+                final_command["value"] = hold_sp
+                reason = f"当前室温 {t_in:.1f}°C 已进入死区上限（目标 {target_temp:.1f}°C），维持低负荷保温"
+            else:
+                reason = f"当前室温 {t_in:.1f}°C 已进入死区上限（目标 {target_temp:.1f}°C），维持低负荷保温"
+
+        # Command throttle / deduplication
+        throttled = False
+        cooldown = 0
+        should_send = True
+        new_val = float(final_command.get("value", 0.0))
+        ref_val = (
+            current_gateway_target
+            if current_gateway_target is not None
+            else (self._last_command_value if self._last_command_value is not None else new_val)
+        )
+
+        if not final_command.get("entity_id"):
+            should_send = False
+            reason = "尚未绑定威能可写控制实体"
+        # 1) Never disturb an active CH combustion cycle under any circumstance
+        elif ch_burning:
+            throttled = True
+            cooldown = 0
+            should_send = False
+            if self._in_deadband_hold:
+                reason = f"锅炉采暖燃烧中，本周期完全不干扰；熄火后将自动切至待机水温 {new_val:.1f}°C"
+            else:
+                reason = f"锅炉采暖燃烧中（当前设定 {ref_val:.1f}°C），本周期完全不干扰"
+        elif self._last_command_at is not None:
+            since_cmd = int((now - self._last_command_at).total_seconds())
+            effective_delta = abs(new_val - ref_val)
+            is_upward = new_val > ref_val + 0.01
+            is_downward = new_val < ref_val - 0.01
+            mode_switch = (
+                self._last_command_deadband is not None
+                and self._last_command_deadband != self._in_deadband_hold
+            )
+            post_burn_lock_sec = max(900, params.command_min_interval_sec * 3)
+            since_burn_end = (
+                int((now - self._last_burn_ended_at).total_seconds())
+                if self._last_burn_ended_at is not None
+                else None
+            )
+            is_hw_anti_cycle = (boiler_burn_status_code in (7, 8)) or boiler_in_s08
+            is_hw_idle_no_demand = boiler_burn_status_code == 0
+
+            # 2) Within ±2.0°C of current gateway/applied setpoint -> treat as close enough, no adjustment
+            if not mode_switch and effective_delta < 2.0:
+                throttled = True
+                cooldown = 0
+                should_send = False
+            # 3A) Vaillant S.00 (pure idle / no heating demand): no anti-short-cycling delay
+            elif is_hw_idle_no_demand:
+                if mode_switch or (effective_delta >= 2.0 and since_cmd >= 60):
+                    should_send = True
+                else:
+                    throttled = True
+                    cooldown = max(0, 60 - since_cmd)
+                    should_send = False
+            # 3B) Vaillant S.07 (pump overrun) / S.08 (d.02 anti-short-cycling lockout)
+            elif is_hw_anti_cycle:
+                if self._in_deadband_hold or is_downward:
+                    should_send = True
+                elif boiler_burn_status_code == 7:
+                    throttled = True
+                    cooldown = post_burn_lock_sec
+                    lock_remaining = cooldown
+                    should_send = False
+                    reason = "威能熄火水泵后循环（S.07），暂缓上调水温以防打断防短循环"
+                elif since_burn_end is not None and since_burn_end < post_burn_lock_sec:
+                    throttled = True
+                    cooldown = post_burn_lock_sec - since_burn_end
+                    lock_remaining = cooldown
+                    should_send = False
+                    reason = f"威能防短循环期间（S.08，剩 {max(1, (cooldown + 59) // 60)} 分钟），暂缓上调水温以防打破停机间隔"
+                elif since_burn_end is None and since_cmd < post_burn_lock_sec:
+                    throttled = True
+                    cooldown = post_burn_lock_sec - since_cmd
+                    lock_remaining = cooldown
+                    should_send = False
+                    reason = f"威能防短循环期间（S.08，剩 {max(1, (cooldown + 59) // 60)} 分钟），暂缓上调水温以防打破停机间隔"
+                else:
+                    should_send = True
+            # 3C) No hardware burn_status_code (Demo / other gateways): fallback quiet window
+            elif boiler_burn_status_code is None:
+                if (
+                    is_upward
+                    and not mode_switch
+                    and since_burn_end is not None
+                    and since_burn_end < post_burn_lock_sec
+                    and effective_delta < 4.0
+                ):
+                    throttled = True
+                    cooldown = post_burn_lock_sec - since_burn_end
+                    lock_remaining = cooldown
+                    should_send = False
+                    reason = f"防短循环冷却期（剩 {max(1, (cooldown + 59) // 60)} 分钟），暂缓上调水温以防打破停机间隔"
+                elif mode_switch or (effective_delta >= 2.0 and since_cmd >= params.command_min_interval_sec):
+                    should_send = True
+                else:
+                    throttled = True
+                    cooldown = max(0, params.command_min_interval_sec - since_cmd)
+                    should_send = False
+            # 3D) Other non-burning transitional states (e.g. S.02 / S.05)
+            else:
+                if mode_switch or (effective_delta >= 2.0 and since_cmd >= params.command_min_interval_sec):
+                    should_send = True
+                else:
+                    throttled = True
+                    cooldown = max(0, params.command_min_interval_sec - since_cmd)
+                    should_send = False
+
+        status = GuardStatus(
+            state=guard_state,  # type: ignore[arg-type]
+            burning=ch_burning,
+            lock_remaining_sec=lock_remaining,
+            cycles_last_hour=cycles_last_hour,
+            command_throttled=throttled,
+            command_cooldown_sec=cooldown,
+            trv_choking_alert=trv_alert,
+            trv_alert_message=trv_msg,
+            reason=reason,
+        )
+        return status, should_send, final_command
+
+    def mark_command_sent(self, now: datetime, value: float) -> None:
+        self._last_command_at = now
+        self._last_command_value = value
+        self._last_command_deadband = self._in_deadband_hold

@@ -1,0 +1,111 @@
+name: Build and Publish HA Add-on
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "vaillant_smart_heat/**"
+      - ".github/workflows/build.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install backend dependencies and run pytest
+        working-directory: vaillant_smart_heat/backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m pytest
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Build frontend
+        working-directory: vaillant_smart_heat/frontend
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ha_arch: aarch64
+            platform: linux/arm64
+          - ha_arch: amd64
+            platform: linux/amd64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract version and lowercase owner
+        id: meta
+        run: |
+          VERSION=$(python3 -c '
+          import re
+          with open("vaillant_smart_heat/config.yaml", "r", encoding="utf-8") as f:
+              for line in f:
+                  m = re.match(r"^\s*version:\s*[\"\x27]?([^\"\x27\s#]+)", line)
+                  if m:
+                      print(m.group(1))
+                      break
+          ')
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push add-on image (${{ matrix.ha_arch }})
+        uses: docker/build-push-action@v6
+        with:
+          context: ./vaillant_smart_heat
+          file: ./vaillant_smart_heat/Dockerfile
+          platforms: ${{ matrix.platform }}
+          push: true
+          provenance: false
+          sbom: false
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.owner }}/vaillant-smart-heat-${{ matrix.ha_arch }}:${{ steps.meta.outputs.version }}
+            ghcr.io/${{ steps.meta.outputs.owner }}/vaillant-smart-heat-${{ matrix.ha_arch }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.title=Vaillant SmartHeat
+            org.opencontainers.image.description=Home Assistant Vaillant SmartHeat Add-on
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+            io.hass.type=addon
+            io.hass.arch=${{ matrix.ha_arch }}
+            io.hass.version=${{ steps.meta.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

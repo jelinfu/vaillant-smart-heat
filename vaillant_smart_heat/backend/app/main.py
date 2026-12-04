@@ -1,0 +1,85 @@
+"""FastAPI entrypoint serving API + built React SPA for Vaillant SmartHeat."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+import os
+from pathlib import Path
+from typing import AsyncIterator, Optional
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from .api.routes import router as api_router
+from .database import Database
+from .engine import HeatingEngine
+
+
+def _resolve_frontend_dist() -> Path:
+    env_dist = os.environ.get("SMARTHEAT_FRONTEND_DIST")
+    if env_dist:
+        return Path(env_dist)
+    return Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+
+
+def create_app(db_path: Optional[Path] = None, start_background: bool = True) -> FastAPI:
+    """Application factory supporting both runtime server and pytest."""
+    db = Database(db_path=db_path)
+    engine = HeatingEngine(db=db, loop_interval_sec=30)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.db = db
+        app.state.engine = engine
+        if start_background:
+            await engine.start()
+        try:
+            yield
+        finally:
+            if start_background:
+                await engine.stop()
+
+    app = FastAPI(
+        title="Vaillant SmartHeat",
+        description="Home Assistant 威能锅炉智能供暖全栈控制系统",
+        version="1.2.0",
+        lifespan=lifespan,
+    )
+    app.state.db = db
+    app.state.engine = engine
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.include_router(api_router)
+
+    dist_dir = _resolve_frontend_dist()
+    assets_dir = dist_dir / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str) -> FileResponse:
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API endpoint not found")
+        index_file = dist_dir / "index.html"
+        if not index_file.exists():
+            raise HTTPException(
+                status_code=404,
+                detail="前端尚未构建，请先运行 cd frontend && npm run build",
+            )
+        target = dist_dir / full_path
+        if full_path and target.is_file():
+            return FileResponse(str(target))
+        return FileResponse(str(index_file))
+
+    return app
+
+
+app = create_app()

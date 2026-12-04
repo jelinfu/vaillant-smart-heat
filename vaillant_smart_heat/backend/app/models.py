@@ -1,0 +1,330 @@
+"""Pydantic data models for Vaillant SmartHeat."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, Field
+
+
+DriverModeChoice = Literal["auto", "flow_temp", "heating_curve", "setpoint_offset"]
+ResolvedDriverMode = Literal["flow_temp", "heating_curve", "setpoint_offset"]
+ConnectionMode = Literal["demo", "ha"]
+ControlMode = Literal["shadow", "active"]
+
+
+class HAConfig(BaseModel):
+    """Home Assistant connection and control safety configuration."""
+
+    connection_mode: ConnectionMode = "demo"
+    ha_url: str = "http://homeassistant.local:8123"
+    ha_token: str = ""
+    control_mode: ControlMode = "shadow"
+    notify_enabled: bool = True
+    notify_service: str = ""
+
+
+class RoomSensorConfig(BaseModel):
+    """Room temperature/humidity sensor binding and default weighting."""
+
+    id: str
+    name: str
+    temp_entity: str
+    humidity_entity: Optional[str] = None
+    battery_entity: Optional[str] = None
+    default_weight: float = Field(default=1.0, ge=0.0, le=10.0)
+    enabled: bool = True
+
+
+class EntityBinding(BaseModel):
+    """Entity mapping for Vaillant boiler, outdoor weather, and room sensors."""
+
+    climate_entity: Optional[str] = None
+    flow_temp_number: Optional[str] = None
+    heating_curve_number: Optional[str] = None
+    flow_temp_sensor: Optional[str] = None
+    return_temp_sensor: Optional[str] = None
+    flame_sensor: Optional[str] = None
+    pressure_sensor: Optional[str] = None
+    outdoor_temp_sensor: Optional[str] = None
+    weather_entity: Optional[str] = None
+    gas_today_sensor: Optional[str] = None
+    gas_yesterday_sensor: Optional[str] = None
+    gas_monthly_sensor: Optional[str] = None
+    boiler_refill_sensor: Optional[str] = None
+    water_heater_entity: Optional[str] = None
+    driver_mode: DriverModeChoice = "auto"
+    rooms: List[RoomSensorConfig] = Field(default_factory=list)
+
+
+class ScheduleBlock(BaseModel):
+    """Time-of-day heating schedule and per-room weights."""
+
+    id: str
+    name: str
+    days: List[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4, 5, 6])
+    start_time: str = "08:00"
+    end_time: str = "22:00"
+    target_temp: float = Field(default=21.0, ge=12.0, le=28.0)
+    room_weights: Dict[str, float] = Field(default_factory=dict)
+    preheat_enabled: bool = False
+    max_preheat_minutes: int = Field(default=120, ge=0, le=240)
+    ramp_down_minutes: int = Field(default=0, ge=0, le=240)
+    early_coast_minutes: int = Field(default=25, ge=0, le=90)
+
+
+class ControllerParams(BaseModel):
+    """Dual-loop controller, anti-short-cycling, and protection parameters."""
+
+    kp: float = Field(default=3.2, ge=0.1, le=20.0)
+    ki: float = Field(default=0.45, ge=0.0, le=5.0)
+    kd: float = Field(default=2.8, ge=0.0, le=20.0)
+    curve_slope: float = Field(default=1.15, ge=0.2, le=4.0)
+    curve_intercept: float = Field(default=24.0, ge=10.0, le=45.0)
+    forecast_weight: float = Field(default=0.35, ge=0.0, le=1.0)
+    min_flow_temp: float = Field(default=34.0, ge=25.0, le=55.0)
+    standby_flow_temp: float = Field(default=30.0, ge=20.0, le=45.0)
+    max_flow_temp: float = Field(default=62.0, ge=40.0, le=80.0)
+    hysteresis_c: float = Field(default=0.3, ge=0.05, le=2.0)
+    command_min_interval_sec: int = Field(default=300, ge=30, le=1800)
+    open_window_drop_c: float = Field(default=1.5, ge=0.4, le=5.0)
+    open_window_window_min: int = Field(default=10, ge=3, le=30)
+    max_step_jump_c: float = Field(default=1.5, ge=0.5, le=5.0)
+    trv_rise_rate_alert_c_per_min: float = Field(default=2.5, ge=0.5, le=10.0)
+    estimated_warmup_rate_c_per_h: float = Field(default=1.2, ge=0.3, le=4.0)
+    retention_days: int = Field(default=90, ge=7, le=365)
+    sensor_stale_minutes: int = Field(default=120, ge=10, le=720)
+    gas_calibration_factor: float = Field(default=1.0, ge=0.005, le=10.0)
+    dhw_gas_calibration_factor: float = Field(default=1.0, ge=0.05, le=20.0)
+    auto_apply_learning: bool = False
+
+
+class ManualOverride(BaseModel):
+    """Temporary manual target temperature override."""
+
+    active: bool = False
+    target_temp: float = 21.5
+    expires_at: Optional[str] = None
+    reason: str = ""
+
+
+class AppConfig(BaseModel):
+    """Full persisted application configuration."""
+
+    ha: HAConfig = Field(default_factory=HAConfig)
+    entities: EntityBinding = Field(default_factory=EntityBinding)
+    schedules: List[ScheduleBlock] = Field(default_factory=list)
+    params: ControllerParams = Field(default_factory=ControllerParams)
+    override: ManualOverride = Field(default_factory=ManualOverride)
+
+
+class RoomReading(BaseModel):
+    """Real-time reading and weighting for an individual room."""
+
+    id: str
+    name: str
+    temp_entity: str
+    humidity_entity: Optional[str] = None
+    temperature: Optional[float] = None
+    humidity: Optional[float] = None
+    battery_pct: Optional[float] = None
+    raw_weight: float = 0.0
+    effective_weight: float = 0.0
+    open_window: bool = False
+    stale: bool = False
+    simulated: bool = False
+    spike_rejected: bool = False
+
+
+class GuardStatus(BaseModel):
+    """Anti-short-cycling and TRV flow-restriction state."""
+
+    state: Literal["idle", "burning", "deadband_hold"] = "idle"
+    burning: bool = False
+    lock_remaining_sec: int = 0
+    cycles_last_hour: int = 0
+    command_throttled: bool = False
+    command_cooldown_sec: int = 0
+    trv_choking_alert: bool = False
+    trv_alert_message: Optional[str] = None
+    reason: str = ""
+
+
+class ControllerBreakdown(BaseModel):
+    """Detailed breakdown of the dual-loop predictive control calculation."""
+
+    active_driver_mode: ResolvedDriverMode = "flow_temp"
+    feedforward_flow_temp: float = 42.0
+    p_term: float = 0.0
+    i_term: float = 0.0
+    d_term: float = 0.0
+    desired_flow_temp: float = 42.0
+    recommended_command_value: float = 42.0
+    recommended_command_unit: str = "°C"
+    recommended_service: str = "number.set_value"
+    recommended_entity: Optional[str] = None
+    trend_prediction_30m: float = 21.0
+    effective_outdoor_temp: float = 5.0
+
+
+class BoilerStatus(BaseModel):
+    """Current Vaillant boiler telemetry snapshot."""
+
+    burning: bool = False
+    dhw_active: bool = False
+    s08_lockout: bool = False
+    burn_status_code: Optional[int] = None
+    modulation_pct: Optional[float] = None
+    flow_temp: Optional[float] = None
+    return_temp: Optional[float] = None
+    pressure_bar: Optional[float] = None
+    need_refill_water: bool = False
+    gas_today_kwh: Optional[float] = None
+    gas_yesterday_kwh: Optional[float] = None
+    gas_monthly_kwh: Optional[float] = None
+    gas_raw_yesterday_kwh: Optional[float] = None
+    gas_calibration_factor: float = 1.0
+    climate_current_temp: Optional[float] = None
+    climate_target_temp: Optional[float] = None
+    climate_hvac_action: Optional[str] = None
+    flow_setpoint: Optional[float] = None
+    heating_curve: Optional[float] = None
+    pump_running: Optional[bool] = None
+    fan_running: Optional[bool] = None
+    fan_speed: Optional[int] = None
+    ebus_ok: Optional[bool] = None
+    wifi_rssi: Optional[int] = None
+    boiler_faults: List[str] = Field(default_factory=list)
+    gateway_faults: List[str] = Field(default_factory=list)
+    water_heater_entity: Optional[str] = None
+    dhw_mode: Optional[str] = None
+    dhw_setpoint: Optional[float] = None
+    dhw_min_temp: float = 35.0
+    dhw_max_temp: float = 65.0
+    gas_yearly_kwh: Optional[float] = None
+    dhw_gas_today_kwh: Optional[float] = None
+    dhw_gas_yesterday_kwh: Optional[float] = None
+    dhw_gas_monthly_kwh: Optional[float] = None
+    dhw_gas_yearly_kwh: Optional[float] = None
+    dhw_gas_calibration_factor: float = 1.0
+
+
+class ControlSnapshot(BaseModel):
+    """Complete live status snapshot pushed to UI and REST /api/status."""
+
+    timestamp: str
+    connection_mode: ConnectionMode
+    connection_ok: bool
+    connection_message: str
+    control_mode: ControlMode
+    supervisor_detected: bool = False
+    active_schedule_name: str
+    schedule_phase: Literal["steady", "preheat", "ramp_down", "early_coast", "override"] = "steady"
+    schedule_phase_detail: str = ""
+    manual_override: ManualOverride
+    weighted_temp: Optional[float] = None
+    target_temp: float
+    indoor_slope_c_per_h: float = 0.0
+    outdoor_temp: Optional[float] = None
+    forecast_temp_2h: Optional[float] = None
+    rooms: List[RoomReading] = Field(default_factory=list)
+    boiler: BoilerStatus = Field(default_factory=BoilerStatus)
+    controller: ControllerBreakdown = Field(default_factory=ControllerBreakdown)
+    guard: GuardStatus = Field(default_factory=GuardStatus)
+    last_applied_output: Optional[float] = None
+    last_applied_at: Optional[str] = None
+    sensor_fallback_active: bool = False
+    sensor_fallback_message: str = ""
+
+
+class EntityCandidate(BaseModel):
+    """Single Home Assistant entity candidate returned by discovery."""
+
+    entity_id: str
+    friendly_name: str
+    state: str
+    unit: Optional[str] = None
+    device_class: Optional[str] = None
+    min_value: Optional[float] = None
+    max_value: Optional[float] = None
+    step: Optional[float] = None
+    attributes: Dict[str, Any] = Field(default_factory=dict)
+    score: int = 0
+
+
+class DiscoveredRoomCandidate(BaseModel):
+    """Auto-paired room temperature and optional humidity candidate."""
+
+    id: str
+    name: str
+    temp_entity: str
+    humidity_entity: Optional[str] = None
+    battery_entity: Optional[str] = None
+    current_temp: Optional[float] = None
+    current_humidity: Optional[float] = None
+    battery_pct: Optional[float] = None
+
+
+class DiscoveredEntities(BaseModel):
+    """Categorized scan result of HA / Demo entities."""
+
+    total_states: int = 0
+    resolved_driver_mode: ResolvedDriverMode = "setpoint_offset"
+    driver_mode_reason: str = ""
+    climates: List[EntityCandidate] = Field(default_factory=list)
+    flow_temp_numbers: List[EntityCandidate] = Field(default_factory=list)
+    heating_curve_numbers: List[EntityCandidate] = Field(default_factory=list)
+    flow_temp_sensors: List[EntityCandidate] = Field(default_factory=list)
+    return_temp_sensors: List[EntityCandidate] = Field(default_factory=list)
+    flame_sensors: List[EntityCandidate] = Field(default_factory=list)
+    pressure_sensors: List[EntityCandidate] = Field(default_factory=list)
+    outdoor_temp_sensors: List[EntityCandidate] = Field(default_factory=list)
+    weather_entities: List[EntityCandidate] = Field(default_factory=list)
+    gas_today_sensors: List[EntityCandidate] = Field(default_factory=list)
+    gas_yesterday_sensors: List[EntityCandidate] = Field(default_factory=list)
+    gas_monthly_sensors: List[EntityCandidate] = Field(default_factory=list)
+    boiler_refill_sensors: List[EntityCandidate] = Field(default_factory=list)
+    room_temp_sensors: List[EntityCandidate] = Field(default_factory=list)
+    room_humidity_sensors: List[EntityCandidate] = Field(default_factory=list)
+    suggested_binding: EntityBinding = Field(default_factory=EntityBinding)
+    suggested_rooms: List[DiscoveredRoomCandidate] = Field(default_factory=list)
+
+
+class LearningSnapshot(BaseModel):
+    """Result of a historical thermal fitting and parameter tuning cycle."""
+
+    id: Optional[int] = None
+    ts: str
+    rmse: float
+    max_overshoot: float
+    cycles_per_hour: float
+    comfort_score: float
+    efficiency_score: float
+    estimated_loss_u: float
+    estimated_heat_gain: float
+    old_params: Dict[str, float]
+    new_params: Dict[str, float]
+    summary: str
+    applied: bool = False
+    status: Literal["pending", "applied", "dismissed", "rolled_back", "no_change"] = "applied"
+
+
+class OverrideRequest(BaseModel):
+    """Request to set or clear a temporary target override."""
+
+    active: bool = True
+    target_temp: float = Field(default=21.5, ge=12.0, le=28.0)
+    duration_minutes: int = Field(default=120, ge=10, le=720)
+    reason: str = "临时手动调温"
+
+
+class ControlModeRequest(BaseModel):
+    """Switch between shadow and active control mode."""
+
+    control_mode: ControlMode
+
+
+class DHWControlRequest(BaseModel):
+    """Control domestic hot water (DHW) mode and target temperature."""
+
+    operation_mode: Optional[Literal["on", "off"]] = None
+    temperature: Optional[float] = Field(default=None, ge=35.0, le=65.0)

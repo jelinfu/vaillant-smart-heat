@@ -1,0 +1,1 @@
+"""Vaillant SmartHeat backend package."""
