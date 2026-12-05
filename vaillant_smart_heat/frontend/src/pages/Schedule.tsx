@@ -203,7 +203,8 @@ const DEFAULT_WORK_CALENDAR: WorkCalendarConfig = {
   enabled: false,
   ics_url: '',
   work_keywords: '班,值班',
-  commute_minutes: 30,
+  leave_early_minutes: 60,
+  commute_minutes: 35,
   eco_target_temp: 20.0,
   away_mode_scope: 'shift_only',
   home_occupancy_entity: null,
@@ -932,7 +933,20 @@ export const Schedule: React.FC<ScheduleProps> = ({
             </div>
 
             <div>
-              <label className="mb-1 block text-[11px] text-slate-400">下班通勤时长（分钟，用于推算何时预暖）</label>
+              <label className="mb-1 block text-[11px] text-slate-400">上班提前出门时长（分钟，按最早出门设如 60）</label>
+              <input
+                type="number"
+                min="0"
+                max="180"
+                step="5"
+                value={calCfg.leave_early_minutes ?? 60}
+                onChange={(e) => setCalCfg({ ...calCfg, leave_early_minutes: Number(e.target.value) })}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">下班常态通勤时长（分钟，按不堵车设如 35）</label>
               <input
                 type="number"
                 min="0"
@@ -987,6 +1001,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                 {commuteStatus.upcoming_shifts.slice(0, 6).map((sh) => {
                   const s = new Date(sh.start_iso);
                   const e = new Date(sh.end_iso);
+                  const dep = sh.depart_home_iso ? new Date(sh.depart_home_iso) : null;
                   const arr = new Date(sh.arrival_home_iso);
                   const mmdd = `${String(s.getMonth() + 1).padStart(2, '0')}/${String(s.getDate()).padStart(2, '0')}`;
                   const hm = (d: Date) =>
@@ -1001,7 +1016,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                         <span className="text-amber-300">{mmdd}</span>
                       </div>
                       <div className="mt-0.5 text-slate-400">
-                        上班 {hm(s)}–{hm(e)} · 预计到家 {hm(arr)}
+                        {dep ? `出门 ${hm(dep)} · ` : ''}上班 {hm(s)}–{hm(e)} · 到家 {hm(arr)}
                       </div>
                     </div>
                   );

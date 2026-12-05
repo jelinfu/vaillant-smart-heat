@@ -55,10 +55,11 @@ def test_ics_parsing_keywords_all_day_and_folding():
         "END:VEVENT\r\n"
         "END:VCALENDAR\r\n"
     )
-    shifts = parse_ics_shifts(ics, "班,值班", now_bj.astimezone(timezone.utc), commute_minutes=30)
+    shifts = parse_ics_shifts(ics, "班,值班", now_bj.astimezone(timezone.utc), commute_minutes=35, leave_early_minutes=60)
     assert len(shifts) == 1
     assert shifts[0].summary == "白班门诊"
-    assert "18:30:00" in shifts[0].arrival_home_iso
+    assert "08:00:00" in shifts[0].depart_home_iso
+    assert "18:35:00" in shifts[0].arrival_home_iso
 
 
 def test_commute_eco_partner_home_hold_eco_preheat_and_warning():
@@ -73,16 +74,60 @@ def test_commute_eco_partner_home_hold_eco_preheat_and_warning():
         "END:VEVENT\n"
         "END:VCALENDAR\n"
     )
-    shifts = parse_ics_shifts(ics, "班", now_utc, commute_minutes=30)
+    shifts = parse_ics_shifts(ics, "班", now_utc, commute_minutes=35, leave_early_minutes=60)
     cfg = WorkCalendarConfig(
         enabled=True,
         ics_url="https://example.com/work.ics",
         work_keywords="班",
-        commute_minutes=30,
+        leave_early_minutes=60,
+        commute_minutes=35,
         eco_target_temp=20.0,
         home_occupancy_entity="input_boolean.home_occupied",
     )
     params = ControllerParams(estimated_warmup_rate_c_per_h=0.5)
+
+    # 0) Pre-shift outbound window (08:15 for 09:00 shift, leave_early=60)
+    outbound_utc = datetime(2026, 12, 6, 8, 15, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+    tgt_out_home, _, _, st_out_home = evaluate_commute_eco(
+        now_utc=outbound_utc,
+        base_target=20.5,
+        base_phase="steady",
+        base_detail="",
+        current_temp=20.3,
+        outdoor_temp=8.0,
+        params=params,
+        cfg=cfg,
+        shifts=shifts,
+        home_occupied=True,
+        coming_home_until=None,
+        arrival_boost_until=None,
+        last_sync_at=now_utc.isoformat(),
+        sync_error=None,
+        override_active=False,
+    )
+    assert tgt_out_home == 20.5
+    assert st_out_home.state == "partner_home_hold"
+
+    tgt_out_away, _, _, st_out_away = evaluate_commute_eco(
+        now_utc=outbound_utc,
+        base_target=20.5,
+        base_phase="steady",
+        base_detail="",
+        current_temp=20.3,
+        outdoor_temp=8.0,
+        params=params,
+        cfg=cfg,
+        shifts=shifts,
+        home_occupied=False,
+        coming_home_until=None,
+        arrival_boost_until=None,
+        last_sync_at=now_utc.isoformat(),
+        sync_error=None,
+        override_active=False,
+    )
+    assert tgt_out_away == 20.0
+    assert st_out_away.state == "eco_active"
+    assert "已出门去上班" in st_out_away.detail
 
     # 1) Partner is home -> hold 20.5°C
     tgt1, _, _, st1 = evaluate_commute_eco(

@@ -104,7 +104,8 @@ def parse_ics_shifts(
     ics_text: str,
     work_keywords: str,
     now_utc: datetime,
-    commute_minutes: int = 30,
+    commute_minutes: int = 35,
+    leave_early_minutes: int = 60,
 ) -> List[ShiftEvent]:
     """Parse timed VEVENT shifts filtered by work keywords within [-4h, +14d]."""
     if not ics_text:
@@ -118,6 +119,7 @@ def parse_ics_shifts(
     window_start = now_utc - timedelta(hours=4)
     window_end = now_utc + timedelta(days=14)
     commute_td = timedelta(minutes=max(0, int(commute_minutes)))
+    leave_early_td = timedelta(minutes=max(0, int(leave_early_minutes)))
 
     events: List[Tuple[datetime, ShiftEvent]] = []
     in_event = False
@@ -148,12 +150,14 @@ def parse_ics_shifts(
                             if dt_end is None:
                                 dt_end = dt_start + timedelta(hours=8)
                             if dt_end > dt_start and dt_end >= window_start and dt_start <= window_end:
+                                depart = dt_start - leave_early_td
                                 arrival = dt_end + commute_td
                                 events.append(
                                     (
                                         dt_start,
                                         ShiftEvent(
                                             summary=summary,
+                                            depart_home_iso=depart.astimezone(BEIJING_TZ).isoformat(),
                                             start_iso=dt_start.astimezone(BEIJING_TZ).isoformat(),
                                             end_iso=dt_end.astimezone(BEIJING_TZ).isoformat(),
                                             arrival_home_iso=arrival.astimezone(BEIJING_TZ).isoformat(),
@@ -274,14 +278,19 @@ def evaluate_commute_eco(
 
     for ev in shifts:
         ev_start = _parse_iso_utc(ev.start_iso)
+        ev_depart = (
+            _parse_iso_utc(ev.depart_home_iso)
+            if ev.depart_home_iso
+            else (ev_start - timedelta(minutes=max(0, int(cfg.leave_early_minutes))))
+        )
         ev_arrival = _parse_iso_utc(ev.arrival_home_iso)
         if ev_arrival >= now_utc:
             upcoming_list.append(ev)
-        if ev_start <= horizon_7d and ev_arrival >= now_utc:
+        if ev_depart <= horizon_7d and ev_arrival >= now_utc:
             within_7d += 1
-        if ev_start <= now_utc <= ev_arrival and active_shift is None:
+        if ev_depart <= now_utc <= ev_arrival and active_shift is None:
             active_shift = ev
-        elif ev_start > now_utc and next_shift is None:
+        elif ev_depart > now_utc and next_shift is None:
             next_shift = ev
 
     warning: Optional[str] = None
@@ -400,8 +409,15 @@ def evaluate_commute_eco(
                 CommuteEcoStatus(state="preheating_home", detail=msg, **base_status),
             )
 
+        shift_start_dt = _parse_iso_utc(active_shift.start_iso)
+        outbound_window = now_utc < shift_start_dt
+
         if home_occupied is True:
-            msg = f"📅 上班时段（{active_shift.summary}）· 家中有人，保持 {base_target:.1f}°C"
+            msg = (
+                f"📅 即将上班（{active_shift.summary}）· 家中有人，保持 {base_target:.1f}°C"
+                if outbound_window
+                else f"📅 上班时段（{active_shift.summary}）· 家中有人，保持 {base_target:.1f}°C"
+            )
             return (
                 base_target,
                 base_phase,
@@ -410,7 +426,11 @@ def evaluate_commute_eco(
             )
 
         eco_t = round(min(base_target, cfg.eco_target_temp), 1)
-        msg = f"📅 排班通勤节能（{active_shift.summary} · {eco_t:.1f}°C）· 预计 {preheat_start_hhmm} 提前回暖"
+        msg = (
+            f"📅 已出门去上班（{active_shift.summary} · {eco_t:.1f}°C）· 预计 {preheat_start_hhmm} 提前回暖"
+            if outbound_window
+            else f"📅 排班通勤节能（{active_shift.summary} · {eco_t:.1f}°C）· 预计 {preheat_start_hhmm} 提前回暖"
+        )
         return (
             eco_t,
             base_phase,
@@ -429,8 +449,13 @@ def evaluate_commute_eco(
         )
 
     if next_shift is not None:
-        ns_bj = _parse_iso_utc(next_shift.start_iso).astimezone(BEIJING_TZ)
-        msg = f"居家常规运行 · 下次排班 {ns_bj.strftime('%m/%d %H:%M')} {next_shift.summary}"
+        dep_dt = (
+            _parse_iso_utc(next_shift.depart_home_iso)
+            if next_shift.depart_home_iso
+            else (_parse_iso_utc(next_shift.start_iso) - timedelta(minutes=max(0, int(cfg.leave_early_minutes))))
+        )
+        dep_bj = dep_dt.astimezone(BEIJING_TZ)
+        msg = f"居家常规运行 · 预计 {dep_bj.strftime('%m/%d %H:%M')} 出门（{next_shift.summary}）"
     else:
         msg = "居家常规运行"
     return (

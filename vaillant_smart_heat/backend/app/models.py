@@ -113,7 +113,8 @@ class WorkCalendarConfig(BaseModel):
     enabled: bool = False
     ics_url: str = ""
     work_keywords: str = "班,值班"
-    commute_minutes: int = Field(default=30, ge=0, le=180)
+    leave_early_minutes: int = Field(default=60, ge=0, le=180)
+    commute_minutes: int = Field(default=35, ge=0, le=180)
     eco_target_temp: float = Field(default=20.0, ge=15.0, le=25.0)
     away_mode_scope: Literal["shift_only", "any_away"] = "shift_only"
     home_occupancy_entity: Optional[str] = None
@@ -125,6 +126,7 @@ class ShiftEvent(BaseModel):
     """Parsed work shift event from Apple Calendar ICS."""
 
     summary: str
+    depart_home_iso: str = ""
     start_iso: str
     end_iso: str
     arrival_home_iso: str

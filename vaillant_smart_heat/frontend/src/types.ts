@@ -90,6 +90,7 @@ export interface WorkCalendarConfig {
   enabled: boolean;
   ics_url: string;
   work_keywords: string;
+  leave_early_minutes?: number;
   commute_minutes: number;
   eco_target_temp: number;
   away_mode_scope: 'shift_only' | 'any_away';
@@ -100,6 +101,7 @@ export interface WorkCalendarConfig {
 
 export interface ShiftEvent {
   summary: string;
+  depart_home_iso?: string;
   start_iso: string;
   end_iso: string;
   arrival_home_iso: string;

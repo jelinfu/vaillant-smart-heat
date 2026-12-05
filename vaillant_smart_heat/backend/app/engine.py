@@ -1321,6 +1321,7 @@ class HeatingEngine:
                 wcal.work_keywords,
                 now_utc,
                 commute_minutes=wcal.commute_minutes,
+                leave_early_minutes=wcal.leave_early_minutes,
             )
             self._calendar_sync_error = None
         except Exception as exc:
