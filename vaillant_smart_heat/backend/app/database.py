@@ -408,6 +408,38 @@ class Database:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def query_daily_climate(self, days: int = 15) -> Dict[str, Dict[str, float]]:
+        """Per Beijing-day mean outdoor & target temperature from telemetry."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, days))).isoformat()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT ts, outdoor_temp, target_temp FROM telemetry "
+                "WHERE ts >= ? AND outdoor_temp IS NOT NULL AND target_temp IS NOT NULL ORDER BY ts ASC",
+                (cutoff,),
+            ).fetchall()
+        acc: Dict[str, List[float]] = {}
+        for r in rows:
+            try:
+                dt = datetime.fromisoformat(str(r["ts"]).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            day = dt.astimezone(BEIJING_TZ).strftime("%Y-%m-%d")
+            a = acc.setdefault(day, [0.0, 0.0, 0.0])
+            a[0] += float(r["outdoor_temp"])
+            a[1] += float(r["target_temp"])
+            a[2] += 1.0
+        return {
+            day: {
+                "outdoor_avg": round(a[0] / a[2], 2),
+                "target_avg": round(a[1] / a[2], 2),
+                "samples": a[2],
+            }
+            for day, a in acc.items()
+            if a[2] > 0
+        }
+
     def count_telemetry(self) -> int:
         with self._connect() as conn:
             row = conn.execute("SELECT COUNT(*) AS cnt FROM telemetry").fetchone()

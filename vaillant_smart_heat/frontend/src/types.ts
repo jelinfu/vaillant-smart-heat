@@ -295,3 +295,31 @@ export interface LearningSnapshot {
   applied: boolean;
   status?: 'pending' | 'applied' | 'dismissed' | 'rolled_back' | 'no_change';
 }
+
+export interface WeatherForecastDay {
+  date: string;
+  weekday: number;
+  condition?: string | null;
+  condition_label: string;
+  temp_high?: number | null;
+  temp_low?: number | null;
+  temp_mean?: number | null;
+  precipitation_probability?: number | null;
+  precipitation?: number | null;
+  target_avg: number;
+  est_gas_m3?: number | null;
+  is_today: boolean;
+  actual_gas_m3?: number | null;
+}
+
+export interface WeatherForecastResponse {
+  available: boolean;
+  message?: string | null;
+  source?: string | null;
+  weather_entity?: string | null;
+  days: WeatherForecastDay[];
+  gas_k_m3_per_cday?: number | null;
+  gas_basis_days: number;
+  week_total_m3?: number | null;
+  updated_at: string;
+}

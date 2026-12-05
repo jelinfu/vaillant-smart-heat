@@ -26,6 +26,14 @@ from .models import (
     LearningSnapshot,
     ManualOverride,
     ScheduleBlock,
+    WeatherForecastDay,
+    WeatherForecastResponse,
+)
+from .weather import (
+    aggregate_forecast_to_days,
+    estimate_day_gas,
+    fit_gas_coefficient,
+    schedule_daily_mean_target,
 )
 
 logger = logging.getLogger("smartheat.engine")
@@ -91,6 +99,8 @@ class HeatingEngine:
         self._previously_offline_rooms: Set[str] = set()
         self._aux_entities_enriched: bool = False
         self._gas_ledger: Optional[Dict[str, Any]] = self.db.load_gas_ledger()
+        self._weekly_forecast_cache: Optional[WeatherForecastResponse] = None
+        self._weekly_forecast_at: Optional[datetime] = None
 
         self._task: Optional[asyncio.Task] = None
         self._stop_event = asyncio.Event()
@@ -971,19 +981,108 @@ class HeatingEngine:
                         for r in enabled_rooms
                     }
         self.db.save_config(self.config)
+        self._weekly_forecast_cache = None
         await self.step_once(force_telemetry=False)
         return self.config
 
     async def update_schedules(self, schedules: List[ScheduleBlock]) -> AppConfig:
         self.config.schedules = schedules
         self.db.save_config(self.config)
+        self._weekly_forecast_cache = None
         await self.step_once(force_telemetry=False)
         return self.config
+
+    async def get_weekly_forecast(self, force: bool = False) -> WeatherForecastResponse:
+        """7-day forecast with degree-day heating gas estimate learned from real daily usage."""
+        now_utc = datetime.now(timezone.utc)
+        if (
+            not force
+            and self._weekly_forecast_cache is not None
+            and self._weekly_forecast_at is not None
+            and (now_utc - self._weekly_forecast_at) < timedelta(minutes=30)
+        ):
+            return self._weekly_forecast_cache
+
+        entity = self.config.entities.weather_entity
+        updated_at = now_utc.isoformat()
+        if not entity:
+            return WeatherForecastResponse(
+                available=False,
+                message="未绑定天气预报实体，请在「连接与实体向导」中选择",
+                updated_at=updated_at,
+            )
+        try:
+            raw, source = await self.ha_client.get_forecast_list(entity)
+            if not raw or not source:
+                return WeatherForecastResponse(
+                    available=False,
+                    message=f"天气实体 {entity} 未返回预报数据",
+                    weather_entity=entity,
+                    updated_at=updated_at,
+                )
+
+            now_bj = now_utc.astimezone(BEIJING_TZ)
+            today_iso = now_bj.strftime("%Y-%m-%d")
+            days_raw = aggregate_forecast_to_days(raw, source, now_bj.date(), max_days=7)
+
+            factor = max(0.0, float(self.config.params.gas_calibration_factor or 1.0))
+            ledger = self._gas_ledger or {}
+            daily_raw: Dict[str, float] = dict(ledger.get("daily_raw") or {})
+            started: Dict[str, str] = dict(ledger.get("day_started_at") or {})
+            daily_gas_m3 = {
+                d: float(v) * factor / 10.0
+                for d, v in daily_raw.items()
+                if d != today_iso and self._is_full_beijing_day(started.get(d))
+            }
+            climate = self.db.query_daily_climate(days=15)
+            k, basis = fit_gas_coefficient(daily_gas_m3, climate, exclude_day=today_iso)
+
+            days: List[WeatherForecastDay] = []
+            for row in days_raw:
+                target_avg = schedule_daily_mean_target(self.config.schedules, int(row["weekday"]))
+                is_today = row["date"] == today_iso
+                actual = None
+                if is_today and today_iso in daily_raw:
+                    actual = round(float(daily_raw[today_iso]) * factor / 10.0, 2)
+                days.append(
+                    WeatherForecastDay(
+                        **row,
+                        target_avg=target_avg,
+                        est_gas_m3=estimate_day_gas(k, target_avg, row.get("temp_mean")),
+                        is_today=is_today,
+                        actual_gas_m3=actual,
+                    )
+                )
+
+            ests = [d.est_gas_m3 for d in days if d.est_gas_m3 is not None]
+            resp = WeatherForecastResponse(
+                available=bool(days),
+                message=None if days else "预报数据为空",
+                source=source,
+                weather_entity=entity,
+                days=days,
+                gas_k_m3_per_cday=k,
+                gas_basis_days=basis,
+                week_total_m3=round(sum(ests), 1) if (k is not None and ests) else None,
+                updated_at=updated_at,
+            )
+            self._weekly_forecast_cache = resp
+            self._weekly_forecast_at = now_utc
+            return resp
+        except Exception as exc:
+            logger.warning("Weekly forecast failed: %s", exc)
+            return WeatherForecastResponse(
+                available=False,
+                message=f"获取天气预报失败: {exc}",
+                weather_entity=entity,
+                updated_at=updated_at,
+            )
 
     async def update_params(self, params: ControllerParams) -> AppConfig:
         self.config.params = params
         self.db.save_config(self.config)
         self.db.save_params_updated_at(datetime.now(timezone.utc).isoformat())
+        self._weekly_forecast_cache = None
         await self.step_once(force_telemetry=False)
         return self.config
 

@@ -10,6 +10,7 @@ import type {
   LearningSnapshot,
   ScheduleBlock,
   TelemetryPoint,
+  WeatherForecastResponse,
 } from './types';
 
 function getAppBaseHref(): string {
@@ -96,6 +97,10 @@ export const api = {
     request<{ ok: boolean }>(`./api/learning/dismiss/${id}`, { method: 'POST' }),
   rollbackLearning: (id: number) =>
     request<ControllerParams>(`./api/learning/rollback/${id}`, { method: 'POST' }),
+  getWeatherForecast: (refresh = false) =>
+    request<WeatherForecastResponse>(
+      refresh ? './api/weather/forecast?refresh=true' : './api/weather/forecast'
+    ),
 };
 
 export function connectStatusSocket(onMessage: (snap: ControlSnapshot) => void): () => void {

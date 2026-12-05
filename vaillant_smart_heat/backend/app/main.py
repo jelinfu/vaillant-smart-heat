@@ -44,7 +44,7 @@ def create_app(db_path: Optional[Path] = None, start_background: bool = True) ->
     app = FastAPI(
         title="Vaillant SmartHeat",
         description="Home Assistant 威能锅炉智能供暖全栈控制系统",
-        version="1.3.1",
+        version="1.4.0",
         lifespan=lifespan,
     )
     app.state.db = db

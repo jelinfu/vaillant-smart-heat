@@ -15,6 +15,7 @@ import {
   TrendingUp,
   Wind,
 } from 'lucide-react';
+import { WeatherWeekCard } from '../components/WeatherWeekCard';
 import type { ControlSnapshot } from '../types';
 
 interface DashboardProps {
@@ -356,6 +357,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </button>
               )}
             </div>
+          </div>
+
+          <div className="mt-5">
+            <WeatherWeekCard />
           </div>
 
           <div className="mt-5 rounded-xl border border-slate-800/80 bg-slate-950/50 px-3.5 py-2.5 text-xs text-slate-300">

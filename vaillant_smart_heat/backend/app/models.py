@@ -328,3 +328,35 @@ class DHWControlRequest(BaseModel):
 
     operation_mode: Optional[Literal["on", "off"]] = None
     temperature: Optional[float] = Field(default=None, ge=35.0, le=65.0)
+
+
+class WeatherForecastDay(BaseModel):
+    """One day of the 7-day forecast with estimated heating gas usage."""
+
+    date: str
+    weekday: int
+    condition: Optional[str] = None
+    condition_label: str = "--"
+    temp_high: Optional[float] = None
+    temp_low: Optional[float] = None
+    temp_mean: Optional[float] = None
+    precipitation_probability: Optional[float] = None
+    precipitation: Optional[float] = None
+    target_avg: float = 20.0
+    est_gas_m3: Optional[float] = None
+    is_today: bool = False
+    actual_gas_m3: Optional[float] = None
+
+
+class WeatherForecastResponse(BaseModel):
+    """7-day weather forecast + degree-day heating gas estimate."""
+
+    available: bool = False
+    message: Optional[str] = None
+    source: Optional[str] = None
+    weather_entity: Optional[str] = None
+    days: List[WeatherForecastDay] = Field(default_factory=list)
+    gas_k_m3_per_cday: Optional[float] = None
+    gas_basis_days: int = 0
+    week_total_m3: Optional[float] = None
+    updated_at: str = ""

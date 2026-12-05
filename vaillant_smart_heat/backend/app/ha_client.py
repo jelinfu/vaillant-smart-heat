@@ -9,7 +9,7 @@ import math
 import os
 import random
 import socket
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import aiohttp
@@ -369,6 +369,24 @@ class DemoSimulator:
         temps = self._outdoor_temps(datetime.now(timezone.utc))
         return temps["2h"]
 
+    async def get_forecast_list(self) -> Tuple[Optional[List[Dict[str, Any]]], Optional[str]]:
+        now_local = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=8)))
+        conditions = ["sunny", "partlycloudy", "cloudy", "rainy", "sunny", "snowy", "partlycloudy"]
+        items: List[Dict[str, Any]] = []
+        for i in range(7):
+            d = (now_local + timedelta(days=i)).replace(hour=12, minute=0, second=0, microsecond=0)
+            high = round(8.0 + 3.0 * math.sin(i * 0.9), 1)
+            items.append(
+                {
+                    "datetime": d.isoformat(),
+                    "temperature": high,
+                    "templow": round(high - 7.0, 1),
+                    "condition": conditions[i % len(conditions)],
+                    "precipitation_probability": 60 if conditions[i % len(conditions)] in ("rainy", "snowy") else 10,
+                }
+            )
+        return items, "daily"
+
     async def call_service(self, domain: str, service: str, data: Dict[str, Any]) -> bool:
         entity_id = data.get("entity_id")
         if domain == "number" and service == "set_value":
@@ -524,6 +542,40 @@ class HAClient:
                 if temp is not None:
                     return float(temp)
         return None
+
+    async def get_forecast_list(
+        self, weather_entity: str
+    ) -> Tuple[Optional[List[Dict[str, Any]]], Optional[str]]:
+        """Fetch multi-day forecast list, trying daily -> twice_daily -> hourly -> legacy attributes."""
+        if not weather_entity:
+            return None, None
+        if self.config.connection_mode == "demo":
+            return await self.demo.get_forecast_list()
+
+        creds = self._effective_base_and_token()
+        timeout = aiohttp.ClientTimeout(total=8)
+        for ftype in ("daily", "twice_daily", "hourly"):
+            try:
+                async with aiohttp.ClientSession(timeout=timeout, connector=self._make_connector(creds["url"])) as session:
+                    url = f"{creds['url']}/api/services/weather/get_forecasts?return_response"
+                    payload = {"entity_id": weather_entity, "type": ftype}
+                    async with session.post(url, headers=self._headers(creds["token"]), json=payload) as resp:
+                        if resp.status != 200:
+                            continue
+                        data = await resp.json()
+                        resp_map = data.get("service_response", data) if isinstance(data, dict) else {}
+                        forecast = (resp_map.get(weather_entity) or {}).get("forecast") or []
+                        if isinstance(forecast, list) and forecast:
+                            return forecast, ftype
+            except Exception as exc:
+                logger.debug("weather.get_forecasts type=%s failed: %s", ftype, exc)
+
+        state = self._state_cache.get(weather_entity)
+        if state:
+            fc = state.get("attributes", {}).get("forecast")
+            if isinstance(fc, list) and fc:
+                return fc, "attributes"
+        return None, None
 
     async def call_service(self, domain: str, service: str, data: Dict[str, Any]) -> bool:
         if self.config.connection_mode == "demo":

@@ -21,6 +21,7 @@ from ..models import (
     LearningSnapshot,
     OverrideRequest,
     ScheduleBlock,
+    WeatherForecastResponse,
 )
 
 router = APIRouter(prefix="/api", tags=["smartheat"])
@@ -32,7 +33,7 @@ def get_engine(request: Request) -> Any:
 
 @router.get("/health")
 async def health() -> Dict[str, str]:
-    return {"status": "ok", "service": "vaillant-smart-heat", "version": "1.3.1"}
+    return {"status": "ok", "service": "vaillant-smart-heat", "version": "1.4.0"}
 
 
 @router.get("/status", response_model=ControlSnapshot)
@@ -95,6 +96,11 @@ async def post_dhw_control(body: DHWControlRequest, engine: Any = Depends(get_en
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"控制生活热水失败: {exc}") from exc
+
+
+@router.get("/weather/forecast", response_model=WeatherForecastResponse)
+async def get_weather_forecast(refresh: bool = False, engine: Any = Depends(get_engine)) -> WeatherForecastResponse:
+    return await engine.get_weekly_forecast(force=refresh)
 
 
 @router.get("/discovery/scan", response_model=DiscoveredEntities)
