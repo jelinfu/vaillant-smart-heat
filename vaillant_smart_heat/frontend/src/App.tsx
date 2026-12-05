@@ -16,7 +16,7 @@ import { Analytics } from './pages/Analytics';
 import { Dashboard } from './pages/Dashboard';
 import { Schedule } from './pages/Schedule';
 import { SetupWizard } from './pages/SetupWizard';
-import type { AppConfig, ControlMode, ControlSnapshot, ScheduleBlock } from './types';
+import type { AppConfig, ControlMode, ControlSnapshot, GasBillingConfig, ScheduleBlock, WorkCalendarConfig } from './types';
 
 type TabKey = 'dashboard' | 'schedule' | 'analytics' | 'setup';
 
@@ -142,6 +142,38 @@ export function App() {
     }
   };
 
+  const handleComingHome = async () => {
+    setBusy(true);
+    try {
+      const st = await api.triggerComingHome();
+      setSnapshot(st);
+      setError(null);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : '触发回家预热失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveWorkCalendar = async (wc: WorkCalendarConfig) => {
+    const cfg = await api.saveWorkCalendar(wc);
+    setConfig(cfg);
+    const st = await api.getStatus();
+    setSnapshot(st);
+  };
+
+  const handleSyncWorkCalendar = async () => {
+    const st = await api.syncWorkCalendar();
+    setSnapshot(st);
+  };
+
+  const handleSaveGasBilling = async (gb: GasBillingConfig) => {
+    const cfg = await api.saveGasBilling(gb);
+    setConfig(cfg);
+    const st = await api.getStatus();
+    setSnapshot(st);
+  };
+
   const navItems: { key: TabKey; label: string; shortLabel: string; icon: React.ReactNode }[] = [
     { key: 'dashboard', label: '供暖驾驶舱', shortLabel: '驾驶舱', icon: <Activity className="h-4 w-4" /> },
     { key: 'schedule', label: '排程与权重', shortLabel: '排程', icon: <CalendarClock className="h-4 w-4" /> },
@@ -162,7 +194,7 @@ export function App() {
               <h1 className="truncate text-sm font-bold tracking-wide text-white sm:text-base">
                 威能智能供暖 <span className="hidden font-normal text-amber-400 sm:inline">SmartHeat</span>
                 <span className="ml-1.5 rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
-                  V1.4.1
+                  V2.0
                 </span>
               </h1>
               <div className="flex items-center gap-2 text-[11px] text-slate-400">
@@ -256,6 +288,7 @@ export function App() {
                 onQuickOverride={handleQuickOverride}
                 onClearOverride={handleClearOverride}
                 onControlDHW={handleControlDHW}
+                onComingHome={handleComingHome}
                 busy={busy}
               />
             )}
@@ -265,13 +298,22 @@ export function App() {
                 rooms={config.entities.rooms}
                 warmupRate={config.params.estimated_warmup_rate_c_per_h ?? 1.2}
                 outdoorTemp={snapshot.outdoor_temp}
+                params={config.params}
+                thermalModel={snapshot.thermal_model}
+                gasBillingSummary={snapshot.gas_billing_summary}
+                workCalendar={config.work_calendar}
+                commuteStatus={snapshot.commute_status}
                 onSave={handleSaveSchedules}
+                onSaveWorkCalendar={handleSaveWorkCalendar}
+                onSyncWorkCalendar={handleSyncWorkCalendar}
               />
             )}
             {tab === 'analytics' && (
               <Analytics
                 snapshot={snapshot}
                 autoApplyLearning={config.params.auto_apply_learning ?? false}
+                gasBilling={config.gas_billing}
+                onSaveGasBilling={handleSaveGasBilling}
                 onRefresh={loadInitial}
               />
             )}

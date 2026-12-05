@@ -86,12 +86,102 @@ export interface ManualOverride {
   reason: string;
 }
 
+export interface WorkCalendarConfig {
+  enabled: boolean;
+  ics_url: string;
+  work_keywords: string;
+  commute_minutes: number;
+  eco_target_temp: number;
+  away_mode_scope: 'shift_only' | 'any_away';
+  home_occupancy_entity?: string | null;
+  arrival_boost_minutes: number;
+  arrival_boost_delta_c: number;
+}
+
+export interface ShiftEvent {
+  summary: string;
+  start_iso: string;
+  end_iso: string;
+  arrival_home_iso: string;
+}
+
+export interface CommuteEcoStatus {
+  enabled: boolean;
+  state: 'disabled' | 'normal' | 'eco_active' | 'partner_home_hold' | 'preheating_home' | 'arrival_boost';
+  home_occupied?: boolean | null;
+  arrival_boost_active: boolean;
+  arrival_boost_until?: string | null;
+  coming_home_active: boolean;
+  coming_home_until?: string | null;
+  active_shift?: ShiftEvent | null;
+  next_shift?: ShiftEvent | null;
+  upcoming_shifts_count: number;
+  upcoming_shifts: ShiftEvent[];
+  last_sync_at?: string | null;
+  calendar_warning?: string | null;
+  detail: string;
+}
+
+export interface GasBillingConfig {
+  tier1_price: number;
+  tier2_price: number;
+  tier3_price: number;
+  tier1_limit_m3: number;
+  tier2_limit_m3: number;
+  cycle_used_manual_m3?: number | null;
+  cycle_anchor_boiler_yearly_m3?: number;
+  cycle_anchor_updated_at?: string | null;
+  month_total_manual_m3?: number | null;
+  month_anchor_boiler_monthly_m3?: number;
+  month_anchor_ym?: string | null;
+  month_bill_manual_yuan?: number | null;
+  month_bill_anchor_boiler_monthly_m3?: number;
+}
+
+export interface GasBillingSummary {
+  active_tier: number;
+  active_price_per_m3: number;
+  next_tier_remaining_m3?: number | null;
+  cycle_used_m3: number;
+  today_ch_cost_yuan?: number | null;
+  yesterday_ch_cost_yuan?: number | null;
+  month_ch_cost_yuan?: number | null;
+  today_total_m3?: number | null;
+  today_total_cost_yuan?: number | null;
+  yesterday_total_cost_yuan?: number | null;
+  month_total_m3?: number | null;
+  month_total_cost_yuan?: number | null;
+  manual_calibrated: boolean;
+}
+
+export interface HydronicRoomMetric {
+  room_id: string;
+  name: string;
+  weight_pct: number;
+  mean_temp?: number | null;
+  spread_from_avg_c?: number | null;
+  heating_rate_c_per_h?: number | null;
+  rate_ratio_pct?: number | null;
+}
+
+export interface HydronicBalanceReport {
+  status: 'balanced' | 'tune_recommended' | 'insufficient_firing';
+  firing_episodes: number;
+  firing_minutes: number;
+  clean_samples: number;
+  headline: string;
+  advice: string;
+  rooms: HydronicRoomMetric[];
+}
+
 export interface AppConfig {
   ha: HAConfig;
   entities: EntityBinding;
   schedules: ScheduleBlock[];
   params: ControllerParams;
   override: ManualOverride;
+  work_calendar?: WorkCalendarConfig;
+  gas_billing?: GasBillingConfig;
 }
 
 export interface RoomReading {
@@ -199,6 +289,9 @@ export interface ControlSnapshot {
   last_applied_at?: string | null;
   sensor_fallback_active?: boolean;
   sensor_fallback_message?: string;
+  commute_status?: CommuteEcoStatus;
+  gas_billing_summary?: GasBillingSummary;
+  thermal_model?: { heat_gain: number; loss_u: number };
 }
 
 export interface EntityCandidate {
@@ -243,6 +336,7 @@ export interface DiscoveredEntities {
   boiler_refill_sensors?: EntityCandidate[];
   room_temp_sensors: EntityCandidate[];
   room_humidity_sensors: EntityCandidate[];
+  occupancy_candidates?: EntityCandidate[];
   suggested_binding: EntityBinding;
   suggested_rooms: DiscoveredRoomCandidate[];
 }

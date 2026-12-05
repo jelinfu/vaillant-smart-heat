@@ -232,6 +232,7 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
     room_temp_sensors: List[EntityCandidate] = []
     room_humidity_sensors: List[EntityCandidate] = []
     room_battery_sensors: List[EntityCandidate] = []
+    occupancy_candidates: List[EntityCandidate] = []
 
     for st in states:
         eid = str(st.get("entity_id", ""))
@@ -277,6 +278,16 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
                 if "tank" in blob or "热水" in blob:
                     score -= 50
                 flame_sensors.append(_to_candidate(st, score))
+            elif dclass in ("occupancy", "presence") or any(k in blob for k in ("occupied", "家中有人", "在家里", "home_occupied")):
+                occupancy_candidates.append(_to_candidate(st, 75))
+
+        elif domain in ("input_boolean", "person", "zone"):
+            if domain == "zone" and eid != "zone.home":
+                continue
+            score = 90 if (domain == "input_boolean" and any(k in blob for k in ("home", "occupied", "在家", "有人", "离家"))) else (
+                85 if domain in ("zone", "person") else 65
+            )
+            occupancy_candidates.append(_to_candidate(st, score))
 
         elif domain == "sensor":
             if _contains_any(blob, PRESSURE_KEYWORDS) or dclass == "pressure":
@@ -350,6 +361,7 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
         room_temp_sensors,
         room_humidity_sensors,
         room_battery_sensors,
+        occupancy_candidates,
     ):
         bucket.sort(key=lambda c: c.score, reverse=True)
 
@@ -462,6 +474,7 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
         boiler_refill_sensors=boiler_refill_sensors,
         room_temp_sensors=room_temp_sensors,
         room_humidity_sensors=room_humidity_sensors,
+        occupancy_candidates=occupancy_candidates,
         suggested_binding=suggested_binding,
         suggested_rooms=suggested_rooms,
     )

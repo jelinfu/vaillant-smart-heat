@@ -107,6 +107,115 @@ class ManualOverride(BaseModel):
     reason: str = ""
 
 
+class WorkCalendarConfig(BaseModel):
+    """Apple Calendar shift subscription and 2-person HomeKit eco settings."""
+
+    enabled: bool = False
+    ics_url: str = ""
+    work_keywords: str = "班,值班"
+    commute_minutes: int = Field(default=30, ge=0, le=180)
+    eco_target_temp: float = Field(default=20.0, ge=15.0, le=25.0)
+    away_mode_scope: Literal["shift_only", "any_away"] = "shift_only"
+    home_occupancy_entity: Optional[str] = None
+    arrival_boost_minutes: int = Field(default=20, ge=5, le=60)
+    arrival_boost_delta_c: float = Field(default=4.0, ge=1.0, le=10.0)
+
+
+class ShiftEvent(BaseModel):
+    """Parsed work shift event from Apple Calendar ICS."""
+
+    summary: str
+    start_iso: str
+    end_iso: str
+    arrival_home_iso: str
+
+
+class CommuteEcoStatus(BaseModel):
+    """Live commute eco, partner occupancy hold, and arrival boost state."""
+
+    enabled: bool = False
+    state: Literal[
+        "disabled",
+        "normal",
+        "eco_active",
+        "partner_home_hold",
+        "preheating_home",
+        "arrival_boost",
+    ] = "disabled"
+    home_occupied: Optional[bool] = None
+    arrival_boost_active: bool = False
+    arrival_boost_until: Optional[str] = None
+    coming_home_active: bool = False
+    coming_home_until: Optional[str] = None
+    active_shift: Optional[ShiftEvent] = None
+    next_shift: Optional[ShiftEvent] = None
+    upcoming_shifts_count: int = 0
+    upcoming_shifts: List[ShiftEvent] = Field(default_factory=list)
+    last_sync_at: Optional[str] = None
+    calendar_warning: Optional[str] = None
+    detail: str = ""
+
+
+class GasBillingConfig(BaseModel):
+    """Tiered gas pricing (RMB/m³) and optional manual meter/bill corrections."""
+
+    tier1_price: float = Field(default=3.30, ge=0.1, le=30.0)
+    tier2_price: float = Field(default=3.95, ge=0.1, le=30.0)
+    tier3_price: float = Field(default=4.95, ge=0.1, le=30.0)
+    tier1_limit_m3: float = Field(default=400.0, ge=10.0, le=50000.0)
+    tier2_limit_m3: float = Field(default=1000.0, ge=20.0, le=100000.0)
+    cycle_used_manual_m3: Optional[float] = Field(default=None, ge=0.0)
+    cycle_anchor_boiler_yearly_m3: float = 0.0
+    cycle_anchor_updated_at: Optional[str] = None
+    month_total_manual_m3: Optional[float] = Field(default=None, ge=0.0)
+    month_anchor_boiler_monthly_m3: float = 0.0
+    month_anchor_ym: Optional[str] = None
+    month_bill_manual_yuan: Optional[float] = Field(default=None, ge=0.0)
+    month_bill_anchor_boiler_monthly_m3: float = 0.0
+
+
+class GasBillingSummary(BaseModel):
+    """Live computed tiered gas prices and RMB cost summary."""
+
+    active_tier: int = 1
+    active_price_per_m3: float = 3.30
+    next_tier_remaining_m3: Optional[float] = None
+    cycle_used_m3: float = 0.0
+    today_ch_cost_yuan: Optional[float] = None
+    yesterday_ch_cost_yuan: Optional[float] = None
+    month_ch_cost_yuan: Optional[float] = None
+    today_total_m3: Optional[float] = None
+    today_total_cost_yuan: Optional[float] = None
+    yesterday_total_cost_yuan: Optional[float] = None
+    month_total_m3: Optional[float] = None
+    month_total_cost_yuan: Optional[float] = None
+    manual_calibrated: bool = False
+
+
+class HydronicRoomMetric(BaseModel):
+    """Per-room radiator heating speed and steady-state balance metric."""
+
+    room_id: str
+    name: str
+    weight_pct: int = 0
+    mean_temp: Optional[float] = None
+    spread_from_avg_c: Optional[float] = None
+    heating_rate_c_per_h: Optional[float] = None
+    rate_ratio_pct: Optional[int] = None
+
+
+class HydronicBalanceReport(BaseModel):
+    """Multi-room hydronic balancing diagnostic report."""
+
+    status: Literal["balanced", "tune_recommended", "insufficient_firing"] = "insufficient_firing"
+    firing_episodes: int = 0
+    firing_minutes: int = 0
+    clean_samples: int = 0
+    headline: str = ""
+    advice: str = ""
+    rooms: List[HydronicRoomMetric] = Field(default_factory=list)
+
+
 class AppConfig(BaseModel):
     """Full persisted application configuration."""
 
@@ -115,6 +224,8 @@ class AppConfig(BaseModel):
     schedules: List[ScheduleBlock] = Field(default_factory=list)
     params: ControllerParams = Field(default_factory=ControllerParams)
     override: ManualOverride = Field(default_factory=ManualOverride)
+    work_calendar: WorkCalendarConfig = Field(default_factory=WorkCalendarConfig)
+    gas_billing: GasBillingConfig = Field(default_factory=GasBillingConfig)
 
 
 class RoomReading(BaseModel):
@@ -234,6 +345,9 @@ class ControlSnapshot(BaseModel):
     last_applied_at: Optional[str] = None
     sensor_fallback_active: bool = False
     sensor_fallback_message: str = ""
+    commute_status: CommuteEcoStatus = Field(default_factory=CommuteEcoStatus)
+    gas_billing_summary: GasBillingSummary = Field(default_factory=GasBillingSummary)
+    thermal_model: Dict[str, float] = Field(default_factory=lambda: {"heat_gain": 0.042, "loss_u": 0.028})
 
 
 class EntityCandidate(BaseModel):
@@ -285,6 +399,7 @@ class DiscoveredEntities(BaseModel):
     boiler_refill_sensors: List[EntityCandidate] = Field(default_factory=list)
     room_temp_sensors: List[EntityCandidate] = Field(default_factory=list)
     room_humidity_sensors: List[EntityCandidate] = Field(default_factory=list)
+    occupancy_candidates: List[EntityCandidate] = Field(default_factory=list)
     suggested_binding: EntityBinding = Field(default_factory=EntityBinding)
     suggested_rooms: List[DiscoveredRoomCandidate] = Field(default_factory=list)
 

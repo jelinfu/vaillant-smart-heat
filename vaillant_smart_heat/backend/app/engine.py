@@ -18,16 +18,29 @@ from .learner import SelfLearningEngine
 from .models import (
     AppConfig,
     BoilerStatus,
+    CommuteEcoStatus,
     ControlSnapshot,
     ControllerParams,
     DiscoveredEntities,
     EntityBinding,
+    GasBillingConfig,
     HAConfig,
+    HydronicBalanceReport,
     LearningSnapshot,
     ManualOverride,
     ScheduleBlock,
+    ShiftEvent,
     WeatherForecastDay,
     WeatherForecastResponse,
+    WorkCalendarConfig,
+)
+from .billing import anchor_gas_billing_config, build_gas_billing_summary
+from .hydronic import analyze_hydronic_balance
+from .work_calendar import (
+    evaluate_commute_eco,
+    fetch_ics_text,
+    parse_ics_shifts,
+    parse_occupancy_state,
 )
 from .weather import (
     aggregate_forecast_to_days,
@@ -101,6 +114,12 @@ class HeatingEngine:
         self._gas_ledger: Optional[Dict[str, Any]] = self.db.load_gas_ledger()
         self._weekly_forecast_cache: Optional[WeatherForecastResponse] = None
         self._weekly_forecast_at: Optional[datetime] = None
+        self._cached_shifts: List[ShiftEvent] = []
+        self._last_calendar_sync: Optional[datetime] = None
+        self._calendar_sync_error: Optional[str] = None
+        self._prev_home_occupied: Optional[bool] = None
+        self._arrival_boost_until: Optional[datetime] = None
+        self._coming_home_until: Optional[datetime] = None
 
         self._task: Optional[asyncio.Task] = None
         self._stop_event = asyncio.Event()
@@ -636,6 +655,23 @@ class HeatingEngine:
             self.db.save_config(self.config)
 
         boiler, climate_attrs = self._parse_boiler_status(states_map, now_utc=now_utc)
+
+        # Sync Apple Calendar ICS every 30 min when enabled
+        wcal = self.config.work_calendar
+        if wcal.enabled and (wcal.ics_url.strip() or self.config.ha.connection_mode == "demo"):
+            if self._last_calendar_sync is None or (now_utc - self._last_calendar_sync) >= timedelta(minutes=30):
+                await self._sync_work_calendar_internal(now_utc)
+
+        occ_entity = (wcal.home_occupancy_entity or "").strip()
+        home_occupied = parse_occupancy_state(states_map.get(occ_entity)) if occ_entity else None
+        if wcal.enabled and home_occupied is True and self._prev_home_occupied is False:
+            self._arrival_boost_until = now_utc + timedelta(minutes=wcal.arrival_boost_minutes)
+            self._coming_home_until = None
+            self.guard._in_deadband_hold = False
+            self.guard.reset_command_cooldown()
+        if home_occupied is not None:
+            self._prev_home_occupied = home_occupied
+
         weighted_temp, slope_c_per_h, rooms = self.fusion.compute(
             now_utc,
             states_map,
@@ -649,6 +685,39 @@ class HeatingEngine:
             loss_u=self._rc_loss_u,
             dt_seconds=float(self.loop_interval_sec),
         )
+
+        eff_target_temp, eff_sched_phase, eff_sched_detail, commute_status = evaluate_commute_eco(
+            now_utc=now_utc,
+            base_target=target_temp,
+            base_phase=sched_phase,
+            base_detail=sched_detail,
+            current_temp=weighted_temp,
+            outdoor_temp=outdoor_temp,
+            params=self.config.params,
+            cfg=wcal,
+            shifts=self._cached_shifts,
+            home_occupied=home_occupied,
+            coming_home_until=self._coming_home_until,
+            arrival_boost_until=self._arrival_boost_until,
+            last_sync_at=self._last_calendar_sync.astimezone(BEIJING_TZ).isoformat() if self._last_calendar_sync else None,
+            sync_error=self._calendar_sync_error,
+            override_active=self.config.override.active,
+        )
+        if not commute_status.arrival_boost_active and self._arrival_boost_until is not None:
+            if weighted_temp is not None and weighted_temp >= target_temp - 0.12:
+                self._arrival_boost_until = None
+            elif now_utc >= self._arrival_boost_until:
+                self._arrival_boost_until = None
+        if self._coming_home_until is not None and (
+            now_utc >= self._coming_home_until
+            or (weighted_temp is not None and weighted_temp >= target_temp - 0.12)
+        ):
+            self._coming_home_until = None
+
+        target_temp = eff_target_temp
+        sched_phase = eff_sched_phase
+        sched_detail = eff_sched_detail
+
         breakdown, command_spec = self.controller.compute(
             weighted_temp=weighted_temp,
             target_temp=target_temp,
@@ -663,6 +732,18 @@ class HeatingEngine:
             allow_integral=not self.guard.in_deadband_hold,
             schedule_phase=sched_phase,
         )
+        if commute_status.arrival_boost_active and breakdown.active_driver_mode == "flow_temp":
+            boosted_flow = min(
+                float(self.config.params.max_flow_temp),
+                breakdown.desired_flow_temp + float(wcal.arrival_boost_delta_c),
+            )
+            step = float((climate_attrs or {}).get("target_temp_step", 0.5) or 0.5)
+            max_hw = float((climate_attrs or {}).get("max_temp", self.config.params.max_flow_temp))
+            clamped_flow = round(round(min(max_hw, boosted_flow) / step) * step, 1)
+            breakdown.desired_flow_temp = round(boosted_flow, 1)
+            breakdown.recommended_command_value = clamped_flow
+            if command_spec.get("entity_id"):
+                self.guard._set_flow_payload(command_spec, clamped_flow)
 
         guard_status, should_send, final_cmd = self.guard.evaluate(
             now=now_utc,
@@ -684,6 +765,7 @@ class HeatingEngine:
             ),
             boiler_in_s08=boiler.s08_lockout,
             boiler_burn_status_code=boiler.burn_status_code,
+            arrival_boost_active=commute_status.arrival_boost_active or commute_status.coming_home_active,
         )
 
         # Execute only in active mode; in shadow mode record simulated recommendation when unthrottled
@@ -794,7 +876,13 @@ class HeatingEngine:
                     f"部分传感器掉线（{names}），已自动按近期温差曲线模拟室温并提醒检查电池/连接"
                 )
 
-        await self._process_notifications(now_utc, rooms, guard_status, boiler)
+        await self._process_notifications(now_utc, rooms, guard_status, boiler, commute_status.calendar_warning)
+
+        billing_summary = build_gas_billing_summary(
+            self.config.gas_billing,
+            boiler,
+            now_utc.astimezone(BEIJING_TZ),
+        )
 
         snapshot = ControlSnapshot(
             timestamp=now_utc.isoformat(),
@@ -820,6 +908,12 @@ class HeatingEngine:
             last_applied_at=self._last_applied_at,
             sensor_fallback_active=sensor_fallback_active,
             sensor_fallback_message=sensor_fallback_message,
+            commute_status=commute_status,
+            gas_billing_summary=billing_summary,
+            thermal_model={
+                "heat_gain": round(self._rc_heat_gain, 5),
+                "loss_u": round(self._rc_loss_u, 5),
+            },
         )
         self._latest_snapshot = snapshot
 
@@ -857,8 +951,21 @@ class HeatingEngine:
             logger.warning("Failed to send HA notification (%s): %s", key, exc)
 
     async def _process_notifications(
-        self, now_utc: datetime, rooms: List[Any], guard_status: Any, boiler: BoilerStatus
+        self,
+        now_utc: datetime,
+        rooms: List[Any],
+        guard_status: Any,
+        boiler: BoilerStatus,
+        calendar_warning: Optional[str] = None,
     ) -> None:
+        if calendar_warning:
+            await self._send_rate_limited_alert(
+                "calendar_warning",
+                "威能智能供暖：苹果排班日历提醒",
+                calendar_warning,
+                now_utc,
+                cooldown_minutes=1440,
+            )
         current_offline = {r.name for r in rooms if r.simulated}
         newly_offline = sorted(current_offline - self._previously_offline_rooms)
         recovered = sorted(self._previously_offline_rooms - current_offline)
@@ -1201,3 +1308,63 @@ class HeatingEngine:
         self.db.save_params_updated_at(datetime.now(timezone.utc).isoformat())
         self.db.update_learning_status(snapshot_id, applied=False, status="rolled_back")
         return restored
+
+    async def _sync_work_calendar_internal(self, now_utc: datetime) -> None:
+        wcal = self.config.work_calendar
+        try:
+            text = await fetch_ics_text(
+                wcal.ics_url,
+                demo_mode=(self.config.ha.connection_mode == "demo"),
+            )
+            self._cached_shifts = parse_ics_shifts(
+                text,
+                wcal.work_keywords,
+                now_utc,
+                commute_minutes=wcal.commute_minutes,
+            )
+            self._calendar_sync_error = None
+        except Exception as exc:
+            self._calendar_sync_error = str(exc)
+        self._last_calendar_sync = now_utc
+
+    async def update_work_calendar(self, work_calendar: WorkCalendarConfig) -> AppConfig:
+        self.config.work_calendar = work_calendar
+        self.db.save_config(self.config)
+        self._last_calendar_sync = None
+        if work_calendar.enabled and (work_calendar.ics_url.strip() or self.config.ha.connection_mode == "demo"):
+            await self._sync_work_calendar_internal(datetime.now(timezone.utc))
+        else:
+            self._cached_shifts = []
+            self._calendar_sync_error = None
+        await self.step_once(force_telemetry=False)
+        return self.config
+
+    async def sync_work_calendar(self) -> ControlSnapshot:
+        await self._sync_work_calendar_internal(datetime.now(timezone.utc))
+        return await self.step_once(force_telemetry=False)
+
+    async def trigger_coming_home(self) -> ControlSnapshot:
+        now_utc = datetime.now(timezone.utc)
+        mins = max(15, int(self.config.work_calendar.arrival_boost_minutes))
+        self._coming_home_until = now_utc + timedelta(minutes=mins)
+        self._arrival_boost_until = now_utc + timedelta(minutes=mins)
+        self.guard._in_deadband_hold = False
+        self.guard.reset_command_cooldown()
+        return await self.step_once(force_telemetry=False)
+
+    async def update_gas_billing(self, gas_billing: GasBillingConfig) -> AppConfig:
+        boiler = self._latest_snapshot.boiler if self._latest_snapshot else BoilerStatus()
+        anchored = anchor_gas_billing_config(
+            gas_billing,
+            self.config.gas_billing,
+            boiler,
+            datetime.now(timezone.utc).astimezone(BEIJING_TZ),
+        )
+        self.config.gas_billing = anchored
+        self.db.save_config(self.config)
+        await self.step_once(force_telemetry=False)
+        return self.config
+
+    def get_hydronic_balance(self, hours: int = 72) -> HydronicBalanceReport:
+        rows = self.db.query_telemetry(hours=max(6, min(168, hours)))
+        return analyze_hydronic_balance(rows, self.config.entities.rooms, self.config.schedules)

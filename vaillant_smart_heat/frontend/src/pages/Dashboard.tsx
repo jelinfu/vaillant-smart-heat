@@ -3,6 +3,8 @@ import {
   Activity,
   AlertTriangle,
   Battery,
+  CalendarClock,
+  Car,
   Droplets,
   Flame,
   Gauge,
@@ -23,6 +25,7 @@ interface DashboardProps {
   onQuickOverride: (target: number) => Promise<void>;
   onClearOverride: () => Promise<void>;
   onControlDHW: (body: { operation_mode?: 'on' | 'off'; temperature?: number }) => Promise<void>;
+  onComingHome?: () => Promise<void>;
   busy: boolean;
 }
 
@@ -43,9 +46,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onQuickOverride,
   onClearOverride,
   onControlDHW,
+  onComingHome,
   busy,
 }) => {
   const { boiler, controller, guard, rooms } = snapshot;
+  const billing = snapshot.gas_billing_summary;
+  const commute = snapshot.commute_status;
   const guardBadge = GUARD_LABELS[guard.state] ?? GUARD_LABELS.idle;
   const slopeSign = snapshot.indoor_slope_c_per_h >= 0 ? '+' : '';
   const weightedDisplay =
@@ -250,6 +256,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       )}
 
+      {/* Apple Calendar Link Expiry / Sync Warning */}
+      {commute?.enabled && commute.calendar_warning && (
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-amber-200">
+          <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+          <div className="text-sm leading-relaxed">
+            <div className="font-semibold text-amber-300">苹果排班日历订阅提醒</div>
+            <p className="mt-0.5 text-amber-200/90">{commute.calendar_warning}</p>
+          </div>
+        </div>
+      )}
+
       {/* Hero Row */}
       <div className="fold-split-grid grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-12">
         {/* Left: Indoor Weighted Temp & Quick Controls */}
@@ -286,6 +303,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
           {snapshot.schedule_phase_detail && (
             <div className="mt-3 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-amber-200/90">
               {snapshot.schedule_phase_detail}
+            </div>
+          )}
+
+          {commute?.enabled && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-950/60 px-3 py-2 text-xs">
+              <div className="flex items-center gap-2 text-slate-300">
+                <CalendarClock className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <span>{commute.detail}</span>
+              </div>
+              {commute.state === 'eco_active' && onComingHome && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onComingHome}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-300 transition hover:bg-amber-500/25 disabled:opacity-50"
+                >
+                  <Car className="h-3.5 w-3.5" /> 准备回家
+                </button>
+              )}
             </div>
           )}
 
@@ -443,6 +479,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   </div>
                   {boiler.gas_today_kwh != null && (
                     <div className="text-[10px] text-slate-500">
+                      {billing?.today_ch_cost_yuan != null ? `≈ ¥${billing.today_ch_cost_yuan.toFixed(2)} · ` : ''}
                       {boiler.gas_today_kwh.toFixed(1)} kWh
                       {(boiler.gas_calibration_factor ?? 1) !== 1
                         ? ` · ×${boiler.gas_calibration_factor}`
@@ -456,7 +493,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     {boiler.gas_yesterday_kwh != null ? `${(boiler.gas_yesterday_kwh / 10).toFixed(2)} m³` : '--'}
                   </div>
                   {boiler.gas_yesterday_kwh != null && (
-                    <div className="text-[10px] text-slate-500">{boiler.gas_yesterday_kwh.toFixed(1)} kWh</div>
+                    <div className="text-[10px] text-slate-500">
+                      {billing?.yesterday_ch_cost_yuan != null ? `≈ ¥${billing.yesterday_ch_cost_yuan.toFixed(2)} · ` : ''}
+                      {boiler.gas_yesterday_kwh.toFixed(1)} kWh
+                    </div>
                   )}
                 </div>
                 <div className="rounded-2xl bg-slate-950/70 px-2.5 py-2 sm:px-3 sm:py-2.5">
@@ -465,7 +505,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     {boiler.gas_monthly_kwh != null ? `${(boiler.gas_monthly_kwh / 10).toFixed(1)} m³` : '--'}
                   </div>
                   {boiler.gas_monthly_kwh != null && (
-                    <div className="text-[10px] text-slate-500">{boiler.gas_monthly_kwh.toFixed(0)} kWh</div>
+                    <div className="text-[10px] text-slate-500">
+                      {billing?.month_ch_cost_yuan != null ? `≈ ¥${billing.month_ch_cost_yuan.toFixed(0)} · ` : ''}
+                      {boiler.gas_monthly_kwh.toFixed(0)} kWh
+                    </div>
                   )}
                 </div>
               </div>

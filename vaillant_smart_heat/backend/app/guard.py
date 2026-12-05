@@ -59,6 +59,7 @@ class AntiShortCycleGuard:
         current_gateway_target: Optional[float] = None,
         boiler_in_s08: bool = False,
         boiler_burn_status_code: Optional[int] = None,
+        arrival_boost_active: bool = False,
     ) -> Tuple[GuardStatus, bool, Dict[str, Any]]:
         """Decide whether to emit a gateway command and report safety/TRV diagnostics."""
         # Track actual CH boiler flame transitions (exclude DHW domestic hot water ignitions)
@@ -127,7 +128,9 @@ class AntiShortCycleGuard:
                 self._in_deadband_hold = False
         else:
             wake_margin = min(0.15, params.hysteresis_c)
-            if t_in >= target_temp + params.hysteresis_c:
+            if arrival_boost_active and t_in < target_temp - 0.1:
+                self._in_deadband_hold = False
+            elif t_in >= target_temp + params.hysteresis_c:
                 self._in_deadband_hold = True
             elif t_in <= target_temp - wake_margin:
                 self._in_deadband_hold = False

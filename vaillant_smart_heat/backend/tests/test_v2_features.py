@@ -1,0 +1,332 @@
+"""Tests for V2.0 Apple Calendar commute eco, arrival boost, tiered RMB billing, and hydronic balance."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from fastapi.testclient import TestClient
+
+from app.billing import anchor_gas_billing_config, build_gas_billing_summary
+from app.hydronic import analyze_hydronic_balance
+from app.main import create_app
+from app.models import (
+    BoilerStatus,
+    ControllerParams,
+    GasBillingConfig,
+    RoomSensorConfig,
+    ScheduleBlock,
+    WorkCalendarConfig,
+)
+from app.work_calendar import (
+    BEIJING_TZ,
+    evaluate_commute_eco,
+    normalize_ics_url,
+    parse_ics_shifts,
+    parse_occupancy_state,
+)
+
+
+def test_ics_parsing_keywords_all_day_and_folding():
+    assert normalize_ics_url("webcal://p12-caldav.icloud.com/test.ics") == "https://p12-caldav.icloud.com/test.ics"
+    now_bj = datetime(2026, 12, 6, 10, 0, tzinfo=BEIJING_TZ)
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "BEGIN:VEVENT\r\n"
+        "SUMMARY:全天休息日\r\n"
+        "DTSTART;VALUE=DATE:20261206\r\n"
+        "DTEND;VALUE=DATE:20261207\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "SUMMARY:白\r\n"
+        " 班门诊\r\n"
+        "DTSTART;TZID=Asia/Shanghai:20261206T090000\r\n"
+        "DTEND;TZID=Asia/Shanghai:20261206T180000\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "SUMMARY:白班取消\r\n"
+        "STATUS:CANCELLED\r\n"
+        "DTSTART;TZID=Asia/Shanghai:20261207T090000\r\n"
+        "DTEND;TZID=Asia/Shanghai:20261207T180000\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "SUMMARY:朋友聚餐\r\n"
+        "DTSTART;TZID=Asia/Shanghai:20261206T190000\r\n"
+        "DTEND;TZID=Asia/Shanghai:20261206T210000\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    shifts = parse_ics_shifts(ics, "班,值班", now_bj.astimezone(timezone.utc), commute_minutes=30)
+    assert len(shifts) == 1
+    assert shifts[0].summary == "白班门诊"
+    assert "18:30:00" in shifts[0].arrival_home_iso
+
+
+def test_commute_eco_partner_home_hold_eco_preheat_and_warning():
+    now_bj = datetime(2026, 12, 6, 11, 0, tzinfo=BEIJING_TZ)
+    now_utc = now_bj.astimezone(timezone.utc)
+    ics = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "SUMMARY:白班\n"
+        "DTSTART;TZID=Asia/Shanghai:20261206T090000\n"
+        "DTEND;TZID=Asia/Shanghai:20261206T180000\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    shifts = parse_ics_shifts(ics, "班", now_utc, commute_minutes=30)
+    cfg = WorkCalendarConfig(
+        enabled=True,
+        ics_url="https://example.com/work.ics",
+        work_keywords="班",
+        commute_minutes=30,
+        eco_target_temp=20.0,
+        home_occupancy_entity="input_boolean.home_occupied",
+    )
+    params = ControllerParams(estimated_warmup_rate_c_per_h=0.5)
+
+    # 1) Partner is home -> hold 20.5°C
+    tgt1, _, _, st1 = evaluate_commute_eco(
+        now_utc=now_utc,
+        base_target=20.5,
+        base_phase="steady",
+        base_detail="",
+        current_temp=20.3,
+        outdoor_temp=8.0,
+        params=params,
+        cfg=cfg,
+        shifts=shifts,
+        home_occupied=True,
+        coming_home_until=None,
+        arrival_boost_until=None,
+        last_sync_at=now_utc.isoformat(),
+        sync_error=None,
+        override_active=False,
+    )
+    assert tgt1 == 20.5
+    assert st1.state == "partner_home_hold"
+
+    # 2) Partner away during shift -> drop to 20.0°C eco
+    tgt2, _, _, st2 = evaluate_commute_eco(
+        now_utc=now_utc,
+        base_target=20.5,
+        base_phase="steady",
+        base_detail="",
+        current_temp=20.0,
+        outdoor_temp=8.0,
+        params=params,
+        cfg=cfg,
+        shifts=shifts,
+        home_occupied=False,
+        coming_home_until=None,
+        arrival_boost_until=None,
+        last_sync_at=now_utc.isoformat(),
+        sync_error=None,
+        override_active=False,
+    )
+    assert tgt2 == 20.0
+    assert st2.state == "eco_active"
+
+    # 3) Near commute arrival (17:45 vs 18:30 arrival -> 45 min left, deficit 0.5°C -> preheat)
+    near_home_utc = datetime(2026, 12, 6, 17, 45, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+    tgt3, phase3, _, st3 = evaluate_commute_eco(
+        now_utc=near_home_utc,
+        base_target=20.5,
+        base_phase="steady",
+        base_detail="",
+        current_temp=19.9,
+        outdoor_temp=5.0,
+        params=params,
+        cfg=cfg,
+        shifts=shifts,
+        home_occupied=False,
+        coming_home_until=None,
+        arrival_boost_until=None,
+        last_sync_at=now_utc.isoformat(),
+        sync_error=None,
+        override_active=False,
+    )
+    assert tgt3 == 20.5
+    assert phase3 == "preheat"
+    assert st3.state == "preheating_home"
+
+    # 4) Empty shifts -> 6-month expiry warning
+    _, _, _, st_warn = evaluate_commute_eco(
+        now_utc=now_utc,
+        base_target=20.5,
+        base_phase="steady",
+        base_detail="",
+        current_temp=20.4,
+        outdoor_temp=8.0,
+        params=params,
+        cfg=cfg,
+        shifts=[],
+        home_occupied=True,
+        coming_home_until=None,
+        arrival_boost_until=None,
+        last_sync_at=now_utc.isoformat(),
+        sync_error=None,
+        override_active=False,
+    )
+    assert st_warn.calendar_warning is not None
+    assert parse_occupancy_state({"state": "on"}) is True
+    assert parse_occupancy_state({"state": "off"}) is False
+    assert parse_occupancy_state({"state": "2"}) is True
+
+
+def test_gas_billing_manual_anchor_and_tier_upgrade():
+    now_bj = datetime(2026, 12, 6, 12, 0, tzinfo=BEIJING_TZ)
+    prev_cfg = GasBillingConfig()
+    boiler_now = BoilerStatus(
+        gas_today_kwh=20.0,       # 2.0 m³
+        gas_yesterday_kwh=25.0,   # 2.5 m³
+        gas_monthly_kwh=300.0,    # 30.0 m³
+        gas_yearly_kwh=1200.0,    # 120.0 m³
+        dhw_gas_today_kwh=5.0,    # 0.5 m³
+        dhw_gas_yesterday_kwh=5.0,
+        dhw_gas_monthly_kwh=50.0, # 5.0 m³ -> boiler month = 35.0
+        dhw_gas_yearly_kwh=300.0, # 30.0 m³ -> boiler yearly = 150.0
+    )
+    req_cfg = GasBillingConfig(
+        tier1_price=3.0,
+        tier2_price=4.0,
+        tier3_price=5.0,
+        tier1_limit_m3=400.0,
+        tier2_limit_m3=1000.0,
+        cycle_used_manual_m3=395.0,
+        month_total_manual_m3=50.0,
+    )
+    anchored = anchor_gas_billing_config(req_cfg, prev_cfg, boiler_now, now_bj)
+    assert anchored.cycle_anchor_boiler_yearly_m3 == 150.0
+    assert anchored.month_anchor_boiler_monthly_m3 == 35.0
+
+    # Later boiler yearly grows +10 m³ -> cycle crosses 400 limit (395 + 10 = 405) into Tier 2 (¥4.0)
+    boiler_later = boiler_now.model_copy(
+        update={
+            "gas_yearly_kwh": 1300.0,  # +10 m³
+            "gas_monthly_kwh": 400.0,  # +10 m³
+        }
+    )
+    summary = build_gas_billing_summary(anchored, boiler_later, now_bj)
+    assert summary.cycle_used_m3 == 405.0
+    assert summary.active_tier == 2
+    assert summary.active_price_per_m3 == 4.0
+    assert summary.month_total_m3 == 60.0
+    assert summary.month_total_cost_yuan == 240.0
+    assert summary.today_total_m3 == 2.5
+    assert summary.today_total_cost_yuan == 10.0
+    assert summary.manual_calibrated is True
+
+
+def test_hydronic_balance_detects_lagging_room_and_excludes_zero_weight():
+    rooms_cfg = [
+        RoomSensorConfig(id="living", name="客厅", temp_entity="sensor.living", default_weight=0.6, enabled=True),
+        RoomSensorConfig(id="bedroom", name="卧室", temp_entity="sensor.bedroom", default_weight=0.4, enabled=True),
+        RoomSensorConfig(id="fresh_air", name="新风", temp_entity="sensor.fa", default_weight=0.0, enabled=True),
+    ]
+    schedules = [ScheduleBlock(id="d", name="Day", room_weights={"living": 0.6, "bedroom": 0.4, "fresh_air": 0.0})]
+
+    t0 = datetime(2026, 12, 5, 6, 0, tzinfo=timezone.utc)
+    rows = []
+    # Build 3 distinct 30-minute firing episodes where living rises 0.8°C/h and bedroom rises 0.35°C/h
+    for ep_idx in range(3):
+        base = t0 + timedelta(hours=ep_idx * 4)
+        for step in range(7):  # 30 min (5-min intervals)
+            frac = step / 6.0
+            rows.append(
+                {
+                    "ts": (base + timedelta(minutes=step * 5)).isoformat(),
+                    "boiler_burning": True,
+                    "data_quality": "clean",
+                    "room_temps": {
+                        "living": round(20.0 + 0.40 * frac, 2),
+                        "bedroom": round(19.5 + 0.16 * frac, 2),
+                        "fresh_air": 16.0,
+                    },
+                }
+            )
+        rows.append(
+            {
+                "ts": (base + timedelta(minutes=40)).isoformat(),
+                "boiler_burning": False,
+                "data_quality": "clean",
+                "room_temps": {"living": 20.4, "bedroom": 19.65, "fresh_air": 16.0},
+            }
+        )
+
+    report = analyze_hydronic_balance(rows, rooms_cfg, schedules)
+    assert report.firing_episodes == 3
+    assert report.status == "tune_recommended"
+    assert len(report.rooms) == 2
+    assert all(r.room_id != "fresh_air" for r in report.rooms)
+    assert "卧室" in report.headline
+    assert "回水" in report.advice
+
+
+def test_v2_api_endpoints_demo_mode(tmp_path):
+    asyncio.set_event_loop(asyncio.new_event_loop())
+    app = create_app(db_path=tmp_path / "v2_api.db", start_background=False)
+    client = TestClient(app)
+
+    r_scan = client.get("/api/discovery/scan")
+    assert r_scan.status_code == 200
+    assert any(c["entity_id"] == "input_boolean.home_occupied" for c in r_scan.json()["occupancy_candidates"])
+
+    r_cal = client.put(
+        "/api/config/work-calendar",
+        json={
+            "enabled": True,
+            "ics_url": "demo://shifts",
+            "work_keywords": "班,值班",
+            "commute_minutes": 30,
+            "eco_target_temp": 20.0,
+            "away_mode_scope": "shift_only",
+            "home_occupancy_entity": "input_boolean.home_occupied",
+            "arrival_boost_minutes": 20,
+            "arrival_boost_delta_c": 4.0,
+        },
+    )
+    assert r_cal.status_code == 200
+    assert r_cal.json()["work_calendar"]["enabled"] is True
+
+    r_sync = client.post("/api/commute/sync")
+    assert r_sync.status_code == 200
+    assert r_sync.json()["commute_status"]["upcoming_shifts_count"] >= 1
+
+    r_sched = client.put(
+        "/api/schedules",
+        json=[
+            {
+                "id": "all_day",
+                "name": "全天测试",
+                "days": [0, 1, 2, 3, 4, 5, 6],
+                "start_time": "00:00",
+                "end_time": "23:59",
+                "target_temp": 24.0,
+                "room_weights": {},
+            }
+        ],
+    )
+    assert r_sched.status_code == 200
+
+    r_home = client.post("/api/commute/coming-home")
+    assert r_home.status_code == 200
+    assert r_home.json()["commute_status"]["arrival_boost_active"] is True
+    assert r_home.json()["commute_status"]["state"] == "arrival_boost"
+
+    r_bill = client.put(
+        "/api/config/gas-billing",
+        json={
+            "tier1_price": 3.4,
+            "tier2_price": 4.05,
+            "tier3_price": 5.1,
+            "tier1_limit_m3": 400.0,
+            "tier2_limit_m3": 1000.0,
+            "cycle_used_manual_m3": 120.0,
+        },
+    )
+    assert r_bill.status_code == 200
+    assert r_bill.json()["gas_billing"]["tier1_price"] == 3.4
+
+    r_hyd = client.get("/api/analytics/hydronic-balance")
+    assert r_hyd.status_code == 200
+    assert "rooms" in r_hyd.json()

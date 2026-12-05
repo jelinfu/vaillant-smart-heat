@@ -6,11 +6,14 @@ import type {
   ControllerParams,
   DiscoveredEntities,
   EntityBinding,
+  GasBillingConfig,
   HAConfig,
+  HydronicBalanceReport,
   LearningSnapshot,
   ScheduleBlock,
   TelemetryPoint,
   WeatherForecastResponse,
+  WorkCalendarConfig,
 } from './types';
 
 function getAppBaseHref(): string {
@@ -77,6 +80,14 @@ export const api = {
     request<{ ok: boolean; message: string }>('./api/notify/test', { method: 'POST' }),
   saveSchedules: (schedules: ScheduleBlock[]) =>
     request<AppConfig>('./api/schedules', { method: 'PUT', body: JSON.stringify(schedules) }),
+  saveWorkCalendar: (body: WorkCalendarConfig) =>
+    request<AppConfig>('./api/config/work-calendar', { method: 'PUT', body: JSON.stringify(body) }),
+  syncWorkCalendar: () => request<ControlSnapshot>('./api/commute/sync', { method: 'POST' }),
+  triggerComingHome: () => request<ControlSnapshot>('./api/commute/coming-home', { method: 'POST' }),
+  saveGasBilling: (body: GasBillingConfig) =>
+    request<AppConfig>('./api/config/gas-billing', { method: 'PUT', body: JSON.stringify(body) }),
+  getHydronicBalance: (hours = 72) =>
+    request<HydronicBalanceReport>(`./api/analytics/hydronic-balance?hours=${hours}`),
   getTelemetry: (hours = 24, scope: 'today' | 'rolling' = 'rolling') =>
     request<{ hours: number; scope?: string; count: number; items: TelemetryPoint[] }>(
       `./api/telemetry?hours=${hours}&scope=${scope}`

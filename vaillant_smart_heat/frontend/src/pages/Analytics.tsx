@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BrainCircuit,
   Check,
+  Coins,
   Flame,
   History,
   LineChart as LineChartIcon,
   Play,
   RotateCcw,
+  Sliders,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -21,11 +24,21 @@ import {
   YAxis,
 } from 'recharts';
 import { api } from '../api';
-import type { ControlActionLog, ControlSnapshot, LearningSnapshot, TelemetryPoint } from '../types';
+import type {
+  ControlActionLog,
+  ControlSnapshot,
+  GasBillingConfig,
+  HydronicBalanceReport,
+  LearningSnapshot,
+  TelemetryPoint,
+  WeatherForecastResponse,
+} from '../types';
 
 interface AnalyticsProps {
   snapshot?: ControlSnapshot | null;
   autoApplyLearning?: boolean;
+  gasBilling?: GasBillingConfig;
+  onSaveGasBilling?: (gb: GasBillingConfig) => Promise<void>;
   onRefresh?: () => Promise<void>;
 }
 
@@ -88,15 +101,35 @@ const LEARN_STATUS_META: Record<string, { label: string; cls: string }> = {
   rolled_back: { label: '已回滚', cls: 'bg-sky-500/15 text-sky-300 border border-sky-500/30' },
 };
 
+const DEFAULT_GAS_BILLING: GasBillingConfig = {
+  tier1_price: 3.3,
+  tier2_price: 3.95,
+  tier3_price: 4.95,
+  tier1_limit_m3: 400,
+  tier2_limit_m3: 1000,
+  cycle_used_manual_m3: null,
+  month_total_manual_m3: null,
+  month_bill_manual_yuan: null,
+};
+
 export const Analytics: React.FC<AnalyticsProps> = ({
   snapshot,
   autoApplyLearning = false,
+  gasBilling,
+  onSaveGasBilling,
   onRefresh,
 }) => {
   const [range, setRange] = useState<'today' | 6 | 24 | 72>('today');
   const [telemetry, setTelemetry] = useState<TelemetryPoint[]>([]);
   const [learning, setLearning] = useState<LearningSnapshot[]>([]);
   const [actions, setActions] = useState<ControlActionLog[]>([]);
+  const [hydronic, setHydronic] = useState<HydronicBalanceReport | null>(null);
+  const [forecast, setForecast] = useState<WeatherForecastResponse | null>(null);
+  const [billCfg, setBillCfg] = useState<GasBillingConfig>(() => gasBilling ?? DEFAULT_GAS_BILLING);
+  const lastServerBillRef = useRef<string>(JSON.stringify(gasBilling ?? DEFAULT_GAS_BILLING));
+  const [showBillingEdit, setShowBillingEdit] = useState(false);
+  const [savingBill, setSavingBill] = useState(false);
+  const [simDeltaC, setSimDeltaC] = useState<number>(-0.5);
   const [runningLearn, setRunningLearn] = useState(false);
   const [showAllLearning, setShowAllLearning] = useState(false);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
@@ -104,15 +137,28 @@ export const Analytics: React.FC<AnalyticsProps> = ({
 
   const showToast = (text: string, ok = true) => setToast({ ok, text });
 
+  useEffect(() => {
+    if (!gasBilling) return;
+    const incoming = JSON.stringify(gasBilling);
+    if (incoming !== lastServerBillRef.current) {
+      lastServerBillRef.current = incoming;
+      setBillCfg(gasBilling);
+    }
+  }, [gasBilling]);
+
   const loadAll = async (r = range) => {
-    const [telResp, learnList, actResp] = await Promise.all([
+    const [telResp, learnList, actResp, hydResp, fcResp] = await Promise.all([
       r === 'today' ? api.getTelemetry(24, 'today') : api.getTelemetry(r, 'rolling'),
       api.getLearningHistory(),
       api.getActions(30),
+      api.getHydronicBalance(72).catch(() => null),
+      api.getWeatherForecast().catch(() => null),
     ]);
     setTelemetry(telResp.items);
     setLearning(learnList);
     setActions(actResp.items);
+    if (hydResp) setHydronic(hydResp);
+    if (fcResp) setForecast(fcResp);
   };
 
   useEffect(() => {
@@ -211,12 +257,55 @@ export const Analytics: React.FC<AnalyticsProps> = ({
 
   const latestLearn = learning[0];
   const boiler = snapshot?.boiler;
+  const billingSummary = snapshot?.gas_billing_summary;
   const burningCount = telemetry.filter((p) => p.boiler_burning).length;
   const burnPct = telemetry.length > 0 ? Math.round((burningCount / telemetry.length) * 100) : null;
   const dayDeltaPct =
     boiler?.gas_today_kwh != null && boiler?.gas_yesterday_kwh != null && boiler.gas_yesterday_kwh > 0
       ? Math.round(((boiler.gas_today_kwh - boiler.gas_yesterday_kwh) / boiler.gas_yesterday_kwh) * 100)
       : null;
+
+  const simSavings = useMemo(() => {
+    const k = forecast?.gas_k_m3_per_cday;
+    if (k == null || !forecast?.days?.length) return null;
+    const price = billingSummary?.active_price_per_m3 ?? billCfg.tier1_price ?? 3.3;
+    let baseWeekM3 = 0;
+    let simWeekM3 = 0;
+    forecast.days.forEach((d) => {
+      if (d.temp_mean == null) return;
+      const baseDay = Math.max(0, k * Math.max(0, d.target_avg - d.temp_mean));
+      const simDay = Math.max(0, k * Math.max(0, d.target_avg + simDeltaC - d.temp_mean));
+      baseWeekM3 += baseDay;
+      simWeekM3 += simDay;
+    });
+    const scale7 = 7 / Math.max(1, forecast.days.length);
+    const weekDeltaM3 = (simWeekM3 - baseWeekM3) * scale7;
+    const weekDeltaYuan = weekDeltaM3 * price;
+    const monthDeltaM3 = weekDeltaM3 * (30 / 7);
+    const monthDeltaYuan = monthDeltaM3 * price;
+    return {
+      k,
+      weekDeltaM3: Number(weekDeltaM3.toFixed(2)),
+      weekDeltaYuan: Number(weekDeltaYuan.toFixed(1)),
+      monthDeltaM3: Number(monthDeltaM3.toFixed(1)),
+      monthDeltaYuan: Number(monthDeltaYuan.toFixed(0)),
+    };
+  }, [forecast, simDeltaC, billingSummary?.active_price_per_m3, billCfg.tier1_price]);
+
+  const handleSaveBilling = async () => {
+    if (!onSaveGasBilling) return;
+    setSavingBill(true);
+    try {
+      await onSaveGasBilling(billCfg);
+      lastServerBillRef.current = JSON.stringify(billCfg);
+      showToast('阶梯气价与实测修正数据已保存，实时账单已同步更新。', true);
+      setShowBillingEdit(false);
+    } catch (e: unknown) {
+      showToast(e instanceof Error ? e.message : '保存气价设置失败', false);
+    } finally {
+      setSavingBill(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -340,6 +429,371 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                 : '--'}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Tiered Gas Billing (RMB) + Manual Meter Correction + ±Savings Simulator */}
+      <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+              <Coins className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-white">阶梯气价账单（¥）与调温省钱模拟器</h2>
+              <p className="text-xs text-slate-400">
+                支持自定义三档阶梯气价及人工填报真实燃气表/账单修正值，并与调温幅度联动试算省气金额。
+              </p>
+            </div>
+          </div>
+          {onSaveGasBilling && (
+            <button
+              type="button"
+              onClick={() => setShowBillingEdit((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+            >
+              <Sliders className="h-3.5 w-3.5" />
+              {showBillingEdit ? '收起气价与修正设置' : '气价设置与实测数据修正'}
+            </button>
+          )}
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
+            <div className="text-[11px] text-slate-400">今日总花费（采暖+热水）</div>
+            <div className="mt-1 text-lg font-bold text-amber-300 sm:text-xl">
+              {billingSummary?.today_total_cost_yuan != null
+                ? `¥${billingSummary.today_total_cost_yuan.toFixed(2)}`
+                : '--'}
+            </div>
+            <div className="mt-0.5 text-[10px] text-slate-500">
+              {billingSummary?.today_total_m3 != null
+                ? `合计 ${billingSummary.today_total_m3.toFixed(2)} m³`
+                : '等待统计同步'}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
+            <div className="text-[11px] text-slate-400">昨日总花费</div>
+            <div className="mt-1 text-lg font-bold text-white sm:text-xl">
+              {billingSummary?.yesterday_total_cost_yuan != null
+                ? `¥${billingSummary.yesterday_total_cost_yuan.toFixed(2)}`
+                : '--'}
+            </div>
+            <div className="mt-0.5 text-[10px] text-slate-500">
+              {billingSummary?.yesterday_ch_cost_yuan != null
+                ? `其中采暖约 ¥${billingSummary.yesterday_ch_cost_yuan.toFixed(2)}`
+                : '--'}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
+            <div className="flex items-center justify-between text-[11px] text-slate-400">
+              <span>本月累计账单</span>
+              {billingSummary?.manual_calibrated && (
+                <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] text-emerald-300">
+                  已修正校准
+                </span>
+              )}
+            </div>
+            <div className="mt-1 text-lg font-bold text-slate-100 sm:text-xl">
+              {billingSummary?.month_total_cost_yuan != null
+                ? `¥${billingSummary.month_total_cost_yuan.toFixed(1)}`
+                : '--'}
+            </div>
+            <div className="mt-0.5 text-[10px] text-slate-500">
+              {billingSummary?.month_total_m3 != null
+                ? `本月合计 ${billingSummary.month_total_m3.toFixed(1)} m³`
+                : '--'}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
+            <div className="text-[11px] text-slate-400">当前阶梯档位</div>
+            <div className="mt-1 text-lg font-bold text-sky-300 sm:text-xl">
+              第 {billingSummary?.active_tier ?? 1} 档 · ¥{(billingSummary?.active_price_per_m3 ?? billCfg.tier1_price).toFixed(2)}
+            </div>
+            <div className="mt-0.5 text-[10px] text-slate-500">
+              本周期 {billingSummary?.cycle_used_m3?.toFixed(1) ?? '0.0'} m³
+              {billingSummary?.next_tier_remaining_m3 != null
+                ? ` · 距下档剩 ${billingSummary.next_tier_remaining_m3.toFixed(0)} m³`
+                : ' · 已处最高档'}
+            </div>
+          </div>
+        </div>
+
+        {showBillingEdit && onSaveGasBilling && (
+          <div className="mt-4 rounded-2xl border border-slate-800 bg-slate-950/70 p-4 text-xs">
+            <div className="mb-3 font-medium text-slate-200">当地阶梯气价标准设置</div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">一档单价 (¥/m³)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.1"
+                  value={billCfg.tier1_price}
+                  onChange={(e) => setBillCfg({ ...billCfg, tier1_price: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">一档年上限 (m³)</label>
+                <input
+                  type="number"
+                  step="10"
+                  min="10"
+                  value={billCfg.tier1_limit_m3}
+                  onChange={(e) => setBillCfg({ ...billCfg, tier1_limit_m3: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">二档单价 (¥/m³)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.1"
+                  value={billCfg.tier2_price}
+                  onChange={(e) => setBillCfg({ ...billCfg, tier2_price: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">二档年上限 (m³)</label>
+                <input
+                  type="number"
+                  step="10"
+                  min="20"
+                  value={billCfg.tier2_limit_m3}
+                  onChange={(e) => setBillCfg({ ...billCfg, tier2_limit_m3: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">三档单价 (¥/m³)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.1"
+                  value={billCfg.tier3_price}
+                  onChange={(e) => setBillCfg({ ...billCfg, tier3_price: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+                />
+              </div>
+            </div>
+
+            <div className="mt-4 border-t border-slate-800 pt-3">
+              <div className="mb-1 font-medium text-slate-200">
+                实测数据手动修正（对接燃气表 / 燃气公司账单，可选）
+              </div>
+              <p className="mb-3 text-[11px] text-slate-400">
+                若锅炉累计读数与你燃气表或账单存在差额（包含灶具等其他用气），在此填入当前真实读数作为锚点，系统会在该修正值基础上自动累加后续新增用气；留空则恢复纯锅炉自动统计。
+              </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">本阶梯周期累计用气修正 (m³)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    value={billCfg.cycle_used_manual_m3 ?? ''}
+                    onChange={(e) =>
+                      setBillCfg({
+                        ...billCfg,
+                        cycle_used_manual_m3: e.target.value === '' ? null : Number(e.target.value),
+                      })
+                    }
+                    placeholder="例如 385.5（留空自动）"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-amber-300"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">本月总用气修正 (m³)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    value={billCfg.month_total_manual_m3 ?? ''}
+                    onChange={(e) =>
+                      setBillCfg({
+                        ...billCfg,
+                        month_total_manual_m3: e.target.value === '' ? null : Number(e.target.value),
+                      })
+                    }
+                    placeholder="例如 42.0（留空自动）"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-amber-300"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-slate-400">本月账单金额直接修正 (¥)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    value={billCfg.month_bill_manual_yuan ?? ''}
+                    onChange={(e) =>
+                      setBillCfg({
+                        ...billCfg,
+                        month_bill_manual_yuan: e.target.value === '' ? null : Number(e.target.value),
+                      })
+                    }
+                    placeholder="例如 138.6（留空按单价算）"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-amber-300"
+                  />
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBillCfg({
+                      ...billCfg,
+                      cycle_used_manual_m3: null,
+                      month_total_manual_m3: null,
+                      month_bill_manual_yuan: null,
+                    })
+                  }
+                  className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-slate-300 hover:text-white"
+                >
+                  清空手动修正
+                </button>
+                <button
+                  type="button"
+                  disabled={savingBill}
+                  onClick={handleSaveBilling}
+                  className="rounded-xl bg-amber-500 px-4 py-1.5 font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                >
+                  {savingBill ? '保存中...' : '保存气价与修正'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Temperature Delta Savings Simulator */}
+        <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-slate-200">
+                调温省钱模拟器（若全天排程微调{' '}
+                <strong className={simDeltaC <= 0 ? 'text-emerald-300' : 'text-amber-300'}>
+                  {simDeltaC > 0 ? `+${simDeltaC.toFixed(1)}` : simDeltaC.toFixed(1)}°C
+                </strong>
+                ）
+              </span>
+              <button
+                type="button"
+                onClick={() => setSimDeltaC(-0.5)}
+                className="text-[11px] text-slate-400 hover:text-slate-200"
+              >
+                重置 -0.5°C
+              </button>
+            </div>
+            <input
+              type="range"
+              min="-1.5"
+              max="1.0"
+              step="0.1"
+              value={simDeltaC}
+              onChange={(e) => setSimDeltaC(Number(e.target.value))}
+              className="h-5 w-full cursor-pointer accent-amber-500"
+            />
+          </div>
+
+          <div className="shrink-0 rounded-xl border border-slate-800 bg-slate-900/90 px-3.5 py-2 text-right">
+            {simSavings ? (
+              <>
+                <div className="text-xs font-semibold text-white">
+                  未来 7 天预计{' '}
+                  <span className={simSavings.weekDeltaM3 <= 0 ? 'text-emerald-400' : 'text-amber-400'}>
+                    {simSavings.weekDeltaM3 <= 0
+                      ? `少烧 ${Math.abs(simSavings.weekDeltaM3)} m³ · 省 ¥${Math.abs(simSavings.weekDeltaYuan)}`
+                      : `多烧 +${simSavings.weekDeltaM3} m³ · 多花 ¥${simSavings.weekDeltaYuan}`}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-400">
+                  按整月推算：{simSavings.monthDeltaM3 <= 0 ? '约省' : '约多'} {Math.abs(simSavings.monthDeltaM3)} m³（
+                  {simSavings.monthDeltaYuan <= 0 ? '省' : '加'} ¥{Math.abs(simSavings.monthDeltaYuan)}）
+                </div>
+              </>
+            ) : (
+              <div className="text-[11px] text-slate-400">等待完整天气与实测系数后自动计算</div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Hydronic Balance Advisor */}
+      {hydronic && (
+        <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+                <Wrench className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-white">暖气片水力平衡顾问（近 72h 诊断）</h2>
+                <p className="text-xs text-slate-400">{hydronic.headline}</p>
+              </div>
+            </div>
+            <span
+              className={`rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                hydronic.status === 'balanced'
+                  ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                  : hydronic.status === 'tune_recommended'
+                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                  : 'border-slate-700 bg-slate-800 text-slate-300'
+              }`}
+            >
+              {hydronic.status === 'balanced'
+                ? '平衡良好'
+                : hydronic.status === 'tune_recommended'
+                ? '建议微调阀门'
+                : `待积累升温段 (${hydronic.firing_episodes}次)`}
+            </span>
+          </div>
+
+          <p className="mt-3 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3.5 py-2.5 text-xs leading-relaxed text-slate-300">
+            {hydronic.advice}
+          </p>
+
+          {hydronic.rooms.length > 0 && (
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {hydronic.rooms.map((rm) => (
+                <div
+                  key={rm.room_id}
+                  className="rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white">{rm.name}</span>
+                    <span className="text-[11px] text-slate-400">
+                      均温 {rm.mean_temp != null ? `${rm.mean_temp.toFixed(1)}°C` : '--'}
+                      {rm.spread_from_avg_c != null
+                        ? ` (${rm.spread_from_avg_c >= 0 ? '+' : ''}${rm.spread_from_avg_c.toFixed(2)}°C)`
+                        : ''}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between text-[11px]">
+                    <span className="text-slate-400">燃烧升温速率</span>
+                    <span className="font-mono text-amber-300">
+                      {rm.heating_rate_c_per_h != null
+                        ? `${rm.heating_rate_c_per_h.toFixed(2)} °C/h (${rm.rate_ratio_pct ?? 100}%)`
+                        : '数据不足'}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full rounded-full ${
+                        (rm.rate_ratio_pct ?? 100) < 75 ? 'bg-amber-500' : 'bg-sky-400'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(8, rm.rate_ratio_pct ?? 100))}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

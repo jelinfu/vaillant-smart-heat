@@ -17,11 +17,14 @@ from ..models import (
     DHWControlRequest,
     DiscoveredEntities,
     EntityBinding,
+    GasBillingConfig,
     HAConfig,
+    HydronicBalanceReport,
     LearningSnapshot,
     OverrideRequest,
     ScheduleBlock,
     WeatherForecastResponse,
+    WorkCalendarConfig,
 )
 
 router = APIRouter(prefix="/api", tags=["smartheat"])
@@ -33,7 +36,7 @@ def get_engine(request: Request) -> Any:
 
 @router.get("/health")
 async def health() -> Dict[str, str]:
-    return {"status": "ok", "service": "vaillant-smart-heat", "version": "1.4.1"}
+    return {"status": "ok", "service": "vaillant-smart-heat", "version": "2.0.0"}
 
 
 @router.get("/status", response_model=ControlSnapshot)
@@ -133,6 +136,31 @@ async def get_schedules(engine: Any = Depends(get_engine)) -> List[ScheduleBlock
 @router.put("/schedules", response_model=AppConfig)
 async def put_schedules(body: List[ScheduleBlock], engine: Any = Depends(get_engine)) -> AppConfig:
     return await engine.update_schedules(body)
+
+
+@router.put("/config/work-calendar", response_model=AppConfig)
+async def put_work_calendar(body: WorkCalendarConfig, engine: Any = Depends(get_engine)) -> AppConfig:
+    return await engine.update_work_calendar(body)
+
+
+@router.post("/commute/sync", response_model=ControlSnapshot)
+async def post_commute_sync(engine: Any = Depends(get_engine)) -> ControlSnapshot:
+    return await engine.sync_work_calendar()
+
+
+@router.post("/commute/coming-home", response_model=ControlSnapshot)
+async def post_coming_home(engine: Any = Depends(get_engine)) -> ControlSnapshot:
+    return await engine.trigger_coming_home()
+
+
+@router.put("/config/gas-billing", response_model=AppConfig)
+async def put_gas_billing(body: GasBillingConfig, engine: Any = Depends(get_engine)) -> AppConfig:
+    return await engine.update_gas_billing(body)
+
+
+@router.get("/analytics/hydronic-balance", response_model=HydronicBalanceReport)
+async def get_hydronic_balance(hours: int = 72, engine: Any = Depends(get_engine)) -> HydronicBalanceReport:
+    return engine.get_hydronic_balance(hours=hours)
 
 
 @router.get("/telemetry")
