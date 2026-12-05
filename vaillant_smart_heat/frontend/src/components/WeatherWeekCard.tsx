@@ -87,7 +87,7 @@ export const WeatherWeekCard: React.FC = () => {
 
   if (loading && !data) {
     return (
-      <div className="rounded-2xl border border-slate-800/90 bg-slate-950/60 px-3.5 py-3 text-xs text-slate-400">
+      <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 text-xs text-slate-400 sm:p-5">
         正在获取未来一周天气与预计采暖用气...
       </div>
     );
@@ -95,7 +95,7 @@ export const WeatherWeekCard: React.FC = () => {
 
   if (!data || !data.available || data.days.length === 0) {
     return (
-      <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800/90 bg-slate-950/60 px-3.5 py-2.5 text-xs text-slate-400">
+      <div className="flex items-center justify-between gap-2 rounded-3xl border border-slate-800 bg-slate-900/90 p-4 text-xs text-slate-400 sm:p-5">
         <span>{data?.message || '暂未获取到未来天气预报数据'}</span>
         <button
           type="button"
@@ -112,9 +112,10 @@ export const WeatherWeekCard: React.FC = () => {
   }
 
   return (
-    <div className="rounded-2xl border border-slate-800/90 bg-slate-950/60 p-3.5">
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-medium text-slate-200">
+    <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <span className="flex items-center gap-2 text-sm font-semibold text-slate-200">
+          <CloudSun className="h-4 w-4 text-amber-400" />
           未来 {data.days.length} 天天气 · 预计采暖用气
         </span>
         <div className="flex items-center gap-2">
@@ -136,7 +137,7 @@ export const WeatherWeekCard: React.FC = () => {
       </div>
 
       <div className="overflow-x-auto pb-1">
-        <div className="grid grid-flow-col auto-cols-[minmax(4.5rem,1fr)] gap-1.5">
+        <div className="grid grid-flow-col auto-cols-[minmax(5.25rem,1fr)] gap-2 sm:gap-2.5">
           {data.days.map((d, idx) => {
             const dayTitle = d.is_today ? '今天' : idx === 1 ? '明天' : WEEKDAY_LABELS[d.weekday] ?? '--';
             const mmdd = d.date.slice(5).replace('-', '/');
@@ -146,7 +147,7 @@ export const WeatherWeekCard: React.FC = () => {
                 className={`flex flex-col items-center rounded-xl border px-2 py-2 text-center ${
                   d.is_today
                     ? 'border-amber-500/35 bg-amber-500/10'
-                    : 'border-slate-800/80 bg-slate-900/70'
+                    : 'border-slate-800/80 bg-slate-950/60'
                 }`}
               >
                 <div className={`text-[11px] font-medium ${d.is_today ? 'text-amber-300' : 'text-slate-200'}`}>
@@ -173,6 +174,11 @@ export const WeatherWeekCard: React.FC = () => {
                   <div className="mt-1 inline-flex items-center gap-0.5 text-[10px] text-sky-400">
                     <Droplets className="h-2.5 w-2.5" />
                     {Math.round(d.precipitation_probability)}%
+                  </div>
+                ) : d.precipitation != null && d.precipitation >= 0.1 ? (
+                  <div className="mt-1 inline-flex items-center gap-0.5 text-[10px] text-sky-400">
+                    <Droplets className="h-2.5 w-2.5" />
+                    {d.precipitation.toFixed(1)}mm
                   </div>
                 ) : (
                   <div className="mt-1 h-[14px]" />

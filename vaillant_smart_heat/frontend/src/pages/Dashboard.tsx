@@ -253,8 +253,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Hero Row */}
       <div className="fold-split-grid grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-12">
         {/* Left: Indoor Weighted Temp & Quick Controls */}
-        <div className="relative overflow-hidden rounded-3xl border border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/30 p-4 sm:p-6 lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="relative flex flex-col justify-between overflow-hidden rounded-3xl border border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/30 p-4 sm:p-6 lg:col-span-7">
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-800/90 px-3 py-1 text-xs font-medium text-slate-300">
                 <Activity className="h-3.5 w-3.5 text-amber-400" />
@@ -358,9 +359,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
               )}
             </div>
           </div>
-
-          <div className="mt-5">
-            <WeatherWeekCard />
           </div>
 
           <div className="mt-5 rounded-xl border border-slate-800/80 bg-slate-950/50 px-3.5 py-2.5 text-xs text-slate-300">
@@ -646,6 +644,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Full-Width 7-Day Weather & Gas Forecast */}
+      <WeatherWeekCard />
 
       {/* Multi-Room Xiaomi/Aqara Sensor Grid */}
       <div>
