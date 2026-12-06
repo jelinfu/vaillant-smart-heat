@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .models import HydronicBalanceReport, HydronicRoomMetric, RoomSensorConfig, ScheduleBlock
 
@@ -55,7 +55,7 @@ def analyze_hydronic_balance(
 
     # Steady-state room means on clean telemetry
     mean_acc: Dict[str, List[float]] = {r.id: [] for r in participating}
-    parsed_rows: List[TelemetryRowTuple] = []
+    raw_dated_rows: List[Tuple[datetime, Dict[str, Any]]] = []
     for row in clean_rows:
         try:
             ts = _parse_ts(row["ts"])
@@ -66,9 +66,30 @@ def analyze_hydronic_balance(
             val = rtemps.get(r.id)
             if isinstance(val, (int, float)):
                 mean_acc[r.id].append(float(val))
-        parsed_rows.append((ts, bool(row.get("boiler_burning")), rtemps))
+        raw_dated_rows.append((ts, row))
 
-    parsed_rows.sort(key=lambda item: item[0])
+    raw_dated_rows.sort(key=lambda item: item[0])
+
+    parsed_rows: List[TelemetryRowTuple] = []
+    prev_gas: Optional[float] = None
+    prev_ts: Optional[datetime] = None
+    for ts, row in raw_dated_rows:
+        burning = bool(row.get("boiler_burning"))
+        raw_gas = row.get("gas_today_kwh")
+        gas_val = float(raw_gas) if isinstance(raw_gas, (int, float)) else None
+        raw_app = row.get("applied_output")
+        app_val = float(raw_app) if isinstance(raw_app, (int, float)) else None
+
+        gas_increased = False
+        if gas_val is not None and prev_gas is not None and prev_ts is not None:
+            dt_min = (ts - prev_ts).total_seconds() / 60.0
+            dg = gas_val - prev_gas
+            if 0.0 < dt_min <= 15.0 and dg >= 0.05 and (app_val is None or app_val >= 35.0):
+                gas_increased = True
+
+        prev_gas = gas_val
+        prev_ts = ts
+        parsed_rows.append((ts, burning or gas_increased, row.get("room_temps") or {}))
 
     # Cluster intermittent boiler burning waves (gap <= 22 min, >= 15 min span, >= 2 burn samples)
     episodes: List[List[TelemetryRowTuple]] = []

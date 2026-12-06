@@ -85,9 +85,12 @@ class DualLoopController:
         if is_coasting and self._integral > 0.0:
             self._integral = 0.0
         if allow_integral:
-            if error > 0.6 and not is_coasting:
-                # Freeze integral accumulation during large-deficit warm-up (handled by boost_term)
+            if error > 1.0 and not is_coasting:
+                # Freeze integral accumulation during large-deficit cold start (handled by boost_term >= 3°C)
                 pass
+            elif error > 0.6 and not is_coasting:
+                # Attenuated integral accumulation for moderate deficits (0.6..1.0°C) where boost_term is still small
+                self._integral += 0.5 * error * dt_h
             elif self._integral > 0.0 and error <= 0.12 and indoor_slope_c_per_h > 0.05 and not is_coasting:
                 # Room reached target and is still warming: smoothly bleed excess integral
                 bleed = min(self._integral, (0.6 + indoor_slope_c_per_h * 1.5) * dt_h)
@@ -118,6 +121,12 @@ class DualLoopController:
             high_floor = max(params.min_flow_temp, min(params.max_flow_temp, max(params.min_flow_temp + 6.0, 50.0)))
             preheat_floor = low_floor + taper * (high_floor - low_floor)
             desired_flow = max(desired_flow, preheat_floor)
+        elif not is_coasting and error >= 0.45:
+            taper = min(1.0, (error - 0.45) / 0.25)
+            low_floor = max(params.min_flow_temp, min(params.max_flow_temp, max(params.min_flow_temp + 2.0, 46.0)))
+            high_floor = max(params.min_flow_temp, min(params.max_flow_temp, max(params.min_flow_temp + 4.5, 48.5)))
+            steady_floor = low_floor + taper * (high_floor - low_floor)
+            desired_flow = max(desired_flow, steady_floor)
 
         # Thermodynamic 30-minute forward prediction combining measured slope + RC expectation
         if error > -params.hysteresis_c:

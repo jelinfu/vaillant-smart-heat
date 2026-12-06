@@ -510,3 +510,55 @@ def test_occupancy_debounce_and_arrival_boost_only_from_eco(tmp_path, monkeypatc
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     loop.run_until_complete(run_scenario())
+
+
+def test_hydronic_balance_uses_gas_increment_when_5min_samples_miss_short_burns():
+    rooms_cfg = [
+        RoomSensorConfig(id="living", name="客厅", temp_entity="sensor.living", default_weight=0.65, enabled=True),
+        RoomSensorConfig(id="bedroom", name="卧室", temp_entity="sensor.bedroom", default_weight=0.35, enabled=True),
+    ]
+    schedules = [ScheduleBlock(id="d", name="Day", room_weights={"living": 0.65, "bedroom": 0.35})]
+
+    t0 = datetime(2026, 12, 5, 22, 0, tzinfo=timezone.utc)
+    rows = []
+
+    # Standby cooling segment (applied_output=30.0) with slight gas tick -> must NOT be counted as active heating
+    for step in range(4):
+        rows.append(
+            {
+                "ts": (t0 + timedelta(minutes=step * 5)).isoformat(),
+                "boiler_burning": False,
+                "applied_output": 30.0,
+                "gas_today_kwh": round(19.8 + step * 0.06, 2),
+                "data_quality": "clean",
+                "room_temps": {"living": 20.3, "bedroom": 19.7},
+            }
+        )
+
+    # 3 warmup waves where 5-min samples miss short burns (boiler_burning=False everywhere)
+    # Wave 1 starts after midnight reset (gas_today_kwh drops from 20.0 -> 0.0 then climbs +0.2 per 5-min step)
+    for wave in range(3):
+        base = t0 + timedelta(hours=2 + wave * 6)
+        for step in range(7):  # 30 min per wave
+            frac = step / 6.0
+            rows.append(
+                {
+                    "ts": (base + timedelta(minutes=step * 5)).isoformat(),
+                    "boiler_burning": False,
+                    "applied_output": 50.0,
+                    "gas_today_kwh": round(0.2 * step, 2),
+                    "data_quality": "clean",
+                    "room_temps": {
+                        "living": round(19.8 + 0.45 * frac, 2),
+                        "bedroom": round(19.4 + 0.16 * frac, 2),
+                    },
+                }
+            )
+
+    report = analyze_hydronic_balance(rows, rooms_cfg, schedules)
+    assert report.firing_episodes == 3
+    assert report.status == "tune_recommended"
+    assert "卧室" in report.headline
+    for rm in report.rooms:
+        assert rm.heating_rate_c_per_h is not None
+

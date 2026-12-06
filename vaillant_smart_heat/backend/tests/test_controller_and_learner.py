@@ -563,6 +563,110 @@ def test_learner_ignores_eco_target_drop_cooling_overshoot(tmp_path):
     assert tuned.kd == params.kd
 
 
+def test_steady_flow_floor_and_moderate_integral_on_mild_outdoor():
+    entities = EntityBinding(climate_entity="climate.zhi_neng_wang_guan", driver_mode="auto")
+    params = ControllerParams(curve_intercept=35.5, curve_slope=1.196, min_flow_temp=44.0, max_flow_temp=65.0)
+    climate_attrs = {"min_temp": 30.0, "max_temp": 75.0, "target_temp_step": 0.5}
+    boiler = BoilerStatus(burning=False, flow_temp=31.0)
+
+    # 1) Moderate deficit (error=0.62) in steady phase on mild 16°C day -> floor >= 47.5°C, strictly below preheat
+    ctrl_steady = DualLoopController()
+    bd_steady, _ = ctrl_steady.compute(
+        weighted_temp=19.88,
+        target_temp=20.5,
+        indoor_slope_c_per_h=0.0,
+        outdoor_temp=16.0,
+        forecast_temp_2h=15.5,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        schedule_phase="steady",
+    )
+    ctrl_preheat = DualLoopController()
+    bd_preheat, _ = ctrl_preheat.compute(
+        weighted_temp=19.88,
+        target_temp=20.5,
+        indoor_slope_c_per_h=0.0,
+        outdoor_temp=16.0,
+        forecast_temp_2h=15.5,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        schedule_phase="preheat",
+    )
+    assert 47.5 <= bd_steady.desired_flow_temp < 50.0
+    assert bd_preheat.desired_flow_temp > bd_steady.desired_flow_temp
+
+    # 2) Small deficit (error=0.40) -> steady floor does NOT trigger
+    ctrl_small = DualLoopController()
+    bd_small, _ = ctrl_small.compute(
+        weighted_temp=20.1,
+        target_temp=20.5,
+        indoor_slope_c_per_h=0.0,
+        outdoor_temp=16.0,
+        forecast_temp_2h=15.5,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        schedule_phase="steady",
+    )
+    assert bd_small.desired_flow_temp < 46.0
+
+    # 3) Coasting phase (ramp_down / early_coast) -> steady floor does NOT trigger
+    for phase in ("ramp_down", "early_coast"):
+        ctrl_coast = DualLoopController()
+        bd_coast, _ = ctrl_coast.compute(
+            weighted_temp=19.88,
+            target_temp=20.5,
+            indoor_slope_c_per_h=0.0,
+            outdoor_temp=16.0,
+            forecast_temp_2h=15.5,
+            params=params,
+            entities=entities,
+            boiler=boiler,
+            climate_attrs=climate_attrs,
+            schedule_phase=phase,
+        )
+        assert bd_coast.desired_flow_temp < 46.0
+
+    # 4) Integral accumulates gently for 0.6 < error <= 1.0, freezes for error > 1.0
+    ctrl_mod = DualLoopController()
+    ctrl_mod.compute(
+        weighted_temp=19.85,
+        target_temp=20.5,
+        indoor_slope_c_per_h=0.0,
+        outdoor_temp=16.0,
+        forecast_temp_2h=15.5,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        dt_seconds=300.0,
+        schedule_phase="steady",
+    )
+    assert ctrl_mod._integral > 0.0
+
+    ctrl_large = DualLoopController()
+    ctrl_large.compute(
+        weighted_temp=19.3,
+        target_temp=20.5,
+        indoor_slope_c_per_h=0.0,
+        outdoor_temp=16.0,
+        forecast_temp_2h=15.5,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        dt_seconds=300.0,
+        schedule_phase="steady",
+    )
+    assert ctrl_large._integral == 0.0
+
+
+
 
 
 
