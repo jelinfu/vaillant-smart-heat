@@ -26,3 +26,6 @@ frontend/dist/
 # OS & editor junk
 .DS_Store
 *.swp
+
+# Local private workspace rules (LAN IPs, entities, personal prefs)
+.agents/rules/local-*.md
