@@ -112,6 +112,12 @@ class DualLoopController:
 
         raw_flow = feedforward + p_term + i_term - d_term
         desired_flow = max(params.min_flow_temp, min(params.max_flow_temp, raw_flow))
+        if schedule_phase == "preheat" and error >= 0.30:
+            taper = min(1.0, (error - 0.30) / 0.20)
+            low_floor = max(params.min_flow_temp, min(params.max_flow_temp, max(params.min_flow_temp + 2.0, 46.0)))
+            high_floor = max(params.min_flow_temp, min(params.max_flow_temp, max(params.min_flow_temp + 6.0, 50.0)))
+            preheat_floor = low_floor + taper * (high_floor - low_floor)
+            desired_flow = max(desired_flow, preheat_floor)
 
         # Thermodynamic 30-minute forward prediction combining measured slope + RC expectation
         if error > -params.hysteresis_c:

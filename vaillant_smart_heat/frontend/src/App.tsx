@@ -155,6 +155,19 @@ export function App() {
     }
   };
 
+  const handleCancelBoost = async () => {
+    setBusy(true);
+    try {
+      const st = await api.cancelArrivalBoost();
+      setSnapshot(st);
+      setError(null);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : '取消速暖失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSaveWorkCalendar = async (wc: WorkCalendarConfig) => {
     const cfg = await api.saveWorkCalendar(wc);
     setConfig(cfg);
@@ -194,7 +207,7 @@ export function App() {
               <h1 className="truncate text-sm font-bold tracking-wide text-white sm:text-base">
                 威能智能供暖 <span className="hidden font-normal text-amber-400 sm:inline">SmartHeat</span>
                 <span className="ml-1.5 rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
-                  V2.0.1
+                  V2.0.2
                 </span>
               </h1>
               <div className="flex items-center gap-2 text-[11px] text-slate-400">
@@ -289,6 +302,7 @@ export function App() {
                 onClearOverride={handleClearOverride}
                 onControlDHW={handleControlDHW}
                 onComingHome={handleComingHome}
+                onCancelBoost={handleCancelBoost}
                 busy={busy}
               />
             )}

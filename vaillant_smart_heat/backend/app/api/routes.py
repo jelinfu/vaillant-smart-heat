@@ -36,7 +36,7 @@ def get_engine(request: Request) -> Any:
 
 @router.get("/health")
 async def health() -> Dict[str, str]:
-    return {"status": "ok", "service": "vaillant-smart-heat", "version": "2.0.1"}
+    return {"status": "ok", "service": "vaillant-smart-heat", "version": "2.0.2"}
 
 
 @router.get("/status", response_model=ControlSnapshot)
@@ -151,6 +151,11 @@ async def post_commute_sync(engine: Any = Depends(get_engine)) -> ControlSnapsho
 @router.post("/commute/coming-home", response_model=ControlSnapshot)
 async def post_coming_home(engine: Any = Depends(get_engine)) -> ControlSnapshot:
     return await engine.trigger_coming_home()
+
+
+@router.post("/commute/cancel-boost", response_model=ControlSnapshot)
+async def post_cancel_arrival_boost(engine: Any = Depends(get_engine)) -> ControlSnapshot:
+    return await engine.cancel_arrival_boost()
 
 
 @router.put("/config/gas-billing", response_model=AppConfig)

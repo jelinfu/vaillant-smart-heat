@@ -84,6 +84,7 @@ export const api = {
     request<AppConfig>('./api/config/work-calendar', { method: 'PUT', body: JSON.stringify(body) }),
   syncWorkCalendar: () => request<ControlSnapshot>('./api/commute/sync', { method: 'POST' }),
   triggerComingHome: () => request<ControlSnapshot>('./api/commute/coming-home', { method: 'POST' }),
+  cancelArrivalBoost: () => request<ControlSnapshot>('./api/commute/cancel-boost', { method: 'POST' }),
   saveGasBilling: (body: GasBillingConfig) =>
     request<AppConfig>('./api/config/gas-billing', { method: 'PUT', body: JSON.stringify(body) }),
   getHydronicBalance: (hours = 72) =>

@@ -26,6 +26,7 @@ interface DashboardProps {
   onClearOverride: () => Promise<void>;
   onControlDHW: (body: { operation_mode?: 'on' | 'off'; temperature?: number }) => Promise<void>;
   onComingHome?: () => Promise<void>;
+  onCancelBoost?: () => Promise<void>;
   busy: boolean;
 }
 
@@ -47,6 +48,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onClearOverride,
   onControlDHW,
   onComingHome,
+  onCancelBoost,
   busy,
 }) => {
   const { boiler, controller, guard, rooms } = snapshot;
@@ -320,6 +322,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-300 transition hover:bg-amber-500/25 disabled:opacity-50"
                 >
                   <Car className="h-3.5 w-3.5" /> 准备回家
+                </button>
+              )}
+              {(commute.arrival_boost_active || commute.coming_home_active) && onCancelBoost && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onCancelBoost}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-rose-500/40 hover:text-rose-200 disabled:opacity-50"
+                >
+                  取消速暖
                 </button>
               )}
             </div>

@@ -502,6 +502,67 @@ def test_learner_deduplicates_identical_consecutive_proposals(tmp_path):
     assert len(db.query_learning_history()) == 1
 
 
+def test_preheat_flow_floor_on_mild_outdoor():
+    ctrl_preheat = DualLoopController()
+    ctrl_steady = DualLoopController()
+    entities = EntityBinding(climate_entity="climate.zhi_neng_wang_guan", driver_mode="auto")
+    params = ControllerParams(curve_intercept=35.5, curve_slope=1.2, min_flow_temp=44.0, max_flow_temp=62.0)
+    climate_attrs = {"min_temp": 30.0, "max_temp": 75.0, "target_temp_step": 0.5}
+    boiler = BoilerStatus(burning=False, flow_temp=35.0)
+
+    bd_preheat, _ = ctrl_preheat.compute(
+        weighted_temp=19.9,
+        target_temp=20.5,
+        indoor_slope_c_per_h=0.0,
+        outdoor_temp=18.0,
+        forecast_temp_2h=17.5,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        schedule_phase="preheat",
+    )
+    bd_steady, _ = ctrl_steady.compute(
+        weighted_temp=19.9,
+        target_temp=20.5,
+        indoor_slope_c_per_h=0.0,
+        outdoor_temp=18.0,
+        forecast_temp_2h=17.5,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        schedule_phase="steady",
+    )
+    assert bd_preheat.desired_flow_temp >= 50.0
+    assert bd_preheat.desired_flow_temp > bd_steady.desired_flow_temp
+
+
+def test_learner_ignores_eco_target_drop_cooling_overshoot(tmp_path):
+    db = Database(db_path=tmp_path / "eco_drop.db")
+    now = datetime.now(timezone.utc)
+
+    # First 60 min steady at 20.5°C, then drop target to 19.9°C (eco) for 90 min while room naturally cools 20.4 -> 19.95°C
+    for i in range(30):
+        ts = (now - timedelta(minutes=5 * (30 - i))).isoformat()
+        if i < 12:
+            tg = 20.5
+            wt = 20.5
+        else:
+            tg = 19.9
+            frac = (i - 12) / 17.0
+            wt = round(20.4 - 0.45 * frac, 2)
+        db.insert_telemetry(
+            ts, 14.0, 14.0, wt, tg, -0.2, 30.0, 28.0, False, "flow_temp", 30.0, 30.0, "active", {}, "节能待机"
+        )
+
+    params = ControllerParams(curve_intercept=35.5, curve_slope=1.2, kd=3.04)
+    learner = SelfLearningEngine(db)
+    snap, tuned = learner.run_review(params, hours=24, apply_changes=True)
+    assert snap.max_overshoot <= 0.15
+    assert tuned.kd == params.kd
+
+
 
 
 

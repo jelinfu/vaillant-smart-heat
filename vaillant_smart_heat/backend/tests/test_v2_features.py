@@ -358,6 +358,11 @@ def test_v2_api_endpoints_demo_mode(tmp_path):
     assert r_home.json()["commute_status"]["arrival_boost_active"] is True
     assert r_home.json()["commute_status"]["state"] == "arrival_boost"
 
+    r_cancel = client.post("/api/commute/cancel-boost")
+    assert r_cancel.status_code == 200
+    assert r_cancel.json()["commute_status"]["arrival_boost_active"] is False
+    assert r_cancel.json()["commute_status"]["coming_home_active"] is False
+
     r_bill = client.put(
         "/api/config/gas-billing",
         json={
@@ -375,3 +380,133 @@ def test_v2_api_endpoints_demo_mode(tmp_path):
     r_hyd = client.get("/api/analytics/hydronic-balance")
     assert r_hyd.status_code == 200
     assert "rooms" in r_hyd.json()
+
+
+def test_hydronic_balance_clusters_intermittent_vaillant_cycling():
+    rooms_cfg = [
+        RoomSensorConfig(id="living", name="客厅", temp_entity="sensor.living", default_weight=0.6, enabled=True),
+        RoomSensorConfig(id="bedroom", name="卧室", temp_entity="sensor.bedroom", default_weight=0.4, enabled=True),
+    ]
+    schedules = [ScheduleBlock(id="d", name="Day", room_weights={"living": 0.6, "bedroom": 0.4})]
+
+    t0 = datetime(2026, 12, 6, 5, 30, tzinfo=timezone.utc)
+    rows = []
+    # Two 45-min morning/evening warmup waves (90 min total) with intermittent 5-10 min Burn=True/False cycling
+    for wave in range(2):
+        base = t0 + timedelta(hours=wave * 12)
+        for step in range(10):  # 0..45 min @ 5 min steps
+            frac = step / 9.0
+            rows.append(
+                {
+                    "ts": (base + timedelta(minutes=step * 5)).isoformat(),
+                    "boiler_burning": (step % 2 == 0),  # alternates True/False every 5 min (gap=10 min)
+                    "data_quality": "clean",
+                    "room_temps": {
+                        "living": round(19.8 + 0.55 * frac, 2),
+                        "bedroom": round(19.4 + 0.22 * frac, 2),
+                    },
+                }
+            )
+
+    report = analyze_hydronic_balance(rows, rooms_cfg, schedules)
+    assert report.firing_episodes == 2
+    assert report.firing_minutes >= 60
+    assert report.status == "tune_recommended"
+    assert "卧室" in report.headline
+
+
+def test_occupancy_debounce_and_arrival_boost_only_from_eco(tmp_path, monkeypatch):
+    from app.database import Database
+    from app.engine import HeatingEngine
+    import app.engine as engine_mod
+
+    now_holder = {"dt": datetime(2026, 12, 6, 22, 30, tzinfo=BEIJING_TZ).astimezone(timezone.utc)}
+
+    class FakeDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            dt = now_holder["dt"]
+            return dt.astimezone(tz) if tz else dt.replace(tzinfo=None)
+
+    monkeypatch.setattr(engine_mod, "datetime", FakeDatetime)
+
+    db = Database(db_path=tmp_path / "occ_debounce.db")
+    cfg = db.load_config()
+    cfg.ha.connection_mode = "demo"
+    cfg.schedules = [
+        ScheduleBlock(id="all", name="全天", days=[0, 1, 2, 3, 4, 5, 6], start_time="00:00", end_time="23:59", target_temp=21.0)
+    ]
+    cfg.work_calendar = WorkCalendarConfig(
+        enabled=True,
+        ics_url="demo://shifts",
+        work_keywords="班",
+        eco_target_temp=19.9,
+        away_mode_scope="any_away",
+        home_occupancy_entity="input_boolean.home_occupied",
+        arrival_boost_minutes=20,
+        arrival_boost_delta_c=4.0,
+    )
+    db.save_config(cfg)
+
+    engine = HeatingEngine(db)
+    occ_state = {"val": "on"}
+    indoor_val = {"t": "19.8"}
+
+    async def fake_states():
+        return [
+            {"entity_id": "input_boolean.home_occupied", "state": occ_state["val"], "attributes": {}},
+            {"entity_id": engine.config.entities.rooms[0].temp_entity, "state": indoor_val["t"], "attributes": {}},
+            {"entity_id": engine.config.entities.rooms[1].temp_entity, "state": indoor_val["t"], "attributes": {}},
+        ]
+
+    monkeypatch.setattr(engine.ha_client, "get_states", fake_states)
+
+    async def run_scenario():
+        # 1) Initial home occupied -> normal mode, no boost
+        snap1 = await engine.step_once()
+        assert snap1.commute_status.home_occupied is True
+        assert snap1.commute_status.state == "normal"
+        assert snap1.commute_status.arrival_boost_active is False
+
+        # 2) HomeKit flips off for 5 minutes (< 10 min debounce) -> still treated as home, then back on -> NO false boost
+        occ_state["val"] = "off"
+        now_holder["dt"] += timedelta(minutes=5)
+        snap2 = await engine.step_once()
+        assert snap2.commute_status.home_occupied is True
+        assert snap2.commute_status.state == "normal"
+
+        occ_state["val"] = "on"
+        now_holder["dt"] += timedelta(minutes=2)
+        snap3 = await engine.step_once()
+        assert snap3.commute_status.arrival_boost_active is False
+
+        # 3) Simulate normal off->on (not coming from eco_active) -> MUST NOT trigger arrival boost
+        engine._prev_home_occupied = False
+        engine._prev_commute_state = "normal"
+        snap4 = await engine.step_once()
+        assert snap4.commute_status.arrival_boost_active is False
+
+        # 4) Sustained off >= 10 minutes -> enters eco_active
+        occ_state["val"] = "off"
+        now_holder["dt"] += timedelta(minutes=1)
+        await engine.step_once()  # starts away_since
+        now_holder["dt"] += timedelta(minutes=11)
+        snap5 = await engine.step_once()
+        assert snap5.commute_status.home_occupied is False
+        assert snap5.commute_status.state == "eco_active"
+        assert snap5.target_temp == 19.9
+
+        # 5) Return home from eco_active with room cold (< 21.0 - 0.25) -> triggers Arrival Boost
+        occ_state["val"] = "on"
+        now_holder["dt"] += timedelta(minutes=5)
+        snap6 = await engine.step_once()
+        assert snap6.commute_status.arrival_boost_active is True
+        assert snap6.commute_status.state == "arrival_boost"
+
+        # 6) Cancel boost clears it immediately
+        snap7 = await engine.cancel_arrival_boost()
+        assert snap7.commute_status.arrival_boost_active is False
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    loop.run_until_complete(run_scenario())

@@ -70,27 +70,24 @@ def analyze_hydronic_balance(
 
     parsed_rows.sort(key=lambda item: item[0])
 
-    # Segment contiguous firing runs >= 15 min (max 12 min gap between samples)
+    # Cluster intermittent boiler burning waves (gap <= 22 min, >= 15 min span, >= 2 burn samples)
     episodes: List[List[TelemetryRowTuple]] = []
     current_ep: List[TelemetryRowTuple] = []
     for item in parsed_rows:
         ts, burning, _ = item
-        if burning:
-            if not current_ep:
-                current_ep = [item]
-            else:
-                gap_min = (ts - current_ep[-1][0]).total_seconds() / 60.0
-                if gap_min <= 12.0:
-                    current_ep.append(item)
-                else:
-                    if len(current_ep) >= 3 and (current_ep[-1][0] - current_ep[0][0]).total_seconds() >= 900:
-                        episodes.append(current_ep)
-                    current_ep = [item]
+        if not burning:
+            continue
+        if not current_ep:
+            current_ep = [item]
         else:
-            if current_ep and len(current_ep) >= 3 and (current_ep[-1][0] - current_ep[0][0]).total_seconds() >= 900:
-                episodes.append(current_ep)
-            current_ep = []
-    if current_ep and len(current_ep) >= 3 and (current_ep[-1][0] - current_ep[0][0]).total_seconds() >= 900:
+            gap_min = (ts - current_ep[-1][0]).total_seconds() / 60.0
+            if gap_min <= 22.0:
+                current_ep.append(item)
+            else:
+                if len(current_ep) >= 2 and (current_ep[-1][0] - current_ep[0][0]).total_seconds() >= 900:
+                    episodes.append(current_ep)
+                current_ep = [item]
+    if current_ep and len(current_ep) >= 2 and (current_ep[-1][0] - current_ep[0][0]).total_seconds() >= 900:
         episodes.append(current_ep)
 
     gain_sum: Dict[str, float] = {r.id: 0.0 for r in participating}
@@ -99,13 +96,24 @@ def analyze_hydronic_balance(
     total_firing_min = 0
 
     for ep in episodes:
-        dur_h = (ep[-1][0] - ep[0][0]).total_seconds() / 3600.0
+        avg_temps: List[float] = []
+        for _, _, rt in ep:
+            vals = [float(rt[r.id]) for r in participating if isinstance(rt.get(r.id), (int, float))]
+            avg_temps.append((sum(vals) / len(vals)) if vals else -999.0)
+        peak_avg = max(avg_temps)
+        end_idx = len(ep) - 1
+        for idx, avg_t in enumerate(avg_temps):
+            if avg_t >= peak_avg - 0.02 and (ep[idx][0] - ep[0][0]).total_seconds() >= 900:
+                end_idx = idx
+                break
+
+        dur_h = (ep[end_idx][0] - ep[0][0]).total_seconds() / 3600.0
         if dur_h < 0.24:
             continue
         deltas: Dict[str, float] = {}
         for r in participating:
             v0 = ep[0][2].get(r.id)
-            v1 = ep[-1][2].get(r.id)
+            v1 = ep[end_idx][2].get(r.id)
             if isinstance(v0, (int, float)) and isinstance(v1, (int, float)):
                 deltas[r.id] = float(v1) - float(v0)
         if len(deltas) < 2:
@@ -157,7 +165,7 @@ def analyze_hydronic_balance(
             )
         )
 
-    if valid_ep_count < 3 or len(raw_rates) < 2:
+    if (valid_ep_count < 3 and not (valid_ep_count >= 2 and total_firing_min >= 60)) or len(raw_rates) < 2:
         spread_vals = [m.spread_from_avg_c for m in metrics if m.spread_from_avg_c is not None]
         spread_span = (max(spread_vals) - min(spread_vals)) if len(spread_vals) >= 2 else 0.0
         return HydronicBalanceReport(
@@ -165,8 +173,8 @@ def analyze_hydronic_balance(
             firing_episodes=valid_ep_count,
             firing_minutes=total_firing_min,
             clean_samples=len(clean_rows),
-            headline=f"近 72h 有效长燃烧段 {valid_ep_count} 次（需 ≥3 次连续升温才能精确评估速率），当前稳态室间温差 {spread_span:.2f}°C",
-            advice="由于系统长期稳定恒温且间歇小火维持，连续大幅升温窗口较少；继续运行积累更多晨起或升温段后会自动给出阀门微调建议。",
+            headline=f"近 72h 有效升温波段 {valid_ep_count} 次（累计 {total_firing_min} 分钟），当前稳态室间温差 {spread_span:.2f}°C",
+            advice="由于系统长期稳定恒温且间歇小火维持，明显升温波段较少；继续运行积累更多晨起或归家升温段后会自动给出阀门微调建议。",
             rooms=metrics,
         )
 

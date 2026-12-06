@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -115,14 +115,42 @@ class SelfLearningEngine:
         ignitions = 0
         prev_burn: Optional[bool] = None
         prev_target: Optional[float] = None
+        cooldown_until: Optional[datetime] = None
         span_hours = 1.0
 
         for r in rows:
             wt = r.get("weighted_temp")
             tg = r.get("target_temp")
             guard_txt = str(r.get("guard_reason") or "")
-            is_cooldown_coast = "滑行降温" in guard_txt or (
-                prev_target is not None and tg is not None and float(tg) < prev_target - 0.01
+            row_ts: Optional[datetime] = None
+            raw_ts = r.get("ts")
+            if raw_ts:
+                try:
+                    row_ts = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00"))
+                    if row_ts.tzinfo is None:
+                        row_ts = row_ts.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    row_ts = None
+
+            if prev_target is not None and tg is not None:
+                if float(tg) <= prev_target - 0.15 and row_ts is not None:
+                    cooldown_until = row_ts + timedelta(minutes=120)
+                elif float(tg) >= prev_target + 0.15:
+                    cooldown_until = None
+
+            in_step_cooldown = False
+            if cooldown_until is not None and row_ts is not None:
+                if row_ts > cooldown_until or (
+                    wt is not None and tg is not None and float(wt) <= float(tg) + 0.15
+                ):
+                    cooldown_until = None
+                else:
+                    in_step_cooldown = True
+
+            is_cooldown_coast = (
+                "滑行降温" in guard_txt
+                or in_step_cooldown
+                or (prev_target is not None and tg is not None and float(tg) < prev_target - 0.01)
             )
             if wt is not None and tg is not None and not is_cooldown_coast:
                 diff = float(wt) - float(tg)

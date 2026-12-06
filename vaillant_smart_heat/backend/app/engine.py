@@ -118,6 +118,8 @@ class HeatingEngine:
         self._last_calendar_sync: Optional[datetime] = None
         self._calendar_sync_error: Optional[str] = None
         self._prev_home_occupied: Optional[bool] = None
+        self._away_since: Optional[datetime] = None
+        self._prev_commute_state: str = "disabled"
         self._arrival_boost_until: Optional[datetime] = None
         self._coming_home_until: Optional[datetime] = None
 
@@ -662,16 +664,6 @@ class HeatingEngine:
             if self._last_calendar_sync is None or (now_utc - self._last_calendar_sync) >= timedelta(minutes=30):
                 await self._sync_work_calendar_internal(now_utc)
 
-        occ_entity = (wcal.home_occupancy_entity or "").strip()
-        home_occupied = parse_occupancy_state(states_map.get(occ_entity)) if occ_entity else None
-        if wcal.enabled and home_occupied is True and self._prev_home_occupied is False:
-            self._arrival_boost_until = now_utc + timedelta(minutes=wcal.arrival_boost_minutes)
-            self._coming_home_until = None
-            self.guard._in_deadband_hold = False
-            self.guard.reset_command_cooldown()
-        if home_occupied is not None:
-            self._prev_home_occupied = home_occupied
-
         weighted_temp, slope_c_per_h, rooms = self.fusion.compute(
             now_utc,
             states_map,
@@ -685,6 +677,38 @@ class HeatingEngine:
             loss_u=self._rc_loss_u,
             dt_seconds=float(self.loop_interval_sec),
         )
+
+        occ_entity = (wcal.home_occupancy_entity or "").strip()
+        raw_home_occupied = parse_occupancy_state(states_map.get(occ_entity)) if occ_entity else None
+        if raw_home_occupied is True:
+            self._away_since = None
+            home_occupied: Optional[bool] = True
+        elif raw_home_occupied is False:
+            if self._prev_home_occupied is True:
+                if self._away_since is None:
+                    self._away_since = now_utc
+                if (now_utc - self._away_since) >= timedelta(minutes=10):
+                    home_occupied = False
+                else:
+                    home_occupied = True
+            else:
+                home_occupied = False
+        else:
+            home_occupied = None
+
+        if (
+            wcal.enabled
+            and home_occupied is True
+            and self._prev_home_occupied is False
+            and self._prev_commute_state == "eco_active"
+            and (weighted_temp is None or weighted_temp < target_temp - 0.25)
+        ):
+            self._arrival_boost_until = now_utc + timedelta(minutes=wcal.arrival_boost_minutes)
+            self._coming_home_until = None
+            self.guard._in_deadband_hold = False
+            self.guard.reset_command_cooldown()
+        if home_occupied is not None:
+            self._prev_home_occupied = home_occupied
 
         eff_target_temp, eff_sched_phase, eff_sched_detail, commute_status = evaluate_commute_eco(
             now_utc=now_utc,
@@ -703,6 +727,7 @@ class HeatingEngine:
             sync_error=self._calendar_sync_error,
             override_active=self.config.override.active,
         )
+        self._prev_commute_state = commute_status.state
         if not commute_status.arrival_boost_active and self._arrival_boost_until is not None:
             if weighted_temp is not None and weighted_temp >= target_temp - 0.12:
                 self._arrival_boost_until = None
@@ -1350,6 +1375,12 @@ class HeatingEngine:
         self._coming_home_until = now_utc + timedelta(minutes=mins)
         self._arrival_boost_until = now_utc + timedelta(minutes=mins)
         self.guard._in_deadband_hold = False
+        self.guard.reset_command_cooldown()
+        return await self.step_once(force_telemetry=False)
+
+    async def cancel_arrival_boost(self) -> ControlSnapshot:
+        self._arrival_boost_until = None
+        self._coming_home_until = None
         self.guard.reset_command_cooldown()
         return await self.step_once(force_telemetry=False)
 
