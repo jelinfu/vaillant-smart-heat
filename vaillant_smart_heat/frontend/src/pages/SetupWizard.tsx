@@ -191,7 +191,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
             <Link2 className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-base font-semibold text-white">1. 连接 UTM 中的 Home Assistant</h2>
+            <h2 className="text-base font-semibold text-white">1. 连接 Home Assistant</h2>
             <p className="text-xs text-slate-400">
               在 HA 左下角个人头像 →「安全」→「长期访问令牌」创建 Token；如已安装为 HAOS Add-on 则留空也可通过 Supervisor 自动鉴权。
             </p>
@@ -220,7 +220,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                     : 'border-slate-800 bg-slate-950 text-slate-400'
                 }`}
               >
-                连接真实 HA (UTM / 局域网)
+                连接真实 HA (HAOS / 局域网)
               </button>
             </div>
           </div>
@@ -258,7 +258,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 <input
                   value={ha.ha_url}
                   onChange={(e) => setHa({ ...ha, ha_url: e.target.value })}
-                  placeholder="例如 http://192.168.64.2:8123 或 http://homeassistant.local:8123"
+                  placeholder="例如 http://homeassistant.local:8123 或 http://192.168.1.100:8123"
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
                 />
               </div>
@@ -286,7 +286,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                   className="h-4 w-4 accent-amber-500"
                 />
                 <Bell className="h-3.5 w-3.5 text-amber-400" />
-                启用 HA 手机推送通知（传感器掉线模拟、恢复在线、低电量、锅炉缺水与水路异常）
+                启用 HA 手机推送通知（传感器掉线接管、恢复在线、低电量、锅炉缺水与水路异常）
               </label>
               <button
                 disabled={busy || !ha.notify_service}

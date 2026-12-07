@@ -1,7 +1,7 @@
 # 威能智能供暖系统 · Vaillant SmartHeat
 
 [![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fjelinfu%2Fvaillant-smart-heat)
-![Version](https://img.shields.io/badge/Version-v2.0.4-f59e0b?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v2.0.5-f59e0b?style=flat-square)
 ![Arch](https://img.shields.io/badge/HAOS%20Add--on-aarch64%20%7C%20amd64-03a9f4?style=flat-square)
 ![PWA](https://img.shields.io/badge/Mobile-PWA%20Ready-10b981?style=flat-square)
 
@@ -13,10 +13,10 @@
 
 ## 核心亮点：源于真实居家的巧思设计
 
-### 1. 告别耗电 GPS，用「日历排班 + HomeKit 防抖」搞定双人弹性作息
+### 1. 告别耗电 GPS，用「日历订阅 + 家庭在室防抖」搞定多人弹性作息
 很多家庭成员作息并不固定，手机后台常驻地理围栏定位既费电又容易误判。SmartHeat 采用**零手机耗电的双引擎方案**：
-- **苹果日历订阅 + 通勤时间感知**：订阅工作排班 ICS 日历（关键词匹配），自动按你设定的「提前出门时间」进入温和节能档，并留足居家宠物舒适底线（如 `19.9°C`）；下班时按通勤时长提前预热，并在温和天气下启用低负荷预热兜底水温，保证推门即暖。
-- **HomeKit 在家状态 + 10 分钟防抖**：接入 `input_boolean` / HomeKit 人员感应，如果另一半比你早回家或中途归来，系统瞬间切回正常舒适温度并触发可一键取消的「到家速暖」；同时对离开信号做 **10 分钟防抖**，彻底避免门磁或网关瞬断导致的误关停。
+- **通用 ICS 日历订阅 + 通勤时间感知**：支持 iCloud / Google / 飞书 / 钉钉等任意 `webcal://` 或 `https://` 日历订阅链接（关键词匹配），自动按你设定的「提前出门时间」进入温和节能档，并留足居家宠物舒适底线（如 `19.9°C`）；下班时按通勤时长提前预热，并在温和天气下启用低负荷预热兜底水温，保证推门即暖。
+- **多人在室联动 + 10 分钟防抖**：接入 HomeKit「最后一人离开 / 任意一人回家」虚拟开关，或 HA 原生 `zone.home` / 存在传感器；只要有家人留守或提前归来，系统即刻保持或恢复舒适温度并触发可一键取消的「到家速暖」；全员离开做 **10 分钟防抖**，彻底避免门磁或网关瞬断导致的误关停。
 
 ### 2. 零额外硬件的「全屋水力平衡自诊断」
 不换电动温控阀、不装回水支路温度计，也能调平全屋冷热不均：
@@ -46,7 +46,7 @@
 | 供暖驾驶舱 · 双闭环实况 & 7 天天气 | 排程与权重 · 数字孪生 & 多房间权重 |
 | :---: | :---: |
 | ![供暖驾驶舱](docs/images/dashboard.png) | ![排程与权重](docs/images/schedule.png) |
-| **实时掌握**：全屋加权室温、锅炉水路实况、生活热水与未来 7 天天气趋势 | **可视化排班**：24 小时室温数字孪生推演、分时段权重分配、日历/HomeKit 联动 |
+| **实时掌握**：全屋加权室温、锅炉水路实况、生活热水与未来 7 天天气趋势 | **可视化排班**：24 小时室温数字孪生推演、分时段权重分配、日历订阅与在室联动 |
 
 | 趋势与自学习 · 水力平衡 & 曲线复盘 | 连接与实体向导 · 自动扫描 & 三模式识别 |
 | :---: | :---: |
@@ -60,7 +60,7 @@
 ```mermaid
 flowchart LR
     A["小米/Aqara 多房间传感器"] --> B["开窗识别 + 时段加权室温"]
-    C["苹果排班日历 + HomeKit 防抖"] --> D["当前有效目标室温 (离家节能/通勤预热/正常)"]
+    C["排班日历订阅 (ICS) + 家庭在室防抖"] --> D["当前有效目标室温 (离家节能/通勤预热/正常)"]
     E["室外温度 + HA 未来天气预报"] --> F["室内外双闭环 PID + 斜率防过冲"]
     B --> F
     D --> F

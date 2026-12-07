@@ -263,7 +263,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         <div className="flex items-start gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-amber-200">
           <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
           <div className="text-sm leading-relaxed">
-            <div className="font-semibold text-amber-300">苹果排班日历订阅提醒</div>
+            <div className="font-semibold text-amber-300">排班日历订阅提醒</div>
             <p className="mt-0.5 text-amber-200/90">{commute.calendar_warning}</p>
           </div>
         </div>

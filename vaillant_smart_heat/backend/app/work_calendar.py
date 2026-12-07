@@ -296,9 +296,9 @@ def evaluate_commute_eco(
     warning: Optional[str] = None
     if cfg.enabled:
         if sync_error:
-            warning = f"日历同步异常（{sync_error}），请检查苹果日历订阅链接是否有效"
+            warning = f"日历同步异常（{sync_error}），请检查日历订阅链接（ICS）是否有效"
         elif cfg.ics_url.strip() and within_7d == 0:
-            warning = "未来 7 天未读到任何排班日程，苹果日历半年订阅可能已到期，请及时更新链接"
+            warning = "未来 7 天未读到任何排班日程，请检查日历订阅链接是否过期或排班关键词是否正确"
 
     coming_active = coming_home_until is not None and now_utc < coming_home_until
     boost_active = (
@@ -440,7 +440,7 @@ def evaluate_commute_eco(
 
     if cfg.away_mode_scope == "any_away" and home_occupied is False:
         eco_t = round(min(base_target, cfg.eco_target_temp), 1)
-        msg = f"🏠 双人离家节能中（{eco_t:.1f}°C）· 回家自动触发速暖脉冲"
+        msg = f"🏠 全员离家节能中（{eco_t:.1f}°C）· 回家自动触发速暖脉冲"
         return (
             eco_t,
             base_phase,

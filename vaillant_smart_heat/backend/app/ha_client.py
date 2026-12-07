@@ -201,7 +201,7 @@ class DemoSimulator:
                 "entity_id": "input_boolean.home_occupied",
                 "state": "on",
                 "attributes": {
-                    "friendly_name": "家中有人（HomeKit 联动开关）",
+                    "friendly_name": "家中有人（家庭在室联动开关）",
                 },
             },
             {

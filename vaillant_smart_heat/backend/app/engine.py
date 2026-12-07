@@ -1041,7 +1041,7 @@ class HeatingEngine:
         if calendar_warning:
             await self._send_rate_limited_alert(
                 "calendar_warning",
-                "威能智能供暖：苹果排班日历提醒",
+                "威能智能供暖：排班日历订阅提醒",
                 calendar_warning,
                 now_utc,
                 cooldown_minutes=1440,

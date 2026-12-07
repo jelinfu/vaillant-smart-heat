@@ -729,10 +729,10 @@ export const Schedule: React.FC<ScheduleProps> = ({
               </div>
               <div>
                 <h3 className="text-sm font-semibold text-white">
-                  苹果排班日历 & HomeKit 双人离家节能
+                  排班日历订阅 & 家庭在室离家节能
                 </h3>
                 <p className="text-xs text-slate-400">
-                  按苹果日历排班与家中是否有人自动降为温和节能档；下班提前回暖，对方突然到家触发「速暖脉冲」。
+                  支持各类 ICS 日历订阅与家庭在室状态联动，全员离家自动降为温和节能档；下班提前回暖，家人提前归来自动触发「速暖脉冲」。
                 </p>
               </div>
             </div>
@@ -747,7 +747,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                     setCalMsg(null);
                     try {
                       await onSyncWorkCalendar();
-                      setCalMsg({ ok: true, text: '已向苹果日历服务器重新拉取排班并刷新状态。' });
+                      setCalMsg({ ok: true, text: '已重新拉取订阅日历排班并刷新状态。' });
                     } catch (e: unknown) {
                       setCalMsg({ ok: false, text: e instanceof Error ? e.message : '同步失败' });
                     } finally {
@@ -769,7 +769,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                   try {
                     await onSaveWorkCalendar(calCfg);
                     lastServerCalRef.current = JSON.stringify(calCfg);
-                    setCalMsg({ ok: true, text: '排班日历与双人离家节能规则已保存生效。' });
+                    setCalMsg({ ok: true, text: '日历订阅与离家节能规则已保存生效。' });
                   } catch (e: unknown) {
                     setCalMsg({ ok: false, text: e instanceof Error ? e.message : '保存失败' });
                   } finally {
@@ -810,7 +810,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                 onChange={(e) => setCalCfg({ ...calCfg, enabled: e.target.checked })}
                 className="h-4 w-4 accent-amber-500"
               />
-              <span className="font-medium">开启苹果排班日历 & 离家节能联动</span>
+              <span className="font-medium">开启排班日历订阅 & 家庭离家节能联动</span>
             </label>
             {commuteStatus && (
               <span className="text-[11px] text-slate-400">
@@ -825,7 +825,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
           <div className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
             <div className="sm:col-span-2">
               <label className="mb-1 block text-[11px] text-slate-400">
-                Apple 日历订阅链接（支持 webcal:// 或 https://，约半年过期时在此更新）
+                日历订阅链接 ICS（支持 iCloud / Google / 飞书 / 钉钉等 webcal:// 或 https://）
               </label>
               <input
                 value={calCfg.ics_url}
@@ -847,7 +847,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
 
             <div>
               <label className="mb-1 block text-[11px] text-slate-400">
-                HomeKit「家中有人」实体（留空默认无人，只按日历执行）
+                家庭「家中有人」在室实体（支持 HomeKit / person / zone.home，留空仅按日历执行）
               </label>
               {occCandidates.length > 0 ? (
                 <select
@@ -895,7 +895,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
               >
                 <option value="shift_only">仅在我排班时段 & 家中无人时节能</option>
-                <option value="any_away">任意时段双人都不在家即进入节能</option>
+                <option value="any_away">任意时段全员离家即进入节能</option>
               </select>
             </div>
 
@@ -988,7 +988,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
           <div className="mt-3 flex items-start gap-2 rounded-xl border border-slate-800/80 bg-slate-950/40 px-3 py-2 text-[11px] text-slate-400">
             <Home className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
             <span>
-              <strong>Apple 家庭零耗电配置法</strong>：在 HA「辅助元素」新建一个「切换（input_boolean）」开关并同步到苹果「家庭」，设置两条家庭自动化：「当最后一人离开家 → 关闭此开关」、「当第一个人到达家 → 打开此开关」。对方在家时系统会自动跳过节能保持舒适，突然回家也会触发速暖脉冲。
+              <strong>零耗电多人在室配置法（推荐）</strong>：在 HA「辅助元素」新建一个「切换（input_boolean）」开关并同步到 HomeKit「家庭」（或直接选用 HA 的 <code>zone.home</code> / 在室传感器），设置两条自动化：「当最后一人离开家 → 关闭此开关」、「当任意家人回到家 → 打开此开关」。只要家中有人系统便维持舒适温度，全员离家自动节能，有人提前归来触发速暖脉冲。
             </span>
           </div>
 
