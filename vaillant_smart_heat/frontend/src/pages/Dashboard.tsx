@@ -258,6 +258,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       )}
 
+      {/* Gateway Cloud Offline Banner */}
+      {boiler.gateway_offline && (
+        <div className="flex items-start gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-rose-200">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+          <div className="text-sm leading-relaxed">
+            <div className="font-semibold text-rose-300">威能云端连接已断开 · 已暂缓下发</div>
+            <p className="mt-0.5 text-rose-200/90">
+              检测到威能云端连接离线或主控实体不可用，系统已自动暂停水温下发并隔离该时段数据，重连后将自动恢复同步。
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Apple Calendar Link Expiry / Sync Warning */}
       {commute?.enabled && commute.calendar_warning && (
         <div className="flex items-start gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-amber-200">
@@ -440,14 +453,22 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </div>
               <span
                 className={`rounded-full px-2.5 py-1 text-xs font-medium ${
-                  boiler.dhw_active
+                  boiler.gateway_offline
+                    ? 'bg-rose-500/20 text-rose-300'
+                    : boiler.dhw_active
                     ? 'bg-sky-500/20 text-sky-300'
                     : boiler.burning
                     ? 'bg-amber-500/20 text-amber-300'
+                    : boiler.burn_status_text
+                    ? boiler.s08_lockout
+                      ? 'bg-indigo-500/20 text-indigo-300'
+                      : 'bg-slate-800 text-slate-300'
                     : 'bg-slate-800 text-slate-400'
                 }`}
               >
-                {boiler.dhw_active
+                {boiler.gateway_offline
+                  ? '云端断线 · 实体离线'
+                  : boiler.dhw_active
                   ? boiler.modulation_pct != null
                     ? `生活热水加热中 · 火力 ${Math.round(boiler.modulation_pct)}%`
                     : '生活热水加热中'
@@ -455,7 +476,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   ? boiler.modulation_pct != null
                     ? `采暖燃烧中 · 火力 ${Math.round(boiler.modulation_pct)}%`
                     : '采暖燃烧中'
-                  : '熄火待机'}
+                  : boiler.burn_status_text || '熄火待机'}
               </span>
             </div>
 
@@ -530,8 +551,29 @@ export const Dashboard: React.FC<DashboardProps> = ({
             {(boiler.pump_running != null ||
               boiler.fan_running != null ||
               boiler.ebus_ok != null ||
-              boiler.wifi_rssi != null) && (
+              boiler.wifi_rssi != null ||
+              boiler.cloud_connected != null) && (
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                {boiler.cloud_connected != null && (
+                  <span
+                    title={boiler.cloud_last_update ? `最近更新：${boiler.cloud_last_update}` : undefined}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 ${
+                      boiler.cloud_connected
+                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                        : 'border-rose-500/40 bg-rose-500/15 text-rose-300 font-semibold'
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        boiler.cloud_connected ? 'bg-emerald-400' : 'bg-rose-400'
+                      }`}
+                    />
+                    {boiler.cloud_connected ? '云端在线' : '云端断线'}
+                    {boiler.cloud_reconnect_count != null && boiler.cloud_reconnect_count > 0
+                      ? ` · 重连 ${boiler.cloud_reconnect_count}次`
+                      : ''}
+                  </span>
+                )}
                 {boiler.pump_running != null && (
                   <span
                     className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 ${

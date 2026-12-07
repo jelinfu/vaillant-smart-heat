@@ -123,6 +123,7 @@ class HeatingEngine:
         self._prev_commute_state: str = "disabled"
         self._arrival_boost_until: Optional[datetime] = None
         self._coming_home_until: Optional[datetime] = None
+        self._was_gateway_offline: bool = False
 
         self._task: Optional[asyncio.Task] = None
         self._stop_event = asyncio.Event()
@@ -553,6 +554,56 @@ class HeatingEngine:
             candidates.sort(key=lambda x: x[0])
             return candidates[0][1]
 
+        def _parse_binary_sensor(*substrs: str) -> Optional[bool]:
+            for eid, st in states_map.items():
+                eid_low = eid.lower()
+                if eid_low.startswith("binary_sensor.") and any(sub in eid_low for sub in substrs):
+                    raw = str(st.get("state", "")).strip().lower()
+                    if raw in ("on", "true"):
+                        return True
+                    if raw in ("off", "false"):
+                        return False
+            return None
+
+        def _parse_vaillant_text_sensor(*substrs: str, require_vaillant: bool = False) -> Optional[str]:
+            for eid, st in states_map.items():
+                eid_low = eid.lower()
+                if not eid_low.startswith("sensor."):
+                    continue
+                if require_vaillant and not any(
+                    v in eid_low for v in ("vaillant", "familyconnect", "zhi_neng_wang_guan")
+                ):
+                    continue
+                if any(sub in eid_low for sub in substrs):
+                    raw = str(st.get("state", "")).strip()
+                    if raw and raw.lower() not in ("unknown", "unavailable", "none"):
+                        return raw
+            return None
+
+        ch_burning_bin = _parse_binary_sensor("central_heating_burning")
+        dhw_burning_bin = _parse_binary_sensor("domestic_hot_water_burning")
+        s08_bin = _parse_binary_sensor("anti_cycling_lock")
+        cloud_connected = _parse_binary_sensor("cloud_connection")
+        burn_status_text = _parse_vaillant_text_sensor("boiler_status")
+        cloud_last_update = _parse_vaillant_text_sensor("last_update", require_vaillant=True)
+        cloud_reconnect_count = _parse_int_sensor("reconnect_count")
+
+        if dhw_burning_bin is not None:
+            dhw_active = dhw_burning_bin
+        if ch_burning_bin is not None:
+            burning = ch_burning_bin and not dhw_active
+        if s08_bin is not None:
+            s08_lockout = s08_bin
+
+        climate_unavailable = (
+            climate_state is not None
+            and str(climate_state.get("state", "")).strip().lower() in ("unavailable", "unknown")
+        )
+        gateway_offline = bool(
+            (cloud_connected is False)
+            or (self.config.ha.connection_mode != "demo" and climate_unavailable)
+        )
+
         fan_speed = _parse_int_sensor("fan_speed")
         pump_running = _parse_bool_sensor("pump_status")
         fan_running = _parse_bool_sensor("fan_status")
@@ -653,6 +704,11 @@ class HeatingEngine:
             dhw_gas_monthly_kwh=round(dhw_monthly_bj_raw * dhw_factor, 1) if dhw_monthly_bj_raw is not None else None,
             dhw_gas_yearly_kwh=round(raw_dhw_yearly * dhw_factor, 1) if raw_dhw_yearly is not None else None,
             dhw_gas_calibration_factor=round(dhw_factor, 3),
+            burn_status_text=burn_status_text,
+            cloud_connected=cloud_connected,
+            cloud_last_update=cloud_last_update,
+            cloud_reconnect_count=cloud_reconnect_count,
+            gateway_offline=gateway_offline,
         )
         return boiler, climate_attrs
 
@@ -711,6 +767,9 @@ class HeatingEngine:
             self.db.save_config(self.config)
 
         boiler, climate_attrs = self._parse_boiler_status(states_map, now_utc=now_utc)
+        if self._was_gateway_offline and not boiler.gateway_offline:
+            self.guard.reset_command_cooldown()
+        self._was_gateway_offline = boiler.gateway_offline
 
         # Sync Apple Calendar ICS every 30 min when enabled
         wcal = self.config.work_calendar
@@ -847,6 +906,10 @@ class HeatingEngine:
             arrival_boost_active=commute_status.arrival_boost_active or commute_status.coming_home_active,
             return_temp=boiler.return_temp,
         )
+        if boiler.gateway_offline:
+            should_send = False
+            guard_status.command_throttled = True
+            guard_status.reason = "威能云端已断线或主控实体不可用，已暂缓下发等待重连"
 
         # Execute only in active mode; in shadow mode record simulated recommendation when unthrottled
         if should_send and final_cmd.get("entity_id"):
@@ -907,6 +970,8 @@ class HeatingEngine:
                 quality_flags.append("open_window")
             if any(r.spike_rejected for r in rooms):
                 quality_flags.append("spike")
+            if boiler.gateway_offline:
+                quality_flags.append("gateway_offline")
             data_quality = ",".join(quality_flags) if quality_flags else "clean"
             self.db.insert_telemetry(
                 ts=now_utc.isoformat(),
@@ -1071,6 +1136,14 @@ class HeatingEngine:
                 "威能智能供暖：暖气片水路预警",
                 guard_status.trv_alert_message,
                 now_utc,
+            )
+        if boiler.gateway_offline:
+            await self._send_rate_limited_alert(
+                "gateway_cloud_offline",
+                "威能智能供暖：威能云端断线（已暂缓下发）",
+                "检测到威能网关云端离线或主控实体不可用，系统已自动暂缓水温下发并隔离该时段数据，重连后将自动恢复同步。",
+                now_utc,
+                cooldown_minutes=60,
             )
         if boiler.need_refill_water:
             press_hint = f"（当前水压 {boiler.pressure_bar:.2f} bar）" if boiler.pressure_bar is not None else ""

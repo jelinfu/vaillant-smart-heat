@@ -232,6 +232,13 @@ export interface ControllerBreakdown {
 export interface BoilerStatus {
   burning: boolean;
   dhw_active?: boolean;
+  s08_lockout?: boolean;
+  burn_status_code?: number | null;
+  burn_status_text?: string | null;
+  cloud_connected?: boolean | null;
+  cloud_last_update?: string | null;
+  cloud_reconnect_count?: number | null;
+  gateway_offline?: boolean;
   modulation_pct?: number | null;
   flow_temp?: number | null;
   return_temp?: number | null;

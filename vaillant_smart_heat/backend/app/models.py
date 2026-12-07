@@ -319,6 +319,11 @@ class BoilerStatus(BaseModel):
     dhw_gas_monthly_kwh: Optional[float] = None
     dhw_gas_yearly_kwh: Optional[float] = None
     dhw_gas_calibration_factor: float = 1.0
+    burn_status_text: Optional[str] = None
+    cloud_connected: Optional[bool] = None
+    cloud_last_update: Optional[str] = None
+    cloud_reconnect_count: Optional[int] = None
+    gateway_offline: bool = False
 
 
 class ControlSnapshot(BaseModel):

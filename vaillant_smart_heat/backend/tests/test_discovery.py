@@ -240,3 +240,42 @@ def test_discovery_prefers_weather_entity_over_lagged_outdoor_sensor():
     assert len(res.outdoor_temp_sensors) == 1
 
 
+def test_discovery_penalizes_dhw_binary_burning_and_experimental_curve():
+    states = [
+        {
+            "entity_id": "climate.zhi_neng_wang_guan",
+            "state": "heat",
+            "attributes": {"friendly_name": "familyCONNECT 供暖", "min_temp": 30, "max_temp": 75},
+        },
+        {
+            "entity_id": "binary_sensor.familyconnect_domestic_hot_water_burning",
+            "state": "off",
+            "attributes": {"friendly_name": "生活热水燃烧中", "device_class": "running"},
+        },
+        {
+            "entity_id": "binary_sensor.familyconnect_central_heating_burning",
+            "state": "off",
+            "attributes": {"friendly_name": "采暖燃烧中", "device_class": "running"},
+        },
+        {
+            "entity_id": "number.familyconnect_heating_curve_setting_experimental",
+            "state": "1.2",
+            "attributes": {"friendly_name": "采暖曲线设定（实验性）", "min": 0.2, "max": 4.0},
+        },
+        {
+            "entity_id": "number.vaillant_heating_curve",
+            "state": "1.2",
+            "attributes": {"friendly_name": "威能采暖曲线", "min": 0.2, "max": 4.0},
+        },
+    ]
+    res = scan_entities(states)
+    flame_scores = {c.entity_id: c.score for c in res.flame_sensors}
+    assert flame_scores["binary_sensor.familyconnect_central_heating_burning"] > flame_scores[
+        "binary_sensor.familyconnect_domestic_hot_water_burning"
+    ]
+    curve_scores = {c.entity_id: c.score for c in res.heating_curve_numbers}
+    assert curve_scores["number.vaillant_heating_curve"] > curve_scores[
+        "number.familyconnect_heating_curve_setting_experimental"
+    ]
+
+

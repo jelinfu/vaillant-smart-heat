@@ -257,6 +257,8 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
             max_v = _safe_float(attrs.get("max"))
             if _contains_any(blob, CURVE_KEYWORDS) or (max_v is not None and max_v <= 5.0 and is_vaillant):
                 score = 60 + (30 if is_vaillant else 0)
+                if "experimental" in blob or "实验" in blob:
+                    score -= 15
                 heating_curve_numbers.append(_to_candidate(st, score))
             elif _contains_any(blob, FLOW_KEYWORDS) or (
                 unit in ("°C", "℃") and min_v is not None and max_v is not None and 15 <= min_v <= 45 and 50 <= max_v <= 90
@@ -275,7 +277,7 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
                 boiler_refill_sensors.append(_to_candidate(st, score))
             elif eid == "binary_sensor.heating" or _contains_any(blob, FLAME_KEYWORDS) or (is_vaillant and dclass == "heat"):
                 score = 85 if eid == "binary_sensor.heating" else 65 + (25 if is_vaillant else 0)
-                if "tank" in blob or "热水" in blob:
+                if "tank" in blob or "热水" in blob or "domestic_hot_water" in blob or "dhw" in blob:
                     score -= 50
                 flame_sensors.append(_to_candidate(st, score))
             elif dclass in ("occupancy", "presence") or any(k in blob for k in ("occupied", "家中有人", "在家里", "home_occupied")):

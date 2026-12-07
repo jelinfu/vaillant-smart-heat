@@ -436,4 +436,89 @@ def test_gateway_diagnostics_dhw_control_and_dhw_gas(tmp_path):
     assert any(a["service"] == "water_heater.set_temperature" and a["applied"] is True for a in actions)
 
 
+def test_vaillant_plus_entities_and_cloud_offline_protection(tmp_path, monkeypatch):
+    import asyncio
+    from app.database import Database
+    from app.engine import HeatingEngine
+
+    db = Database(db_path=tmp_path / "cloud_offline.db")
+    cfg = db.load_config()
+    cfg.ha.connection_mode = "ha"
+    cfg.ha.control_mode = "active"
+    cfg.ha.notify_enabled = False
+    cfg.entities.climate_entity = "climate.zhi_neng_wang_guan"
+    cfg.entities.flow_temp_sensor = "sensor.flow_temperature"
+    cfg.entities.return_temp_sensor = "sensor.return_flow_temperature"
+    cfg.entities.flame_sensor = "sensor.familyconnect_burner_modulation"
+    cfg.entities.weather_entity = None
+    db.save_config(cfg)
+
+    engine = HeatingEngine(db)
+    cloud_state = {"val": "off"}
+    climate_state = {"val": "unavailable"}
+    ch_state = {"val": "on"}
+    dispatched = []
+
+    async def fake_states():
+        return [
+            {
+                "entity_id": "climate.zhi_neng_wang_guan",
+                "state": climate_state["val"],
+                "attributes": {"min_temp": 30, "max_temp": 75, "target_temp_step": 0.5, "temperature": 48},
+            },
+            {"entity_id": "binary_sensor.familyconnect_cloud_connection", "state": cloud_state["val"], "attributes": {}},
+            {"entity_id": "binary_sensor.familyconnect_central_heating_burning", "state": ch_state["val"], "attributes": {}},
+            {"entity_id": "binary_sensor.familyconnect_domestic_hot_water_burning", "state": "off", "attributes": {}},
+            {"entity_id": "binary_sensor.familyconnect_anti_cycling_lock_s_8", "state": "on", "attributes": {}},
+            {"entity_id": "sensor.familyconnect_boiler_status", "state": "防频繁启停锁 (S.8)", "attributes": {}},
+            {"entity_id": "sensor.familyconnect_reconnect_count", "state": "3", "attributes": {}},
+            {"entity_id": "sensor.familyconnect_last_update", "state": "2026-12-07T11:36:00+08:00", "attributes": {}},
+            {"entity_id": "sensor.familyconnect_burner_modulation", "state": "0", "attributes": {"unit_of_measurement": "%"}},
+            {"entity_id": "sensor.flow_temperature", "state": "31.0", "attributes": {"unit_of_measurement": "°C"}},
+            {"entity_id": "sensor.return_flow_temperature", "state": "29.0", "attributes": {"unit_of_measurement": "°C"}},
+            {"entity_id": engine.config.entities.rooms[0].temp_entity, "state": "19.5", "attributes": {}},
+        ]
+
+    async def fake_call_service(domain, service, payload):
+        dispatched.append((domain, service, payload))
+
+    monkeypatch.setattr(engine.ha_client, "get_states", fake_states)
+    monkeypatch.setattr(engine.ha_client, "call_service", fake_call_service)
+
+    async def run_scenario():
+        # 1) Offline state -> parses new fields, suppresses dispatch, marks telemetry gateway_offline
+        snap_off = await engine.step_once(force_telemetry=True)
+        assert snap_off.boiler.cloud_connected is False
+        assert snap_off.boiler.gateway_offline is True
+        assert snap_off.boiler.s08_lockout is True
+        assert snap_off.boiler.burn_status_text == "防频繁启停锁 (S.8)"
+        assert snap_off.boiler.cloud_reconnect_count == 3
+        assert snap_off.boiler.cloud_last_update == "2026-12-07T11:36:00+08:00"
+        assert snap_off.boiler.burning is True
+        assert dispatched == []
+        assert "暂缓下发" in snap_off.guard.reason
+
+        # Even when idle offline, dispatch remains blocked
+        ch_state["val"] = "off"
+        snap_off_idle = await engine.step_once(force_telemetry=True)
+        assert snap_off_idle.boiler.gateway_offline is True
+        assert dispatched == []
+
+        rows = db.query_telemetry(hours=24)
+        assert rows and "gateway_offline" in str(rows[-1].get("data_quality"))
+
+        # 2) Pre-seed a recent command cooldown, then bring gateway back online -> resets cooldown & dispatches
+        engine.guard.mark_command_sent(engine._last_telemetry_persist, 99.0)
+        cloud_state["val"] = "on"
+        climate_state["val"] = "heat"
+        snap_on = await engine.step_once(force_telemetry=True)
+        assert snap_on.boiler.cloud_connected is True
+        assert snap_on.boiler.gateway_offline is False
+        assert len(dispatched) == 1
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    loop.run_until_complete(run_scenario())
+
+
 
