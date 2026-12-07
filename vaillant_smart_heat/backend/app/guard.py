@@ -23,6 +23,9 @@ class AntiShortCycleGuard:
         self._last_command_deadband: Optional[bool] = None
         self._forced_hold_state: Optional[bool] = None  # True=keep heat, False=keep off
         self._in_deadband_hold: bool = False
+        self._last_dhw_active: bool = False
+        self._last_dhw_ended_at: Optional[datetime] = None
+        self._last_burning_delta_t: Optional[float] = None
 
     @property
     def in_deadband_hold(self) -> bool:
@@ -60,8 +63,13 @@ class AntiShortCycleGuard:
         boiler_in_s08: bool = False,
         boiler_burn_status_code: Optional[int] = None,
         arrival_boost_active: bool = False,
+        return_temp: Optional[float] = None,
     ) -> Tuple[GuardStatus, bool, Dict[str, Any]]:
         """Decide whether to emit a gateway command and report safety/TRV diagnostics."""
+        if self._last_dhw_active and not dhw_active:
+            self._last_dhw_ended_at = now
+        self._last_dhw_active = bool(dhw_active)
+
         # Track actual CH boiler flame transitions (exclude DHW domestic hot water ignitions)
         ch_burning = bool(boiler_burning and not dhw_active)
         if self._last_burning is None:
@@ -69,11 +77,23 @@ class AntiShortCycleGuard:
             self._state_changed_at = now if ch_burning else None
         elif ch_burning != self._last_burning:
             if ch_burning:
-                self._ignition_timestamps.append(now)
+                recent_flicker = (
+                    self._last_burn_ended_at is not None
+                    and (now - self._last_burn_ended_at).total_seconds() < 90
+                )
+                recent_dhw_handoff = (
+                    self._last_dhw_ended_at is not None
+                    and (now - self._last_dhw_ended_at).total_seconds() < 90
+                )
+                if not recent_flicker and not recent_dhw_handoff:
+                    self._ignition_timestamps.append(now)
             else:
                 self._last_burn_ended_at = now
             self._last_burning = ch_burning
             self._state_changed_at = now
+
+        if ch_burning and flow_temp is not None and return_temp is not None:
+            self._last_burning_delta_t = round(flow_temp - return_temp, 2)
 
         # Prune ignition counts older than 1h
         one_hour_ago = now - timedelta(hours=1)
@@ -109,8 +129,16 @@ class AntiShortCycleGuard:
                         "（TRV）开度过小导致回水憋热停机，建议将主要房间阀门拧至 5 档全开。"
                     )
 
-        if not trv_alert and cycles_last_hour >= 5 and (
-            weighted_temp is not None and weighted_temp < target_temp - 0.3
+        effective_delta_t = (
+            (flow_temp - return_temp)
+            if (ch_burning and flow_temp is not None and return_temp is not None)
+            else self._last_burning_delta_t
+        )
+        if (
+            not trv_alert
+            and cycles_last_hour >= 5
+            and (weighted_temp is not None and weighted_temp < target_temp - 0.3)
+            and (effective_delta_t is None or effective_delta_t > 8.5)
         ):
             trv_alert = True
             trv_msg = (

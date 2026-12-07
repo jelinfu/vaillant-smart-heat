@@ -254,11 +254,12 @@ class Database:
                 (payload, now),
             )
 
-    def load_gas_ledger(self) -> Optional[Dict[str, Any]]:
-        """Load persisted Beijing-time gas accumulation ledger from kv_config."""
+    def _load_json_kv(self, key: str) -> Optional[Dict[str, Any]]:
+        """Load JSON object from kv_config by key."""
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT value_json FROM kv_config WHERE key = 'gas_ledger'"
+                "SELECT value_json FROM kv_config WHERE key = ?",
+                (key,),
             ).fetchone()
         if row is None:
             return None
@@ -268,26 +269,50 @@ class Database:
         except json.JSONDecodeError:
             return None
 
-    def save_gas_ledger(self, ledger: Dict[str, Any]) -> None:
-        """Persist Beijing-time gas accumulation ledger into kv_config."""
+    def _save_json_kv(self, key: str, value: Dict[str, Any]) -> None:
+        """Persist JSON object into kv_config by key."""
         now = datetime.now(timezone.utc).isoformat()
-        payload = json.dumps(ledger, ensure_ascii=False)
+        payload = json.dumps(value, ensure_ascii=False)
         with self._connect() as conn:
             conn.execute(
                 """
                 INSERT INTO kv_config (key, value_json, updated_at)
-                VALUES ('gas_ledger', ?, ?)
+                VALUES (?, ?, ?)
                 ON CONFLICT(key) DO UPDATE SET
                     value_json = excluded.value_json,
                     updated_at = excluded.updated_at
                 """,
-                (payload, now),
+                (key, payload, now),
             )
 
-    def delete_gas_ledger(self) -> None:
-        """Delete persisted Beijing-time gas accumulation ledger."""
+    def _delete_kv(self, key: str) -> None:
+        """Delete entry from kv_config by key."""
         with self._connect() as conn:
-            conn.execute("DELETE FROM kv_config WHERE key = 'gas_ledger'")
+            conn.execute("DELETE FROM kv_config WHERE key = ?", (key,))
+
+    def load_gas_ledger(self) -> Optional[Dict[str, Any]]:
+        """Load persisted Beijing-time CH gas accumulation ledger from kv_config."""
+        return self._load_json_kv("gas_ledger")
+
+    def save_gas_ledger(self, ledger: Dict[str, Any]) -> None:
+        """Persist Beijing-time CH gas accumulation ledger into kv_config."""
+        self._save_json_kv("gas_ledger", ledger)
+
+    def delete_gas_ledger(self) -> None:
+        """Delete persisted Beijing-time CH gas accumulation ledger."""
+        self._delete_kv("gas_ledger")
+
+    def load_dhw_gas_ledger(self) -> Optional[Dict[str, Any]]:
+        """Load persisted Beijing-time DHW gas accumulation ledger from kv_config."""
+        return self._load_json_kv("dhw_gas_ledger")
+
+    def save_dhw_gas_ledger(self, ledger: Dict[str, Any]) -> None:
+        """Persist Beijing-time DHW gas accumulation ledger into kv_config."""
+        self._save_json_kv("dhw_gas_ledger", ledger)
+
+    def delete_dhw_gas_ledger(self) -> None:
+        """Delete persisted Beijing-time DHW gas accumulation ledger."""
+        self._delete_kv("dhw_gas_ledger")
 
     def load_params_updated_at(self) -> Optional[str]:
         """Load the UTC ISO timestamp when controller params were last modified."""

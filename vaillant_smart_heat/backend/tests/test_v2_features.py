@@ -562,3 +562,31 @@ def test_hydronic_balance_uses_gas_increment_when_5min_samples_miss_short_burns(
     for rm in report.rooms:
         assert rm.heating_rate_c_per_h is not None
 
+
+def test_beijing_dhw_gas_ledger_resets_at_midnight_and_handles_midday_reset(tmp_path):
+    from app.database import Database
+    from app.engine import HeatingEngine
+
+    db = Database(db_path=tmp_path / "dhw_ledger.db")
+    engine = HeatingEngine(db)
+
+    # 1) Evening shower at 21:30 Beijing time (13:30 UTC): Vaillant raw DHW = 1.9 kWh
+    t_night = datetime(2026, 12, 6, 13, 30, tzinfo=timezone.utc)
+    today_1, _, _ = engine._update_beijing_dhw_gas_ledger(t_night, 1.9, 2.5, 40.0)
+    assert today_1 == 1.9
+
+    # 2) Next morning 08:50 Beijing time (00:50 UTC): gateway hasn't rolled yet, still reports 1.9 kWh
+    t_morning = datetime(2026, 12, 7, 0, 50, tzinfo=timezone.utc)
+    today_2, _, _ = engine._update_beijing_dhw_gas_ledger(t_morning, 1.9, 2.5, 40.0)
+    assert today_2 == 0.0
+
+    # 3) Mid-day 13:20 Beijing time (05:20 UTC): gateway resets raw today 1.9 -> 0.0 -> then 0.6 kWh shower
+    t_reset = datetime(2026, 12, 7, 5, 20, tzinfo=timezone.utc)
+    today_3, _, _ = engine._update_beijing_dhw_gas_ledger(t_reset, 0.0, 1.9, 40.0)
+    assert today_3 == 0.0
+
+    t_shower = datetime(2026, 12, 7, 6, 0, tzinfo=timezone.utc)
+    today_4, _, mon_4 = engine._update_beijing_dhw_gas_ledger(t_shower, 0.6, 1.9, 40.6)
+    assert today_4 == 0.6
+    assert mon_4 == 40.6
+

@@ -666,6 +666,35 @@ def test_steady_flow_floor_and_moderate_integral_on_mild_outdoor():
     assert ctrl_large._integral == 0.0
 
 
+def test_learner_excludes_cumulative_smooth_ramp_down_overshoot(tmp_path):
+    db = Database(db_path=tmp_path / "ramp_drop.db")
+    now = datetime.now(timezone.utc)
+
+    # 1h steady at 20.5°C, then 2h smooth bedtime ramp-down 20.5 -> 19.8°C (-0.03°C/5min), then 1h cooling at 19.8°C
+    for i in range(48):
+        ts = (now - timedelta(minutes=5 * (48 - i))).isoformat()
+        if i < 12:
+            tg = 20.5
+            wt = 20.5
+        elif i < 36:
+            frac = (i - 11) / 24.0
+            tg = round(20.5 - 0.7 * frac, 2)
+            wt = round(20.48 - 0.25 * frac, 2)
+        else:
+            tg = 19.8
+            frac = (i - 36) / 11.0
+            wt = round(20.23 - 0.30 * frac, 2)
+        db.insert_telemetry(
+            ts, 12.0, 11.5, wt, tg, -0.15, 28.0, 26.0, False, "flow_temp", 30.0, 30.0, "active", {}, "双闭环预测稳态运行中"
+        )
+
+    params = ControllerParams(curve_intercept=35.5, curve_slope=1.196, kd=3.04)
+    learner = SelfLearningEngine(db)
+    snap, tuned = learner.run_review(params, hours=24, apply_changes=True)
+    assert snap.max_overshoot <= 0.15
+    assert tuned.kd == params.kd
+
+
 
 
 

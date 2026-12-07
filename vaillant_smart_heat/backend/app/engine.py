@@ -112,6 +112,7 @@ class HeatingEngine:
         self._previously_offline_rooms: Set[str] = set()
         self._aux_entities_enriched: bool = False
         self._gas_ledger: Optional[Dict[str, Any]] = self.db.load_gas_ledger()
+        self._dhw_gas_ledger: Optional[Dict[str, Any]] = self.db.load_dhw_gas_ledger()
         self._weekly_forecast_cache: Optional[WeatherForecastResponse] = None
         self._weekly_forecast_at: Optional[datetime] = None
         self._cached_shifts: List[ShiftEvent] = []
@@ -191,9 +192,11 @@ class HeatingEngine:
             self.db.save_config(self.config)
 
     def reset_gas_ledger(self) -> None:
-        """Reset cached and persisted Beijing-time gas ledger."""
+        """Reset cached and persisted Beijing-time CH & DHW gas ledgers."""
         self._gas_ledger = None
+        self._dhw_gas_ledger = None
         self.db.delete_gas_ledger()
+        self.db.delete_dhw_gas_ledger()
 
     @staticmethod
     def _is_full_beijing_day(started_iso: Optional[str]) -> bool:
@@ -263,17 +266,20 @@ class HeatingEngine:
             "monthly_raw": {},
         }
 
-    def _update_beijing_gas_ledger(
+    def _step_beijing_gas_ledger(
         self,
+        ledger: Optional[Dict[str, Any]],
+        save_fn: Callable[[Dict[str, Any]], None],
         now_utc: datetime,
         raw_today: Optional[float],
         raw_yesterday: Optional[float],
         raw_monthly: Optional[float],
-        factor: float,
-    ) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float]]:
-        """Track gas totals with exact Beijing 00:00 daily/monthly resets regardless of Vaillant clock."""
+        reset_drop_threshold: float,
+        bootstrap_fn: Optional[Callable[[], Optional[Dict[str, Any]]]] = None,
+    ) -> Tuple[Optional[Dict[str, Any]], Optional[float], Optional[float], Optional[float], Optional[float]]:
+        """Advance a Beijing-time daily/monthly gas ledger regardless of gateway clock."""
         if raw_today is None or raw_today < 0:
-            return raw_today, raw_yesterday, raw_monthly, raw_yesterday
+            return ledger, raw_today, raw_yesterday, raw_monthly, raw_yesterday
 
         if now_utc.tzinfo is None:
             now_utc = now_utc.replace(tzinfo=timezone.utc)
@@ -282,13 +288,13 @@ class HeatingEngine:
         yesterday_bj = (now_bj - timedelta(days=1)).strftime("%Y-%m-%d")
         month_bj = now_bj.strftime("%Y-%m")
 
-        if self._gas_ledger is None:
-            boot = self._bootstrap_gas_ledger_from_telemetry(factor)
+        if ledger is None:
+            boot = bootstrap_fn() if bootstrap_fn is not None else None
             if boot is not None:
-                self._gas_ledger = boot
+                ledger = boot
             else:
                 monthly_init = {month_bj: round(raw_monthly, 4)} if raw_monthly is not None else {}
-                self._gas_ledger = {
+                new_ledger: Dict[str, Any] = {
                     "last_raw_today": round(raw_today, 4),
                     "last_day_bj": today_bj,
                     "last_month_bj": month_bj,
@@ -296,10 +302,9 @@ class HeatingEngine:
                     "day_started_at": {today_bj: now_bj.isoformat()},
                     "monthly_raw": monthly_init,
                 }
-                self.db.save_gas_ledger(self._gas_ledger)
-                return raw_today, raw_yesterday, raw_monthly, raw_yesterday
+                save_fn(new_ledger)
+                return new_ledger, raw_today, raw_yesterday, raw_monthly, raw_yesterday
 
-        ledger = self._gas_ledger
         daily_raw: Dict[str, float] = dict(ledger.get("daily_raw") or {})
         day_started_at: Dict[str, str] = dict(ledger.get("day_started_at") or {})
         monthly_raw: Dict[str, float] = dict(ledger.get("monthly_raw") or {})
@@ -309,7 +314,7 @@ class HeatingEngine:
             delta = 0.0
         elif raw_today >= prev:
             delta = raw_today - prev
-        elif (prev - raw_today) > 0.5:
+        elif (prev - raw_today) > reset_drop_threshold:
             # Vaillant counter reset mid-day (e.g. ~13:20 CST)
             delta = raw_today
         else:
@@ -353,7 +358,7 @@ class HeatingEngine:
         ledger["monthly_raw"] = monthly_raw
 
         if delta > 0 or day_rolled or month_rolled or seeded_month:
-            self.db.save_gas_ledger(ledger)
+            save_fn(ledger)
 
         today_out = float(daily_raw.get(today_bj, 0.0))
         if yesterday_bj in daily_raw and self._is_full_beijing_day(day_started_at.get(yesterday_bj)):
@@ -364,7 +369,50 @@ class HeatingEngine:
         monthly_out: Optional[float] = (
             float(monthly_raw[month_bj]) if month_bj in monthly_raw else raw_monthly
         )
-        return today_out, yesterday_out, monthly_out, yesterday_out
+        return ledger, today_out, yesterday_out, monthly_out, yesterday_out
+
+    def _update_beijing_gas_ledger(
+        self,
+        now_utc: datetime,
+        raw_today: Optional[float],
+        raw_yesterday: Optional[float],
+        raw_monthly: Optional[float],
+        factor: float,
+    ) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float]]:
+        """Track CH gas totals with exact Beijing 00:00 daily/monthly resets."""
+        ledger, today_out, yest_out, mon_out, cal_yest = self._step_beijing_gas_ledger(
+            self._gas_ledger,
+            self.db.save_gas_ledger,
+            now_utc,
+            raw_today,
+            raw_yesterday,
+            raw_monthly,
+            reset_drop_threshold=0.5,
+            bootstrap_fn=lambda: self._bootstrap_gas_ledger_from_telemetry(factor),
+        )
+        self._gas_ledger = ledger
+        return today_out, yest_out, mon_out, cal_yest
+
+    def _update_beijing_dhw_gas_ledger(
+        self,
+        now_utc: datetime,
+        raw_today: Optional[float],
+        raw_yesterday: Optional[float],
+        raw_monthly: Optional[float],
+    ) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+        """Track DHW gas totals with exact Beijing 00:00 daily/monthly resets."""
+        ledger, today_out, yest_out, mon_out, _ = self._step_beijing_gas_ledger(
+            self._dhw_gas_ledger,
+            self.db.save_dhw_gas_ledger,
+            now_utc,
+            raw_today,
+            raw_yesterday,
+            raw_monthly,
+            reset_drop_threshold=0.2,
+            bootstrap_fn=None,
+        )
+        self._dhw_gas_ledger = ledger
+        return today_out, yest_out, mon_out
 
     def _parse_boiler_status(
         self,
@@ -560,6 +608,12 @@ class HeatingEngine:
         raw_dhw_yesterday = _find_numeric_gas("domestic_hot_water", "gas_consumption", "yesterday")
         raw_dhw_monthly = _find_numeric_gas("domestic_hot_water", "gas_consumption", "monthly")
         raw_dhw_yearly = _find_numeric_gas("domestic_hot_water", "gas_consumption", "yearly")
+        dhw_today_bj_raw, dhw_yesterday_bj_raw, dhw_monthly_bj_raw = self._update_beijing_dhw_gas_ledger(
+            now_utc or datetime.now(timezone.utc),
+            raw_dhw_today,
+            raw_dhw_yesterday,
+            raw_dhw_monthly,
+        )
 
         boiler = BoilerStatus(
             burning=burning,
@@ -594,9 +648,9 @@ class HeatingEngine:
             dhw_min_temp=dhw_min_temp,
             dhw_max_temp=dhw_max_temp,
             gas_yearly_kwh=round(raw_ch_yearly * factor, 1) if raw_ch_yearly is not None else None,
-            dhw_gas_today_kwh=round(raw_dhw_today * dhw_factor, 1) if raw_dhw_today is not None else None,
-            dhw_gas_yesterday_kwh=round(raw_dhw_yesterday * dhw_factor, 1) if raw_dhw_yesterday is not None else None,
-            dhw_gas_monthly_kwh=round(raw_dhw_monthly * dhw_factor, 1) if raw_dhw_monthly is not None else None,
+            dhw_gas_today_kwh=round(dhw_today_bj_raw * dhw_factor, 1) if dhw_today_bj_raw is not None else None,
+            dhw_gas_yesterday_kwh=round(dhw_yesterday_bj_raw * dhw_factor, 1) if dhw_yesterday_bj_raw is not None else None,
+            dhw_gas_monthly_kwh=round(dhw_monthly_bj_raw * dhw_factor, 1) if dhw_monthly_bj_raw is not None else None,
             dhw_gas_yearly_kwh=round(raw_dhw_yearly * dhw_factor, 1) if raw_dhw_yearly is not None else None,
             dhw_gas_calibration_factor=round(dhw_factor, 3),
         )
@@ -791,6 +845,7 @@ class HeatingEngine:
             boiler_in_s08=boiler.s08_lockout,
             boiler_burn_status_code=boiler.burn_status_code,
             arrival_boost_active=commute_status.arrival_boost_active or commute_status.coming_home_active,
+            return_temp=boiler.return_temp,
         )
 
         # Execute only in active mode; in shadow mode record simulated recommendation when unthrottled

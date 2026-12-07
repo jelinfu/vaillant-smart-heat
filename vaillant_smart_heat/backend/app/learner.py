@@ -115,6 +115,7 @@ class SelfLearningEngine:
         ignitions = 0
         prev_burn: Optional[bool] = None
         prev_target: Optional[float] = None
+        ramp_peak_target: Optional[float] = None
         cooldown_until: Optional[datetime] = None
         span_hours = 1.0
 
@@ -133,10 +134,24 @@ class SelfLearningEngine:
                     row_ts = None
 
             if prev_target is not None and tg is not None:
-                if float(tg) <= prev_target - 0.15 and row_ts is not None:
-                    cooldown_until = row_ts + timedelta(minutes=120)
-                elif float(tg) >= prev_target + 0.15:
+                tg_val = float(tg)
+                if tg_val >= prev_target + 0.15:
                     cooldown_until = None
+                    ramp_peak_target = tg_val
+                elif tg_val >= prev_target + 0.05:
+                    ramp_peak_target = tg_val
+                elif tg_val <= prev_target - 0.15 and row_ts is not None:
+                    cooldown_until = row_ts + timedelta(minutes=120)
+                    ramp_peak_target = (
+                        max(ramp_peak_target, prev_target)
+                        if ramp_peak_target is not None
+                        else prev_target
+                    )
+                elif tg_val < prev_target - 0.005:
+                    if ramp_peak_target is None:
+                        ramp_peak_target = prev_target
+                    if (ramp_peak_target - tg_val) >= 0.15 and row_ts is not None:
+                        cooldown_until = row_ts + timedelta(minutes=120)
 
             in_step_cooldown = False
             if cooldown_until is not None and row_ts is not None:
@@ -144,6 +159,7 @@ class SelfLearningEngine:
                     wt is not None and tg is not None and float(wt) <= float(tg) + 0.15
                 ):
                     cooldown_until = None
+                    ramp_peak_target = float(tg) if tg is not None else None
                 else:
                     in_step_cooldown = True
 

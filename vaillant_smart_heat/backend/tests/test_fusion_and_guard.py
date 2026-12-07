@@ -918,6 +918,68 @@ def test_guard_startup_inherits_deadband_hold_above_target_or_standby():
     assert out3["value"] == 46.0
 
 
+def test_guard_flame_flicker_debounce_and_delta_t_trv_filter():
+    params = ControllerParams(min_flow_temp=44.0, standby_flow_temp=30.0, hysteresis_c=0.3)
+    bd = ControllerBreakdown(active_driver_mode="flow_temp", desired_flow_temp=54.0, recommended_command_value=54.0)
+    cmd = {
+        "domain": "climate",
+        "service": "set_temperature",
+        "entity_id": "climate.zhi_neng_wang_guan",
+        "payload": {"entity_id": "climate.zhi_neng_wang_guan", "temperature": 54.0},
+        "value": 54.0,
+    }
+    t0 = datetime(2026, 12, 7, 0, 10, tzinfo=timezone.utc)
+
+    # 1) Short flicker (< 90s off-gap) and immediate post-DHW handoff (< 90s) do NOT count as new CH cycles
+    g = AntiShortCycleGuard()
+    g.evaluate(t0, 19.8, 20.5, False, 32.0, bd, cmd, params, return_temp=30.0)
+    st_c1, _, _ = g.evaluate(t0 + timedelta(minutes=2), 19.8, 20.5, True, 52.0, bd, cmd, params, return_temp=46.0)
+    assert st_c1.cycles_last_hour == 1
+
+    # Flicker off for 30s then back on -> stays at 1
+    g.evaluate(t0 + timedelta(minutes=4), 19.8, 20.5, False, 48.0, bd, cmd, params, return_temp=44.0)
+    st_flicker, _, _ = g.evaluate(
+        t0 + timedelta(minutes=4, seconds=30), 19.8, 20.5, True, 53.0, bd, cmd, params, return_temp=47.0
+    )
+    assert st_flicker.cycles_last_hour == 1
+
+    # DHW runs then hands back within 60s -> stays at 1
+    g.evaluate(t0 + timedelta(minutes=6), 19.8, 20.5, True, 55.0, bd, cmd, params, dhw_active=True, return_temp=45.0)
+    g.evaluate(t0 + timedelta(minutes=7), 19.8, 20.5, False, 45.0, bd, cmd, params, dhw_active=False, return_temp=40.0)
+    st_handoff, _, _ = g.evaluate(
+        t0 + timedelta(minutes=7, seconds=60), 19.8, 20.5, True, 52.0, bd, cmd, params, dhw_active=False, return_temp=46.5
+    )
+    assert st_handoff.cycles_last_hour == 1
+
+    # Sustained off >= 90s then back on -> counts as cycle 2
+    g.evaluate(t0 + timedelta(minutes=9), 19.8, 20.5, False, 38.0, bd, cmd, params, return_temp=36.0)
+    st_c2, _, _ = g.evaluate(
+        t0 + timedelta(minutes=11), 19.8, 20.5, True, 52.0, bd, cmd, params, return_temp=46.5
+    )
+    assert st_c2.cycles_last_hour == 2
+
+    # 2) >= 5 cycles/h with healthy small delta_T (<= 8.5°C) must NOT trigger TRV choking alert
+    g_healthy = AntiShortCycleGuard()
+    t_b = datetime(2026, 12, 7, 1, 0, tzinfo=timezone.utc)
+    g_healthy.evaluate(t_b, 19.8, 20.5, False, 32.0, bd, cmd, params, return_temp=31.0)
+    for i in range(6):
+        t_on = t_b + timedelta(minutes=i * 8 + 1)
+        st_h, _, _ = g_healthy.evaluate(t_on, 19.8, 20.5, True, 54.0, bd, cmd, params, return_temp=48.0)  # dT = 6.0°C
+        g_healthy.evaluate(t_on + timedelta(minutes=3), 19.8, 20.5, False, 35.0, bd, cmd, params, return_temp=34.0)
+    assert st_h.cycles_last_hour == 6
+    assert st_h.trv_choking_alert is False
+
+    # 3) >= 5 cycles/h with high delta_T (> 8.5°C) MUST trigger TRV choking alert
+    g_choked = AntiShortCycleGuard()
+    g_choked.evaluate(t_b, 19.8, 20.5, False, 32.0, bd, cmd, params, return_temp=22.0)
+    for i in range(6):
+        t_on = t_b + timedelta(minutes=i * 8 + 1)
+        st_bad, _, _ = g_choked.evaluate(t_on, 19.8, 20.5, True, 58.0, bd, cmd, params, return_temp=42.0)  # dT = 16.0°C
+        g_choked.evaluate(t_on + timedelta(minutes=3), 19.8, 20.5, False, 35.0, bd, cmd, params, return_temp=25.0)
+    assert st_bad.cycles_last_hour == 6
+    assert st_bad.trv_choking_alert is True
+
+
 
 
 
