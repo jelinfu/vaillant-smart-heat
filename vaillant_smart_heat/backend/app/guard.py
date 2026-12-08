@@ -12,6 +12,10 @@ from .models import ControllerBreakdown, ControllerParams, GuardStatus
 class AntiShortCycleGuard:
     """Protects radiator boilers against frequent ignition cycles and API flooding."""
 
+    POST_DHW_MIN_DURATION_SEC: float = 180.0
+    POST_DHW_SESSION_GAP_SEC: float = 900.0
+    POST_DHW_RECOVERY_WINDOW_SEC: float = 1800.0
+
     def __init__(self) -> None:
         self._last_burning: Optional[bool] = None
         self._state_changed_at: Optional[datetime] = None
@@ -25,6 +29,10 @@ class AntiShortCycleGuard:
         self._in_deadband_hold: bool = False
         self._last_dhw_active: bool = False
         self._last_dhw_ended_at: Optional[datetime] = None
+        self._dhw_active_since: Optional[datetime] = None
+        self._dhw_session_accum_sec: float = 0.0
+        self._post_dhw_recovery_until: Optional[datetime] = None
+        self._last_dhw_tick_at: Optional[datetime] = None
         self._last_burning_delta_t: Optional[float] = None
 
     @property
@@ -44,6 +52,52 @@ class AntiShortCycleGuard:
         self._last_command_at = None
         self._last_command_value = None
         self._last_command_deadband = None
+
+    def update_dhw_state(self, now: datetime, dhw_active: bool) -> None:
+        """Track sustained DHW draws (showers) and arm a 30-min gentle CH recovery window."""
+        active = bool(dhw_active)
+        if self._last_dhw_tick_at == now and active == self._last_dhw_active:
+            return
+        if active and not self._last_dhw_active:
+            if (
+                self._last_dhw_ended_at is None
+                or (now - self._last_dhw_ended_at).total_seconds() > self.POST_DHW_SESSION_GAP_SEC
+            ):
+                self._dhw_session_accum_sec = 0.0
+            self._dhw_active_since = now
+        elif active and self._last_dhw_active:
+            if self._dhw_active_since is not None:
+                total_sec = self._dhw_session_accum_sec + max(
+                    0.0, (now - self._dhw_active_since).total_seconds()
+                )
+                if total_sec >= self.POST_DHW_MIN_DURATION_SEC:
+                    self._post_dhw_recovery_until = now + timedelta(
+                        seconds=self.POST_DHW_RECOVERY_WINDOW_SEC
+                    )
+        elif not active and self._last_dhw_active:
+            self._last_dhw_ended_at = now
+            if self._dhw_active_since is not None:
+                self._dhw_session_accum_sec += max(
+                    0.0, (now - self._dhw_active_since).total_seconds()
+                )
+                self._dhw_active_since = None
+            if self._dhw_session_accum_sec >= self.POST_DHW_MIN_DURATION_SEC:
+                self._post_dhw_recovery_until = now + timedelta(
+                    seconds=self.POST_DHW_RECOVERY_WINDOW_SEC
+                )
+        elif not active and self._post_dhw_recovery_until is not None and now >= self._post_dhw_recovery_until:
+            self._post_dhw_recovery_until = None
+
+        self._last_dhw_active = active
+        self._last_dhw_tick_at = now
+
+    def is_post_dhw_recovery(self, now: datetime) -> bool:
+        """Return True during the gentle CH recovery window right after a sustained DHW draw."""
+        return (
+            not self._last_dhw_active
+            and self._post_dhw_recovery_until is not None
+            and now < self._post_dhw_recovery_until
+        )
 
     def evaluate(
         self,
@@ -66,9 +120,7 @@ class AntiShortCycleGuard:
         return_temp: Optional[float] = None,
     ) -> Tuple[GuardStatus, bool, Dict[str, Any]]:
         """Decide whether to emit a gateway command and report safety/TRV diagnostics."""
-        if self._last_dhw_active and not dhw_active:
-            self._last_dhw_ended_at = now
-        self._last_dhw_active = bool(dhw_active)
+        self.update_dhw_state(now, dhw_active)
 
         # Track actual CH boiler flame transitions (exclude DHW domestic hot water ignitions)
         ch_burning = bool(boiler_burning and not dhw_active)
@@ -225,6 +277,11 @@ class AntiShortCycleGuard:
                 reason = f"锅炉采暖燃烧中，本周期完全不干扰；熄火后将自动切至待机水温 {new_val:.1f}°C"
             else:
                 reason = f"锅炉采暖燃烧中（当前设定 {ref_val:.1f}°C），本周期完全不干扰"
+        elif dhw_active:
+            throttled = True
+            cooldown = 0
+            should_send = False
+            reason = "生活热水运行中（三通阀优先供给生活热水），暂缓调整采暖水温"
         elif self._last_command_at is not None:
             since_cmd = int((now - self._last_command_at).total_seconds())
             effective_delta = abs(new_val - ref_val)
@@ -308,6 +365,15 @@ class AntiShortCycleGuard:
                     throttled = True
                     cooldown = max(0, params.command_min_interval_sec - since_cmd)
                     should_send = False
+
+        if (
+            want_heat
+            and not ch_burning
+            and not dhw_active
+            and self.is_post_dhw_recovery(now)
+            and reason == "双闭环预测稳态运行中"
+        ):
+            reason = "生活热水刚结束，柔和恢复采暖（防余热冲高）"
 
         status = GuardStatus(
             state=guard_state,  # type: ignore[arg-type]

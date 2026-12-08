@@ -734,3 +734,72 @@ def test_learner_excludes_cumulative_smooth_ramp_down_overshoot(tmp_path):
 
 
 
+def test_controller_post_dhw_soft_recovery_caps_flow_and_ignores_negative_slope():
+    """Post-shower recovery freezes negative-slope boost and caps gentle re-warm flow (v2.0.8)."""
+    entities = EntityBinding(climate_entity="climate.zhi_neng_wang_guan", driver_mode="flow_temp")
+    params = ControllerParams(kd=2.92, curve_intercept=37.5, curve_slope=1.196, min_flow_temp=44.0, max_flow_temp=65.0)
+    boiler = BoilerStatus(burning=False, flow_temp=48.0)
+    climate_attrs = {"min_temp": 30.0, "max_temp": 75.0, "target_temp_step": 0.5}
+
+    # Baseline without post_dhw_recovery under tonight's exact conditions hits ~62.8°C
+    bd_normal, _ = DualLoopController().compute(
+        weighted_temp=19.4,
+        target_temp=19.8,
+        indoor_slope_c_per_h=-1.02,
+        outdoor_temp=6.5,
+        forecast_temp_2h=6.6,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+    )
+    assert bd_normal.desired_flow_temp > 61.5
+
+    # With post_dhw_recovery=True: negative-slope D boost is zero and flow is capped at feedforward - 2.0 (~58.5°C)
+    bd_soft, _ = DualLoopController().compute(
+        weighted_temp=19.4,
+        target_temp=19.8,
+        indoor_slope_c_per_h=-1.02,
+        outdoor_temp=6.5,
+        forecast_temp_2h=6.6,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        allow_integral=False,
+        post_dhw_recovery=True,
+    )
+    assert bd_soft.d_term == 0.0
+    assert bd_soft.desired_flow_temp <= round(bd_soft.feedforward_flow_temp - 2.0, 1) + 0.05
+
+    # Positive-slope braking during post-DHW warm-up still applies normally
+    bd_brake, _ = DualLoopController().compute(
+        weighted_temp=19.6,
+        target_temp=19.8,
+        indoor_slope_c_per_h=0.6,
+        outdoor_temp=6.5,
+        forecast_temp_2h=6.6,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        allow_integral=False,
+        post_dhw_recovery=True,
+    )
+    assert bd_brake.d_term == round(2.92 * 0.6, 2)
+
+    # Large deficit (> 0.6°C) during post-DHW recovery disables boost_term and caps at feedforward + 1.0
+    bd_large, _ = DualLoopController().compute(
+        weighted_temp=18.9,
+        target_temp=19.8,
+        indoor_slope_c_per_h=-0.5,
+        outdoor_temp=6.5,
+        forecast_temp_2h=6.6,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        allow_integral=False,
+        post_dhw_recovery=True,
+    )
+    assert bd_large.desired_flow_temp <= round(bd_large.feedforward_flow_temp + 1.0, 1) + 0.05

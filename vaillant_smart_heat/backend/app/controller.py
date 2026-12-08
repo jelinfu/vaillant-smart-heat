@@ -66,6 +66,7 @@ class DualLoopController:
         dt_seconds: float = 30.0,
         allow_integral: bool = True,
         schedule_phase: str = "steady",
+        post_dhw_recovery: bool = False,
     ) -> Tuple[ControllerBreakdown, Dict[str, Any]]:
         """Compute desired flow temperature and driver-specific HA service payload."""
         t_out = outdoor_temp if outdoor_temp is not None else 5.0
@@ -100,11 +101,15 @@ class DualLoopController:
             self._integral = max(-3.5, min(4.2, self._integral))
 
         # Large-deficit radiator boost: accelerate warm-up when room is far below target (>0.6°C)
-        boost_term = min(14.0, (error - 0.6) * 7.5) if (error > 0.6 and not is_coasting) else 0.0
+        boost_term = (
+            min(14.0, (error - 0.6) * 7.5)
+            if (error > 0.6 and not is_coasting and not post_dhw_recovery)
+            else 0.0
+        )
         p_term = params.kp * error + boost_term
         i_term = params.ki * self._integral * 6.0
-        # Ignore apparent negative slope during bedtime weight transitions to prevent heating boosts
-        eff_slope = max(0.0, indoor_slope_c_per_h) if is_coasting else indoor_slope_c_per_h
+        # Ignore apparent negative slope during bedtime weight transitions or post-DHW recovery
+        eff_slope = max(0.0, indoor_slope_c_per_h) if (is_coasting or post_dhw_recovery) else indoor_slope_c_per_h
         # Derivative damping opposes rapid temperature rise when approaching target;
         # attenuate positive-slope braking during large-deficit warm-up so boiler won't cut out early
         if eff_slope > 0.0 and error > 0.5:
@@ -135,6 +140,13 @@ class DualLoopController:
             high_floor = max(params.min_flow_temp, min(params.max_flow_temp, max(params.min_flow_temp + 4.5, 48.5)))
             steady_floor = low_floor + taper * (high_floor - low_floor)
             desired_flow = max(desired_flow, steady_floor)
+
+        if post_dhw_recovery:
+            if schedule_phase != "preheat" and error <= 0.6:
+                recovery_cap = max(params.min_flow_temp, feedforward - 2.0)
+            else:
+                recovery_cap = max(params.min_flow_temp, feedforward + 1.0)
+            desired_flow = max(params.min_flow_temp, min(params.max_flow_temp, min(desired_flow, recovery_cap)))
 
         # Thermodynamic 30-minute forward prediction combining measured slope + RC expectation
         if error > -params.hysteresis_c:

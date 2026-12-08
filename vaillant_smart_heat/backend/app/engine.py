@@ -884,6 +884,9 @@ class HeatingEngine:
         sched_phase = eff_sched_phase
         sched_detail = eff_sched_detail
 
+        self.guard.update_dhw_state(now_utc, boiler.dhw_active)
+        post_dhw_recovery = self.guard.is_post_dhw_recovery(now_utc)
+
         breakdown, command_spec = self.controller.compute(
             weighted_temp=weighted_temp,
             target_temp=target_temp,
@@ -895,8 +898,9 @@ class HeatingEngine:
             boiler=boiler,
             climate_attrs=climate_attrs,
             dt_seconds=float(self.loop_interval_sec),
-            allow_integral=not self.guard.in_deadband_hold,
+            allow_integral=(not self.guard.in_deadband_hold) and (not boiler.dhw_active) and (not post_dhw_recovery),
             schedule_phase=sched_phase,
+            post_dhw_recovery=post_dhw_recovery,
         )
         if commute_status.arrival_boost_active and breakdown.active_driver_mode == "flow_temp":
             boosted_flow = min(
