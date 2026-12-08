@@ -266,6 +266,41 @@ def test_controller_dynamic_d_attenuation():
     assert bd_cool.d_term == round(2.8 * -0.5, 2)
 
 
+def test_controller_caps_reverse_d_boost_during_natural_cooling():
+    """Standby/dead-band cooling must not charge up the next ignition (v2.0.7)."""
+    entities = EntityBinding(climate_entity="climate.zhi_neng_wang_guan", driver_mode="flow_temp")
+    params = ControllerParams(kd=2.92, curve_intercept=37.5, curve_slope=1.196)
+    boiler = BoilerStatus(burning=False, flow_temp=30.0)
+    climate_attrs = {"min_temp": 30.0, "max_temp": 75.0, "target_temp_step": 0.5}
+
+    def run(weighted: float, slope: float):
+        return DualLoopController().compute(
+            weighted_temp=weighted,
+            target_temp=19.8,
+            indoor_slope_c_per_h=slope,
+            outdoor_temp=6.5,
+            forecast_temp_2h=6.6,
+            params=params,
+            entities=entities,
+            boiler=boiler,
+            climate_attrs=climate_attrs,
+        )[0]
+
+    # Room still above target while cooling at -0.7°C/h: no reverse-D boost at all
+    above = run(20.18, -0.71)
+    assert above.d_term == 0.0
+    assert above.desired_flow_temp <= above.feedforward_flow_temp
+
+    # Room slightly below target (0.35°C) and cooling at -1.0°C/h: boost capped at 1.0°C
+    below = run(19.45, -1.02)
+    assert -1.0 <= below.d_term < 0.0
+    assert below.desired_flow_temp <= below.feedforward_flow_temp + below.p_term + 1.0 + 0.5
+
+    # Positive slope braking is untouched
+    warming = run(19.7, 0.8)
+    assert warming.d_term == round(2.92 * 0.8, 2)
+
+
 def test_learner_excludes_cooldown_coast_from_overshoot_and_rolls_back_warmup_rate(tmp_path):
     db = Database(db_path=tmp_path / "coast_learn.db")
     t0 = datetime.now(timezone.utc) - timedelta(hours=4)

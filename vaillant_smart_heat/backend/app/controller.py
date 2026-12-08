@@ -112,6 +112,14 @@ class DualLoopController:
         else:
             d_scale = 1.0
         d_term = params.kd * eff_slope * d_scale
+        if d_term < 0.0:
+            # Natural cooling (e.g. standby / dead-band coast) must not "charge up" the next ignition:
+            # cap the reverse-D flow boost so the re-start water temperature stays near feedforward.
+            # Cap grows only when the room is genuinely below target (error > 0.5°C) and fades to zero
+            # when the room is still at/above target.
+            gate = max(0.0, min(1.0, (error + 0.1) / 0.4))
+            boost_cap = (1.0 + max(0.0, error - 0.5) * 6.0) * gate
+            d_term = -min(-d_term, boost_cap)
 
         raw_flow = feedforward + p_term + i_term - d_term
         desired_flow = max(params.min_flow_temp, min(params.max_flow_temp, raw_flow))

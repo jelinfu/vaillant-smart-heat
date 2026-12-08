@@ -6,6 +6,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 import logging
 import os
+import re
 from typing import Any, Callable, Coroutine, Dict, List, Optional, Set, Tuple
 
 from .controller import DualLoopController, is_flow_temp_climate_attrs
@@ -580,12 +581,39 @@ class HeatingEngine:
                         return raw
             return None
 
+        def _parse_cloud_last_update() -> Optional[str]:
+            """Find the vaillant_plus `last_update` timestamp sensor (entity id may lack the device name)."""
+            best: Optional[Tuple[int, str]] = None
+            for eid, st in states_map.items():
+                eid_low = eid.lower()
+                if not eid_low.startswith("sensor.") or "last_update" not in eid_low:
+                    continue
+                raw = str(st.get("state", "")).strip()
+                if not raw or raw.lower() in ("unknown", "unavailable", "none"):
+                    continue
+                try:
+                    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+                if any(v in eid_low for v in ("vaillant", "familyconnect", "zhi_neng_wang_guan")):
+                    prio = 0
+                elif re.fullmatch(r"sensor\.last_update(_\d+)?", eid_low):
+                    prio = 1
+                else:
+                    continue
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                text = dt.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M:%S")
+                if best is None or prio < best[0]:
+                    best = (prio, text)
+            return best[1] if best else None
+
         ch_burning_bin = _parse_binary_sensor("central_heating_burning")
         dhw_burning_bin = _parse_binary_sensor("domestic_hot_water_burning")
         s08_bin = _parse_binary_sensor("anti_cycling_lock")
         cloud_connected = _parse_binary_sensor("cloud_connection")
         burn_status_text = _parse_vaillant_text_sensor("boiler_status")
-        cloud_last_update = _parse_vaillant_text_sensor("last_update", require_vaillant=True)
+        cloud_last_update = _parse_cloud_last_update()
         cloud_reconnect_count = _parse_int_sensor("reconnect_count")
 
         if dhw_burning_bin is not None:

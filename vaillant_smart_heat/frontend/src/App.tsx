@@ -207,7 +207,7 @@ export function App() {
               <h1 className="truncate text-sm font-bold tracking-wide text-white sm:text-base">
                 威能智能供暖 <span className="hidden font-normal text-amber-400 sm:inline">SmartHeat</span>
                 <span className="ml-1.5 rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
-                  V2.0.6
+                  V2.0.7
                 </span>
               </h1>
               <div className="flex items-center gap-2 text-[11px] text-slate-400">

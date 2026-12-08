@@ -493,7 +493,7 @@ def test_vaillant_plus_entities_and_cloud_offline_protection(tmp_path, monkeypat
         assert snap_off.boiler.s08_lockout is True
         assert snap_off.boiler.burn_status_text == "防频繁启停锁 (S.8)"
         assert snap_off.boiler.cloud_reconnect_count == 3
-        assert snap_off.boiler.cloud_last_update == "2026-12-07T11:36:00+08:00"
+        assert snap_off.boiler.cloud_last_update == "2026-12-07 11:36:00"
         assert snap_off.boiler.burning is True
         assert dispatched == []
         assert "暂缓下发" in snap_off.guard.reason
@@ -522,3 +522,43 @@ def test_vaillant_plus_entities_and_cloud_offline_protection(tmp_path, monkeypat
 
 
 
+def test_cloud_last_update_bare_entity_id_and_foreign_sensor_ignored(tmp_path, monkeypatch):
+    import asyncio
+    from app.database import Database
+    from app.engine import HeatingEngine
+
+    db = Database(db_path=tmp_path / "last_update.db")
+    cfg = db.load_config()
+    cfg.ha.connection_mode = "ha"
+    cfg.ha.control_mode = "shadow"
+    cfg.ha.notify_enabled = False
+    cfg.entities.climate_entity = "climate.zhi_neng_wang_guan"
+    cfg.entities.weather_entity = None
+    db.save_config(cfg)
+
+    engine = HeatingEngine(db)
+
+    async def fake_states():
+        return [
+            {
+                "entity_id": "climate.zhi_neng_wang_guan",
+                "state": "heat",
+                "attributes": {"min_temp": 30, "max_temp": 75, "target_temp_step": 0.5, "temperature": 48},
+            },
+            # Another integration's timestamp sensor must not be mistaken for the gateway's
+            {"entity_id": "sensor.nas_backup_last_update", "state": "2026-01-01T00:00:00+00:00", "attributes": {}},
+            # vaillant_plus entities use a bare id (no device name prefix)
+            {"entity_id": "sensor.last_update", "state": "2026-12-08T17:57:00+00:00", "attributes": {}},
+            {"entity_id": engine.config.entities.rooms[0].temp_entity, "state": "19.5", "attributes": {}},
+        ]
+
+    monkeypatch.setattr(engine.ha_client, "get_states", fake_states)
+
+    async def run_scenario():
+        snap = await engine.step_once(force_telemetry=True)
+        # 17:57 UTC -> 01:57 Beijing next day
+        assert snap.boiler.cloud_last_update == "2026-12-09 01:57:00"
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    loop.run_until_complete(run_scenario())
