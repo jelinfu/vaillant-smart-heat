@@ -884,7 +884,13 @@ class HeatingEngine:
         sched_phase = eff_sched_phase
         sched_detail = eff_sched_detail
 
-        self.guard.update_dhw_state(now_utc, boiler.dhw_active)
+        self.guard.update_dhw_state(
+            now_utc,
+            boiler.dhw_active,
+            min_duration_sec=float(self.config.params.dhw_recovery_min_duration_min) * 60.0,
+            session_gap_sec=float(self.config.params.dhw_recovery_session_gap_min) * 60.0,
+            recovery_window_sec=float(self.config.params.dhw_recovery_window_min) * 60.0,
+        )
         post_dhw_recovery = self.guard.is_post_dhw_recovery(now_utc)
 
         breakdown, command_spec = self.controller.compute(

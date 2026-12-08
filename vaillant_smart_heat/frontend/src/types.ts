@@ -76,6 +76,9 @@ export interface ControllerParams {
   sensor_stale_minutes?: number;
   gas_calibration_factor?: number;
   dhw_gas_calibration_factor?: number;
+  dhw_recovery_min_duration_min?: number;
+  dhw_recovery_session_gap_min?: number;
+  dhw_recovery_window_min?: number;
   auto_apply_learning?: boolean;
 }
 

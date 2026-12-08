@@ -981,8 +981,15 @@ def test_guard_flame_flicker_debounce_and_delta_t_trv_filter():
 
 
 def test_guard_dhw_blocks_dispatch_and_triggers_post_shower_recovery():
-    """DHW pauses CH dispatch and arms a 30-min gentle recovery window only after sustained showers."""
-    params = ControllerParams(min_flow_temp=44.0, standby_flow_temp=30.0, hysteresis_c=0.3)
+    """DHW pauses CH dispatch and arms a configurable gentle recovery window only after sustained showers."""
+    params = ControllerParams(
+        min_flow_temp=44.0,
+        standby_flow_temp=30.0,
+        hysteresis_c=0.3,
+        dhw_recovery_min_duration_min=8,
+        dhw_recovery_session_gap_min=15,
+        dhw_recovery_window_min=25,
+    )
     bd = ControllerBreakdown(active_driver_mode="flow_temp", desired_flow_temp=58.5, recommended_command_value=58.5)
     cmd = {
         "domain": "climate",
@@ -994,32 +1001,39 @@ def test_guard_dhw_blocks_dispatch_and_triggers_post_shower_recovery():
     t0 = datetime(2026, 12, 8, 16, 0, tzinfo=timezone.utc)
     g = AntiShortCycleGuard()
 
-    # 1) Brief handwash (60s DHW): blocks CH dispatch while active, does NOT arm post-DHW recovery
+    # 1) 3-minute dishwash (180s < 8 min threshold): blocks CH dispatch while active, does NOT arm recovery
     st_wash, send_wash, _ = g.evaluate(t0, 19.5, 19.8, False, 52.0, bd, cmd, params, dhw_active=True)
     assert send_wash is False
     assert "生活热水运行中" in st_wash.reason
-    g.evaluate(t0 + timedelta(seconds=60), 19.5, 19.8, False, 48.0, bd, cmd, params, dhw_active=False)
-    assert g.is_post_dhw_recovery(t0 + timedelta(seconds=90)) is False
+    g.evaluate(t0 + timedelta(seconds=180), 19.5, 19.8, False, 48.0, bd, cmd, params, dhw_active=False)
+    assert g.is_post_dhw_recovery(t0 + timedelta(seconds=210)) is False
 
-    # 2) Real shower (two 120s segments separated by 5 min <= 15-min gap -> 240s >= 180s): arms 30-min recovery
-    t_s1 = t0 + timedelta(minutes=20)
+    # 2) Real shower (two 4.5-min segments = 540s >= 480s, 5-min gap <= 15 min): arms 25-min recovery
+    t_s1 = t0 + timedelta(minutes=25)
     g.evaluate(t_s1, 19.4, 19.8, False, 52.0, bd, cmd, params, dhw_active=True)
-    g.evaluate(t_s1 + timedelta(seconds=120), 19.4, 19.8, False, 50.0, bd, cmd, params, dhw_active=False)
-    assert g.is_post_dhw_recovery(t_s1 + timedelta(minutes=3)) is False
+    g.evaluate(t_s1 + timedelta(seconds=270), 19.4, 19.8, False, 50.0, bd, cmd, params, dhw_active=False)
+    assert g.is_post_dhw_recovery(t_s1 + timedelta(minutes=6)) is False
 
-    t_s2 = t_s1 + timedelta(minutes=7)
+    t_s2 = t_s1 + timedelta(minutes=9, seconds=30)
     st_s2, send_s2, _ = g.evaluate(t_s2, 19.3, 19.8, False, 53.0, bd, cmd, params, dhw_active=True)
     assert send_s2 is False
     assert "生活热水运行中" in st_s2.reason
-    t_end = t_s2 + timedelta(seconds=120)
+    t_end = t_s2 + timedelta(seconds=270)
     st_rec, send_rec, _ = g.evaluate(t_end, 19.3, 19.8, False, 45.0, bd, cmd, params, dhw_active=False)
     assert send_rec is True
     assert g.is_post_dhw_recovery(t_end + timedelta(minutes=1)) is True
     assert "柔和恢复采暖" in st_rec.reason
 
-    # 3) Recovery clears automatically after 30 minutes
-    assert g.is_post_dhw_recovery(t_end + timedelta(minutes=29)) is True
-    assert g.is_post_dhw_recovery(t_end + timedelta(minutes=31)) is False
+    # 3) Custom 25-min recovery clears automatically after 25 minutes
+    assert g.is_post_dhw_recovery(t_end + timedelta(minutes=24)) is True
+    assert g.is_post_dhw_recovery(t_end + timedelta(minutes=26)) is False
+
+    # 4) Setting dhw_recovery_window_min=0 disables post-DHW recovery completely
+    params_disabled = params.model_copy(update={"dhw_recovery_window_min": 0})
+    t_off = t_end + timedelta(minutes=30)
+    g.evaluate(t_off, 19.3, 19.8, False, 52.0, bd, cmd, params_disabled, dhw_active=True)
+    g.evaluate(t_off + timedelta(seconds=600), 19.3, 19.8, False, 45.0, bd, cmd, params_disabled, dhw_active=False)
+    assert g.is_post_dhw_recovery(t_off + timedelta(minutes=11)) is False
 
 
 

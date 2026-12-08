@@ -12,7 +12,7 @@ from .models import ControllerBreakdown, ControllerParams, GuardStatus
 class AntiShortCycleGuard:
     """Protects radiator boilers against frequent ignition cycles and API flooding."""
 
-    POST_DHW_MIN_DURATION_SEC: float = 180.0
+    POST_DHW_MIN_DURATION_SEC: float = 360.0
     POST_DHW_SESSION_GAP_SEC: float = 900.0
     POST_DHW_RECOVERY_WINDOW_SEC: float = 1800.0
 
@@ -53,15 +53,31 @@ class AntiShortCycleGuard:
         self._last_command_value = None
         self._last_command_deadband = None
 
-    def update_dhw_state(self, now: datetime, dhw_active: bool) -> None:
-        """Track sustained DHW draws (showers) and arm a 30-min gentle CH recovery window."""
+    def update_dhw_state(
+        self,
+        now: datetime,
+        dhw_active: bool,
+        min_duration_sec: float = POST_DHW_MIN_DURATION_SEC,
+        session_gap_sec: float = POST_DHW_SESSION_GAP_SEC,
+        recovery_window_sec: float = POST_DHW_RECOVERY_WINDOW_SEC,
+    ) -> None:
+        """Track sustained DHW draws (showers) and arm a configurable gentle CH recovery window."""
         active = bool(dhw_active)
+        if recovery_window_sec <= 0.0:
+            self._post_dhw_recovery_until = None
+            self._dhw_session_accum_sec = 0.0
+            self._dhw_active_since = now if active else None
+            if not active and self._last_dhw_active:
+                self._last_dhw_ended_at = now
+            self._last_dhw_active = active
+            self._last_dhw_tick_at = now
+            return
         if self._last_dhw_tick_at == now and active == self._last_dhw_active:
             return
         if active and not self._last_dhw_active:
             if (
                 self._last_dhw_ended_at is None
-                or (now - self._last_dhw_ended_at).total_seconds() > self.POST_DHW_SESSION_GAP_SEC
+                or (now - self._last_dhw_ended_at).total_seconds() > session_gap_sec
             ):
                 self._dhw_session_accum_sec = 0.0
             self._dhw_active_since = now
@@ -70,10 +86,8 @@ class AntiShortCycleGuard:
                 total_sec = self._dhw_session_accum_sec + max(
                     0.0, (now - self._dhw_active_since).total_seconds()
                 )
-                if total_sec >= self.POST_DHW_MIN_DURATION_SEC:
-                    self._post_dhw_recovery_until = now + timedelta(
-                        seconds=self.POST_DHW_RECOVERY_WINDOW_SEC
-                    )
+                if total_sec >= min_duration_sec:
+                    self._post_dhw_recovery_until = now + timedelta(seconds=recovery_window_sec)
         elif not active and self._last_dhw_active:
             self._last_dhw_ended_at = now
             if self._dhw_active_since is not None:
@@ -81,10 +95,8 @@ class AntiShortCycleGuard:
                     0.0, (now - self._dhw_active_since).total_seconds()
                 )
                 self._dhw_active_since = None
-            if self._dhw_session_accum_sec >= self.POST_DHW_MIN_DURATION_SEC:
-                self._post_dhw_recovery_until = now + timedelta(
-                    seconds=self.POST_DHW_RECOVERY_WINDOW_SEC
-                )
+            if self._dhw_session_accum_sec >= min_duration_sec:
+                self._post_dhw_recovery_until = now + timedelta(seconds=recovery_window_sec)
         elif not active and self._post_dhw_recovery_until is not None and now >= self._post_dhw_recovery_until:
             self._post_dhw_recovery_until = None
 
@@ -120,7 +132,13 @@ class AntiShortCycleGuard:
         return_temp: Optional[float] = None,
     ) -> Tuple[GuardStatus, bool, Dict[str, Any]]:
         """Decide whether to emit a gateway command and report safety/TRV diagnostics."""
-        self.update_dhw_state(now, dhw_active)
+        self.update_dhw_state(
+            now,
+            dhw_active,
+            min_duration_sec=float(params.dhw_recovery_min_duration_min) * 60.0,
+            session_gap_sec=float(params.dhw_recovery_session_gap_min) * 60.0,
+            recovery_window_sec=float(params.dhw_recovery_window_min) * 60.0,
+        )
 
         # Track actual CH boiler flame transitions (exclude DHW domestic hot water ignitions)
         ch_burning = bool(boiler_burning and not dhw_active)

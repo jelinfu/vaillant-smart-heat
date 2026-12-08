@@ -95,6 +95,9 @@ class ControllerParams(BaseModel):
     sensor_stale_minutes: int = Field(default=120, ge=10, le=720)
     gas_calibration_factor: float = Field(default=1.0, ge=0.005, le=10.0)
     dhw_gas_calibration_factor: float = Field(default=1.0, ge=0.05, le=20.0)
+    dhw_recovery_min_duration_min: int = Field(default=6, ge=1, le=60)
+    dhw_recovery_session_gap_min: int = Field(default=15, ge=0, le=60)
+    dhw_recovery_window_min: int = Field(default=30, ge=0, le=120)
     auto_apply_learning: bool = False
 
 

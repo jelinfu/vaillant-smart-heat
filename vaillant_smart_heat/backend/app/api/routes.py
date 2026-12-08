@@ -36,7 +36,7 @@ def get_engine(request: Request) -> Any:
 
 @router.get("/health")
 async def health() -> Dict[str, str]:
-    return {"status": "ok", "service": "vaillant-smart-heat", "version": "2.0.8"}
+    return {"status": "ok", "service": "vaillant-smart-heat", "version": "2.0.9"}
 
 
 @router.get("/status", response_model=ControlSnapshot)

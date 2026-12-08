@@ -740,6 +740,9 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
             { key: 'sensor_stale_minutes', label: '传感器掉线判定 (分钟)', step: 10, min: 10, max: 720 },
             { key: 'gas_calibration_factor', label: '采暖燃气校准系数', step: 0.005, min: 0.005, max: 10.0 },
             { key: 'dhw_gas_calibration_factor', label: '生活热水燃气校准系数', step: 0.05, min: 0.05, max: 20.0 },
+            { key: 'dhw_recovery_min_duration_min', label: '洗浴识别阈值 (分钟)', step: 1, min: 1, max: 60 },
+            { key: 'dhw_recovery_session_gap_min', label: '连续洗浴合并间隔 (分钟)', step: 1, min: 0, max: 60 },
+            { key: 'dhw_recovery_window_min', label: '浴后柔和恢复时长 (分钟)', step: 5, min: 0, max: 120 },
           ].map((field) => (
             <div key={field.key} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
               <div className="text-[11px] text-slate-400">{field.label}</div>
