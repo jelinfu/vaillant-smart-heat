@@ -54,6 +54,21 @@ from .work_calendar import (
 logger = logging.getLogger("smartheat.engine")
 
 
+def _in_daytime_window(now_local: datetime, start_hhmm: str, end_hhmm: str) -> bool:
+    """Return True when local HH:MM lies inside [start_hhmm, end_hhmm)."""
+    try:
+        sh, sm = [int(x) for x in start_hhmm.split(":", 1)]
+        eh, em = [int(x) for x in end_hhmm.split(":", 1)]
+        cur = now_local.hour * 60 + now_local.minute
+        start_m = sh * 60 + sm
+        end_m = eh * 60 + em
+        if start_m <= end_m:
+            return start_m <= cur < end_m
+        return cur >= start_m or cur < end_m
+    except (ValueError, TypeError):
+        return 8 * 60 + 30 <= (now_local.hour * 60 + now_local.minute) < 22 * 60
+
+
 def _resolve_local_time(now_utc: datetime) -> datetime:
     """Resolve local timezone safely, falling back to Beijing CST if container defaults to UTC."""
     local_dt = now_utc.astimezone()
@@ -113,6 +128,9 @@ class HeatingEngine:
         self._calendar_sync_error: Optional[str] = None
         self._prev_home_occupied: Optional[bool] = None
         self._away_since: Optional[datetime] = None
+        self._dark_empty_since: Optional[datetime] = None
+        self._dark_away_overridden: bool = False
+        self._prev_primary_occupied: Optional[bool] = None
         self._prev_commute_state: str = "disabled"
         self._arrival_boost_until: Optional[datetime] = None
         self._coming_home_until: Optional[datetime] = None
@@ -194,7 +212,12 @@ class HeatingEngine:
         if self._stop_event.is_set():
             return
         eid_low = entity_id.lower()
-        occ_set = set(self.config.work_calendar.home_occupancy_entities or [])
+        wcal = self.config.work_calendar
+        occ_set = set(wcal.home_occupancy_entities or [])
+        if wcal.presence_sensor_entity:
+            occ_set.add(wcal.presence_sensor_entity.strip())
+        if wcal.illuminance_sensor_entity:
+            occ_set.add(wcal.illuminance_sensor_entity.strip())
         watched = (
             "domestic_hot_water_burning" in eid_low
             or eid_low.startswith("water_heater.")
@@ -352,8 +375,8 @@ class HeatingEngine:
         now_utc: datetime,
         states_map: Dict[str, Dict[str, Any]],
         wcal: WorkCalendarConfig,
-    ) -> Tuple[Optional[bool], List[str], int]:
-        """Fuse multiple HA presence entities via OR logic with configurable away debounce."""
+    ) -> Tuple[Optional[bool], List[str], int, Dict[str, Any]]:
+        """Fuse primary presence entities (OR) with optional pet-safe presence + illuminance sensor."""
         occ_entities = list(wcal.home_occupancy_entities or [])
         if not occ_entities and wcal.home_occupancy_entity:
             occ_entities = [wcal.home_occupancy_entity.strip()]
@@ -369,11 +392,93 @@ class HeatingEngine:
                 valid_states.append(False)
 
         if occupied_entities:
-            raw_home_occupied: Optional[bool] = True
+            primary_occupied: Optional[bool] = True
         elif valid_states:
-            raw_home_occupied = False
+            primary_occupied = False
         else:
-            raw_home_occupied = None
+            primary_occupied = None
+
+        if self._prev_primary_occupied is False and primary_occupied is True:
+            self._dark_away_overridden = False
+            self._dark_empty_since = None
+        if primary_occupied is not None:
+            self._prev_primary_occupied = primary_occupied
+
+        raw_home_occupied: Optional[bool] = primary_occupied
+        bypass_away_debounce = False
+
+        pres_eid = (wcal.presence_sensor_entity or "").strip()
+        lux_eid = (wcal.illuminance_sensor_entity or "").strip()
+        pres_occ: Optional[bool] = None
+        lux_val: Optional[float] = None
+        lux_state = "disabled"
+        lux_detail = ""
+
+        if pres_eid and lux_eid:
+            pres_occ = parse_occupancy_state(states_map.get(pres_eid))
+            lux_val = _safe_float((states_map.get(lux_eid) or {}).get("state"))
+            now_bj = now_utc.astimezone(BEIJING_TZ)
+            in_day = _in_daytime_window(now_bj, wcal.presence_away_daytime_start, wcal.presence_away_daytime_end)
+            if not in_day or (lux_val is not None and lux_val >= wcal.light_on_lux_threshold):
+                self._dark_away_overridden = False
+
+            if pres_occ is True and lux_val is not None:
+                self._dark_empty_since = None
+                if lux_val >= wcal.light_on_lux_threshold:
+                    self._dark_away_overridden = False
+                    raw_home_occupied = True
+                    lux_state = "confirmed_human"
+                    lux_detail = f"客厅人在 + 光照 {lux_val:.0f} lux (≥{wcal.light_on_lux_threshold:.0f})，确认有人"
+                else:
+                    if self._dark_away_overridden:
+                        raw_home_occupied = False
+                        bypass_away_debounce = True
+                    lux_state = "pet_filtered"
+                    lux_detail = f"客厅触发但光照偏暗 ({lux_val:.0f} lux < {wcal.light_on_lux_threshold:.0f})，已过滤防宠物误判"
+            elif (
+                pres_occ is False
+                and lux_val is not None
+                and lux_val <= wcal.light_off_lux_threshold
+            ):
+                if wcal.presence_away_override_minutes > 0 and in_day:
+                    if self._dark_empty_since is None:
+                        self._dark_empty_since = now_utc
+                    dark_elapsed = (now_utc - self._dark_empty_since).total_seconds()
+                    override_sec = int(wcal.presence_away_override_minutes) * 60
+                    if dark_elapsed >= override_sec:
+                        self._dark_away_overridden = True
+                        raw_home_occupied = False
+                        bypass_away_debounce = True
+                        lux_state = "dark_away_override"
+                        lux_detail = (
+                            f"白天持续无人且关灯 ({lux_val:.0f} lux ≤ {wcal.light_off_lux_threshold:.0f}) "
+                            f"满 {wcal.presence_away_override_minutes} 分钟，自动纠偏为离家"
+                        )
+                    else:
+                        rem_m = max(1, int((override_sec - dark_elapsed + 59) // 60))
+                        lux_state = "dark_away_counting"
+                        lux_detail = f"客厅无人且关灯 ({lux_val:.0f} lux)，离家纠偏计时剩 {rem_m} 分钟"
+                else:
+                    self._dark_empty_since = None
+                    lux_state = "sensor_idle"
+                    lux_detail = f"夜间/关闭纠偏时段（当前 {lux_val:.0f} lux）"
+            else:
+                self._dark_empty_since = None
+                if self._dark_away_overridden:
+                    raw_home_occupied = False
+                    bypass_away_debounce = True
+                    lux_state = "dark_away_override"
+                    lux_detail = "白天关灯无人纠偏生效中"
+                else:
+                    lux_state = "sensor_idle"
+                    lux_detail = (
+                        f"客厅传感器待命中（当前 {lux_val:.0f} lux）"
+                        if lux_val is not None
+                        else "等待人在/光照传感器上报"
+                    )
+        else:
+            self._dark_empty_since = None
+            self._dark_away_overridden = False
 
         debounce_sec = max(0, int(wcal.away_debounce_minutes)) * 60
         away_debounce_remaining_sec = 0
@@ -381,7 +486,7 @@ class HeatingEngine:
             self._away_since = None
             home_occupied: Optional[bool] = True
         elif raw_home_occupied is False:
-            if self._prev_home_occupied is True and debounce_sec > 0:
+            if not bypass_away_debounce and self._prev_home_occupied is True and debounce_sec > 0:
                 if self._away_since is None:
                     self._away_since = now_utc
                 elapsed = (now_utc - self._away_since).total_seconds()
@@ -391,11 +496,18 @@ class HeatingEngine:
                     home_occupied = True
                     away_debounce_remaining_sec = max(1, int(debounce_sec - elapsed))
             else:
+                self._away_since = None
                 home_occupied = False
         else:
             home_occupied = None
 
-        return home_occupied, occupied_entities, away_debounce_remaining_sec
+        lux_meta = {
+            "presence_sensor_occupied": pres_occ,
+            "current_illuminance_lux": round(lux_val, 1) if lux_val is not None else None,
+            "presence_lux_state": lux_state,
+            "presence_lux_detail": lux_detail,
+        }
+        return home_occupied, occupied_entities, away_debounce_remaining_sec, lux_meta
 
     async def step_once(self, force_telemetry: bool = False) -> ControlSnapshot:
         """Execute one complete sensing -> fusion -> control -> guard -> actuate cycle."""
@@ -481,7 +593,7 @@ class HeatingEngine:
                 dt_seconds=dt_seconds,
             )
 
-            home_occupied, occupied_entities, away_debounce_rem = self._evaluate_multi_presence(
+            home_occupied, occupied_entities, away_debounce_rem, lux_meta = self._evaluate_multi_presence(
                 now_utc, states_map, wcal
             )
 
@@ -519,6 +631,10 @@ class HeatingEngine:
             commute_status.occupancy_entities = list(wcal.home_occupancy_entities or [])
             commute_status.occupied_entities = occupied_entities
             commute_status.away_debounce_remaining_sec = away_debounce_rem
+            commute_status.presence_sensor_occupied = lux_meta["presence_sensor_occupied"]
+            commute_status.current_illuminance_lux = lux_meta["current_illuminance_lux"]
+            commute_status.presence_lux_state = lux_meta["presence_lux_state"]
+            commute_status.presence_lux_detail = lux_meta["presence_lux_detail"]
             if away_debounce_rem > 0 and commute_status.enabled:
                 rem_min = max(1, (away_debounce_rem + 59) // 60)
                 commute_status.detail = f"{commute_status.detail} · 全员离开防抖确认剩 {rem_min} 分钟"

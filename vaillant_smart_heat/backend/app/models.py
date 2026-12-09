@@ -126,6 +126,13 @@ class WorkCalendarConfig(BaseModel):
     away_debounce_minutes: int = Field(default=15, ge=0, le=60)
     home_occupancy_entity: Optional[str] = None
     home_occupancy_entities: List[str] = Field(default_factory=list)
+    presence_sensor_entity: Optional[str] = None
+    illuminance_sensor_entity: Optional[str] = None
+    light_on_lux_threshold: float = Field(default=25.0, ge=1.0, le=5000.0)
+    light_off_lux_threshold: float = Field(default=15.0, ge=0.0, le=2000.0)
+    presence_away_override_minutes: int = Field(default=40, ge=0, le=240)
+    presence_away_daytime_start: str = "08:30"
+    presence_away_daytime_end: str = "22:00"
     arrival_boost_minutes: int = Field(default=20, ge=5, le=60)
     arrival_boost_delta_c: float = Field(default=4.0, ge=1.0, le=10.0)
 
@@ -181,6 +188,17 @@ class CommuteEcoStatus(BaseModel):
     occupancy_entities: List[str] = Field(default_factory=list)
     occupied_entities: List[str] = Field(default_factory=list)
     away_debounce_remaining_sec: int = 0
+    presence_sensor_occupied: Optional[bool] = None
+    current_illuminance_lux: Optional[float] = None
+    presence_lux_state: Literal[
+        "disabled",
+        "confirmed_human",
+        "pet_filtered",
+        "dark_away_counting",
+        "dark_away_override",
+        "sensor_idle",
+    ] = "disabled"
+    presence_lux_detail: str = ""
     arrival_boost_active: bool = False
     arrival_boost_until: Optional[str] = None
     coming_home_active: bool = False
@@ -449,6 +467,7 @@ class DiscoveredEntities(BaseModel):
     room_temp_sensors: List[EntityCandidate] = Field(default_factory=list)
     room_humidity_sensors: List[EntityCandidate] = Field(default_factory=list)
     occupancy_candidates: List[EntityCandidate] = Field(default_factory=list)
+    illuminance_candidates: List[EntityCandidate] = Field(default_factory=list)
     suggested_binding: EntityBinding = Field(default_factory=EntityBinding)
     suggested_rooms: List[DiscoveredRoomCandidate] = Field(default_factory=list)
 

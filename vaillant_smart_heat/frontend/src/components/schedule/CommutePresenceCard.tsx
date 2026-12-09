@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Calendar, Check, Home, Minus, Plus, RefreshCw, Save, Users, X } from 'lucide-react';
+import { Calendar, Check, Home, Minus, Plus, RefreshCw, Save, SunMedium, Users, X } from 'lucide-react';
 import type { CommuteEcoStatus, EntityCandidate, WorkCalendarConfig } from '../../types';
 
 interface CommutePresenceCardProps {
@@ -10,6 +10,7 @@ interface CommutePresenceCardProps {
   calMsg: { ok: boolean; text: string } | null;
   commuteStatus?: CommuteEcoStatus;
   occCandidates: EntityCandidate[];
+  illuminanceCandidates?: EntityCandidate[];
   onChange: (next: WorkCalendarConfig) => void;
   onSave: () => Promise<void>;
   onSync?: () => Promise<void>;
@@ -23,6 +24,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
   calMsg,
   commuteStatus,
   occCandidates,
+  illuminanceCandidates = [],
   onChange,
   onSave,
   onSync,
@@ -265,6 +267,154 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
             >
               + 添加实体
             </button>
+          </div>
+        </div>
+
+        {/* Optional Living-Room Presence + Illuminance Pet-Safe Fusion */}
+        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 sm:col-span-2 lg:col-span-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-200">
+              <SunMedium className="h-3.5 w-3.5 text-amber-400" />
+              客厅「人在传感器 + 光照度」防宠物联合感知（可选）
+            </div>
+            {commuteStatus?.presence_lux_state && commuteStatus.presence_lux_state !== 'disabled' && (
+              <span
+                className={`rounded-md border px-2 py-0.5 text-[10px] ${
+                  commuteStatus.presence_lux_state === 'confirmed_human'
+                    ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                    : commuteStatus.presence_lux_state === 'pet_filtered'
+                    ? 'border-sky-500/30 bg-sky-500/15 text-sky-300'
+                    : commuteStatus.presence_lux_state === 'dark_away_override'
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                    : 'border-slate-700 bg-slate-800 text-slate-300'
+                }`}
+              >
+                {commuteStatus.presence_lux_detail}
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-[11px] text-slate-400">
+            搭配小米人在传感器与低光照特性：仅当「人在=有人 且 光照 ≥ 开灯阈值」才确认有人回家（防宠物夜间/暗光误触）；白天「无人 且 光照 ≤ 关灯阈值」持续超时自动兜底离家漏触发。
+          </p>
+
+          <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="lg:col-span-2">
+              <label className="mb-1 block text-[11px] text-slate-400">辅助人在传感器 (binary_sensor.*)</label>
+              {occCandidates.some((c) => c.entity_id.startsWith('binary_sensor.')) ? (
+                <select
+                  value={calCfg.presence_sensor_entity ?? ''}
+                  onChange={(e) =>
+                    onChange({ ...calCfg, presence_sensor_entity: e.target.value || null })
+                  }
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                >
+                  <option value="">-- 不启用人在+光照联合感知 --</option>
+                  {occCandidates
+                    .filter((c) => c.entity_id.startsWith('binary_sensor.'))
+                    .map((c) => (
+                      <option key={c.entity_id} value={c.entity_id}>
+                        {c.friendly_name} ({c.state})
+                      </option>
+                    ))}
+                  {calCfg.presence_sensor_entity &&
+                    !occCandidates.some((c) => c.entity_id === calCfg.presence_sensor_entity) && (
+                      <option value={calCfg.presence_sensor_entity}>
+                        {calCfg.presence_sensor_entity}
+                      </option>
+                    )}
+                </select>
+              ) : (
+                <input
+                  value={calCfg.presence_sensor_entity ?? ''}
+                  onChange={(e) =>
+                    onChange({ ...calCfg, presence_sensor_entity: e.target.value || null })
+                  }
+                  placeholder="binary_sensor.xiaomi_..."
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                />
+              )}
+            </div>
+
+            <div className="lg:col-span-2">
+              <label className="mb-1 block text-[11px] text-slate-400">配套光照度传感器 (lux)</label>
+              {illuminanceCandidates.length > 0 ? (
+                <select
+                  value={calCfg.illuminance_sensor_entity ?? ''}
+                  onChange={(e) =>
+                    onChange({ ...calCfg, illuminance_sensor_entity: e.target.value || null })
+                  }
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                >
+                  <option value="">-- 请选择光照度实体 --</option>
+                  {illuminanceCandidates.map((c) => (
+                    <option key={c.entity_id} value={c.entity_id}>
+                      {c.friendly_name} ({c.state} {c.unit ?? 'lx'})
+                    </option>
+                  ))}
+                  {calCfg.illuminance_sensor_entity &&
+                    !illuminanceCandidates.some((c) => c.entity_id === calCfg.illuminance_sensor_entity) && (
+                      <option value={calCfg.illuminance_sensor_entity}>
+                        {calCfg.illuminance_sensor_entity}
+                      </option>
+                    )}
+                </select>
+              ) : (
+                <input
+                  value={calCfg.illuminance_sensor_entity ?? ''}
+                  onChange={(e) =>
+                    onChange({ ...calCfg, illuminance_sensor_entity: e.target.value || null })
+                  }
+                  placeholder="sensor.xiaomi_..._illuminance"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                />
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 sm:col-span-2 lg:col-span-5">
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">开灯有人阈值 (lux)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="5000"
+                  step="1"
+                  value={calCfg.light_on_lux_threshold ?? 25}
+                  onChange={(e) =>
+                    onChange({ ...calCfg, light_on_lux_threshold: Number(e.target.value) })
+                  }
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-amber-300"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">关灯无人阈值 (lux)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="2000"
+                  step="1"
+                  value={calCfg.light_off_lux_threshold ?? 15}
+                  onChange={(e) =>
+                    onChange({ ...calCfg, light_off_lux_threshold: Number(e.target.value) })
+                  }
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-sky-300"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">白天关灯无人纠偏 (分)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="240"
+                  step="5"
+                  value={calCfg.presence_away_override_minutes ?? 40}
+                  onChange={(e) =>
+                    onChange({ ...calCfg, presence_away_override_minutes: Number(e.target.value) })
+                  }
+                  title="仅在白天 08:30–22:00 生效，设 0 关闭"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+                />
+              </div>
+            </div>
           </div>
         </div>
 

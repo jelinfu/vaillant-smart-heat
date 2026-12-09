@@ -211,6 +211,23 @@ class DemoSimulator:
                 },
             },
             {
+                "entity_id": "binary_sensor.xiaomi_living_room_occupancy",
+                "state": "on",
+                "attributes": {
+                    "friendly_name": "客厅小米人在传感器",
+                    "device_class": "occupancy",
+                },
+            },
+            {
+                "entity_id": "sensor.xiaomi_living_room_illuminance",
+                "state": "36",
+                "attributes": {
+                    "friendly_name": "客厅小米人在光照度",
+                    "unit_of_measurement": "lx",
+                    "device_class": "illuminance",
+                },
+            },
+            {
                 "entity_id": "sensor.vaillant_gas_today_kwh",
                 "state": "64.8",
                 "attributes": {

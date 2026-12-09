@@ -233,6 +233,7 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
     room_humidity_sensors: List[EntityCandidate] = []
     room_battery_sensors: List[EntityCandidate] = []
     occupancy_candidates: List[EntityCandidate] = []
+    illuminance_candidates: List[EntityCandidate] = []
 
     for st in states:
         eid = str(st.get("entity_id", ""))
@@ -310,6 +311,18 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
                     gas_monthly_sensors.append(_to_candidate(st, score))
             elif dclass == "battery" or (("battery" in blob or "电量" in blob or "电池" in blob) and unit == "%"):
                 room_battery_sensors.append(_to_candidate(st, 80))
+            elif (
+                dclass == "illuminance"
+                or unit.lower() in ("lx", "lux")
+                or "illuminat" in blob
+                or "光照" in blob
+            ):
+                score = (
+                    90
+                    if any(k in blob for k in ("xiaomi", "小米", "occupy", "存在", "人在"))
+                    else (75 if dclass == "illuminance" else 60)
+                )
+                illuminance_candidates.append(_to_candidate(st, score))
             elif _contains_any(blob, FLAME_KEYWORDS) and unit in ("%", "kW", "W", ""):
                 # Prefer burner modulation % over raw eBUS status integers
                 if unit == "%" or "modulation" in blob or "火力" in blob:
@@ -364,6 +377,7 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
         room_humidity_sensors,
         room_battery_sensors,
         occupancy_candidates,
+        illuminance_candidates,
     ):
         bucket.sort(key=lambda c: c.score, reverse=True)
 
@@ -477,6 +491,7 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
         room_temp_sensors=room_temp_sensors,
         room_humidity_sensors=room_humidity_sensors,
         occupancy_candidates=occupancy_candidates,
+        illuminance_candidates=illuminance_candidates,
         suggested_binding=suggested_binding,
         suggested_rooms=suggested_rooms,
     )

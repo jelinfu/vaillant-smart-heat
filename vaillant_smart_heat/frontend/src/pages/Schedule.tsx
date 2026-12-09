@@ -211,6 +211,13 @@ const DEFAULT_WORK_CALENDAR: WorkCalendarConfig = {
   away_debounce_minutes: 15,
   home_occupancy_entity: null,
   home_occupancy_entities: [],
+  presence_sensor_entity: null,
+  illuminance_sensor_entity: null,
+  light_on_lux_threshold: 25,
+  light_off_lux_threshold: 15,
+  presence_away_override_minutes: 40,
+  presence_away_daytime_start: '08:30',
+  presence_away_daytime_end: '22:00',
   arrival_boost_minutes: 20,
   arrival_boost_delta_c: 4.0,
 };
@@ -241,6 +248,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
   );
   const lastServerCalRef = useRef<string>(JSON.stringify(workCalendar ?? DEFAULT_WORK_CALENDAR));
   const [occCandidates, setOccCandidates] = useState<EntityCandidate[]>([]);
+  const [illuminanceCandidates, setIlluminanceCandidates] = useState<EntityCandidate[]>([]);
   const [calSaving, setCalSaving] = useState(false);
   const [calSyncing, setCalSyncing] = useState(false);
   const [calMsg, setCalMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -264,7 +272,13 @@ export const Schedule: React.FC<ScheduleProps> = ({
 
   useEffect(() => {
     api.getWeatherForecast().then(setForecast).catch(() => {});
-    api.scanEntities().then((d) => setOccCandidates(d.occupancy_candidates ?? [])).catch(() => {});
+    api
+      .scanEntities()
+      .then((d) => {
+        setOccCandidates(d.occupancy_candidates ?? []);
+        setIlluminanceCandidates(d.illuminance_candidates ?? []);
+      })
+      .catch(() => {});
   }, []);
 
   const tomorrowFc = forecast?.available ? forecast.days[1] ?? forecast.days[0] : undefined;
@@ -731,6 +745,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
           calMsg={calMsg}
           commuteStatus={commuteStatus}
           occCandidates={occCandidates}
+          illuminanceCandidates={illuminanceCandidates}
           onChange={setCalCfg}
           onSave={async () => {
             setCalSaving(true);

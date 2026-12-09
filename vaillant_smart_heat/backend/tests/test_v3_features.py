@@ -35,7 +35,7 @@ def test_version_consistency_across_all_files():
     repo_root = Path(__file__).resolve().parents[3]
     addon_root = repo_root / "vaillant_smart_heat"
 
-    assert APP_VERSION == "3.0.0"
+    assert APP_VERSION == "3.0.1"
 
     config_text = (addon_root / "config.yaml").read_text(encoding="utf-8")
     assert f'version: "{APP_VERSION}"' in config_text
@@ -418,5 +418,130 @@ def test_ha_client_uses_ws_cache_before_rest_and_db_migrates_legacy_telemetry(tm
         res = loop.run_until_complete(read_cached())
         assert len(res) == 1
         assert res[0]["state"] == "21.3"
+    finally:
+        loop.close()
+
+
+def test_discovery_illuminance_candidates_and_pet_safe_presence_lux_fusion(tmp_path, monkeypatch):
+    """Discovery finds illuminance sensors; occupancy + lux filters dark pet triggers and overrides stuck HomeKit by day."""
+    from app.discovery import scan_entities
+    import app.engine as engine_mod
+
+    # 1) Discovery picks up illuminance sensor
+    scanned = scan_entities(
+        [
+            {
+                "entity_id": "binary_sensor.xiaomi_cn_blt_3_occupy_03",
+                "state": "on",
+                "attributes": {"friendly_name": "小米人在传感器", "device_class": "occupancy"},
+            },
+            {
+                "entity_id": "sensor.xiaomi_cn_blt_3_illuminance",
+                "state": "11",
+                "attributes": {"friendly_name": "小米人在光照度", "unit_of_measurement": "lx", "device_class": "illuminance"},
+            },
+        ]
+    )
+    assert any(c.entity_id == "sensor.xiaomi_cn_blt_3_illuminance" for c in scanned.illuminance_candidates)
+    assert any(c.entity_id == "binary_sensor.xiaomi_cn_blt_3_occupy_03" for c in scanned.occupancy_candidates)
+
+    # 2) Pet-safe presence + lux runtime evaluation
+    now_holder = {"dt": datetime(2026, 12, 9, 10, 0, tzinfo=BEIJING_TZ).astimezone(timezone.utc)}
+
+    class FakeDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            dt = now_holder["dt"]
+            return dt.astimezone(tz) if tz else dt.replace(tzinfo=None)
+
+    monkeypatch.setattr(engine_mod, "datetime", FakeDatetime)
+
+    db = Database(db_path=tmp_path / "pet_lux.db")
+    cfg = db.load_config()
+    cfg.ha.connection_mode = "demo"
+    cfg.schedules = [
+        ScheduleBlock(id="all", name="全天", days=[0, 1, 2, 3, 4, 5, 6], start_time="00:00", end_time="23:59", target_temp=21.0)
+    ]
+    cfg.work_calendar = WorkCalendarConfig(
+        enabled=True,
+        ics_url="demo://shifts",
+        work_keywords="班",
+        eco_target_temp=19.9,
+        away_mode_scope="any_away",
+        away_debounce_minutes=15,
+        home_occupancy_entities=["input_boolean.home_occupied"],
+        presence_sensor_entity="binary_sensor.xiaomi_living",
+        illuminance_sensor_entity="sensor.xiaomi_living_lux",
+        light_on_lux_threshold=25.0,
+        light_off_lux_threshold=15.0,
+        presence_away_override_minutes=40,
+        presence_away_daytime_start="08:30",
+        presence_away_daytime_end="22:00",
+    )
+    db.save_config(cfg)
+
+    engine = HeatingEngine(db)
+    hk = {"val": "off"}
+    pres = {"val": "on"}
+    lux = {"val": "11"}
+
+    async def fake_states(force_refresh: bool = False):
+        return [
+            {"entity_id": "input_boolean.home_occupied", "state": hk["val"], "attributes": {}},
+            {"entity_id": "binary_sensor.xiaomi_living", "state": pres["val"], "attributes": {}},
+            {"entity_id": "sensor.xiaomi_living_lux", "state": lux["val"], "attributes": {}},
+            {"entity_id": engine.config.entities.rooms[0].temp_entity, "state": "20.0", "attributes": {}},
+        ]
+
+    monkeypatch.setattr(engine.ha_client, "get_states", fake_states)
+
+    async def run_cases():
+        # Case 1: HomeKit off, pet triggers living room radar in dark (11 lux < 25) -> pet_filtered, stays eco_active
+        s1 = await engine.step_once()
+        assert s1.commute_status.presence_lux_state == "pet_filtered"
+        assert s1.commute_status.home_occupied is False
+        assert s1.commute_status.state == "eco_active"
+
+        # Case 2: Human arrives and turns on living room light (32 lux >= 25) while HomeKit missed -> confirmed_human
+        lux["val"] = "32"
+        now_holder["dt"] += timedelta(minutes=2)
+        s2 = await engine.step_once()
+        assert s2.commute_status.presence_lux_state == "confirmed_human"
+        assert s2.commute_status.home_occupied is True
+
+        # Case 3: User leaves home, HomeKit gets stuck ON, lights off (10 lux <= 15) and empty for >= 40 min -> daytime override
+        hk["val"] = "on"
+        pres["val"] = "off"
+        lux["val"] = "10"
+        now_holder["dt"] += timedelta(minutes=2)
+        s3 = await engine.step_once()
+        assert s3.commute_status.presence_lux_state == "dark_away_counting"
+        assert s3.commute_status.home_occupied is True
+
+        now_holder["dt"] += timedelta(minutes=41)
+        s4 = await engine.step_once()
+        assert s4.commute_status.presence_lux_state == "dark_away_override"
+        assert s4.commute_status.home_occupied is False
+        assert s4.commute_status.state == "eco_active"
+
+        # Case 4: After daytime override is locked, pet walks in dark (pres=on, lux=10) -> must NOT undo eco_active
+        pres["val"] = "on"
+        now_holder["dt"] += timedelta(minutes=5)
+        s5 = await engine.step_once()
+        assert s5.commute_status.presence_lux_state == "pet_filtered"
+        assert s5.commute_status.home_occupied is False
+        assert s5.commute_status.state == "eco_active"
+
+        # Case 5: Nighttime sleeping (23:30 BJT, empty + dark for 60 min) -> must NEVER trigger away override
+        pres["val"] = "off"
+        now_holder["dt"] = datetime(2026, 12, 9, 23, 30, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+        await engine.step_once()
+        now_holder["dt"] += timedelta(minutes=60)
+        s6 = await engine.step_once()
+        assert s6.commute_status.home_occupied is True
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(run_cases())
     finally:
         loop.close()

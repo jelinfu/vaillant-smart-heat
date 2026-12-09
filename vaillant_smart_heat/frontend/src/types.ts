@@ -103,6 +103,13 @@ export interface WorkCalendarConfig {
   away_debounce_minutes?: number;
   home_occupancy_entity?: string | null;
   home_occupancy_entities?: string[];
+  presence_sensor_entity?: string | null;
+  illuminance_sensor_entity?: string | null;
+  light_on_lux_threshold?: number;
+  light_off_lux_threshold?: number;
+  presence_away_override_minutes?: number;
+  presence_away_daytime_start?: string;
+  presence_away_daytime_end?: string;
   arrival_boost_minutes: number;
   arrival_boost_delta_c: number;
 }
@@ -122,6 +129,16 @@ export interface CommuteEcoStatus {
   occupancy_entities?: string[];
   occupied_entities?: string[];
   away_debounce_remaining_sec?: number;
+  presence_sensor_occupied?: boolean | null;
+  current_illuminance_lux?: number | null;
+  presence_lux_state?:
+    | 'disabled'
+    | 'confirmed_human'
+    | 'pet_filtered'
+    | 'dark_away_counting'
+    | 'dark_away_override'
+    | 'sensor_idle';
+  presence_lux_detail?: string;
   arrival_boost_active: boolean;
   arrival_boost_until?: string | null;
   coming_home_active: boolean;
@@ -363,6 +380,7 @@ export interface DiscoveredEntities {
   room_temp_sensors: EntityCandidate[];
   room_humidity_sensors: EntityCandidate[];
   occupancy_candidates?: EntityCandidate[];
+  illuminance_candidates?: EntityCandidate[];
   suggested_binding: EntityBinding;
   suggested_rooms: DiscoveredRoomCandidate[];
 }
