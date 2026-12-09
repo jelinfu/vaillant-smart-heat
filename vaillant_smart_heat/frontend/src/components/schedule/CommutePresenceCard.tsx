@@ -280,11 +280,13 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
             {commuteStatus?.presence_lux_state && commuteStatus.presence_lux_state !== 'disabled' && (
               <span
                 className={`rounded-md border px-2 py-0.5 text-[10px] ${
-                  commuteStatus.presence_lux_state === 'confirmed_human'
+                  commuteStatus.presence_lux_state === 'confirmed_human' ||
+                  commuteStatus.presence_lux_state === 'shift_checked_home'
                     ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                    : commuteStatus.presence_lux_state === 'pet_filtered'
+                    : commuteStatus.presence_lux_state === 'pet_filtered' ||
+                      commuteStatus.presence_lux_state === 'departure_coasting'
                     ? 'border-sky-500/30 bg-sky-500/15 text-sky-300'
-                    : commuteStatus.presence_lux_state === 'dark_away_override'
+                    : commuteStatus.presence_lux_state === 'shift_missed_away_synced'
                     ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
                     : 'border-slate-700 bg-slate-800 text-slate-300'
                 }`}
@@ -294,7 +296,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
             )}
           </div>
           <p className="mt-1 text-[11px] text-slate-400">
-            搭配小米人在传感器与低光照特性：仅当「人在=有人 且 光照 ≥ 开灯阈值」才确认有人回家（防宠物夜间/暗光误触）；白天「无人 且 光照 ≤ 关灯阈值」持续超时自动兜底离家漏触发。
+            按班表出门窗口智能协同：出门时间起先 30°C 低温滑行；若上班前 N 分钟 HomeKit 仍显示有人，自动核验客厅人在与光照（无人且关灯自动同步 HomeKit 切离家；有人或亮灯维持舒适）；离家期间仅「有人且光照 ≥ 开灯阈值」才确认有人回家并防宠物暗光误触。
           </p>
 
           <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
@@ -400,20 +402,45 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">白天关灯无人纠偏 (分)</label>
+                <label className="mb-1 block text-[11px] text-slate-400">上班前核验漏切 (分)</label>
                 <input
                   type="number"
                   min="0"
-                  max="240"
+                  max="120"
                   step="5"
-                  value={calCfg.presence_away_override_minutes ?? 40}
+                  value={calCfg.shift_away_check_before_min ?? 30}
                   onChange={(e) =>
-                    onChange({ ...calCfg, presence_away_override_minutes: Number(e.target.value) })
+                    onChange({ ...calCfg, shift_away_check_before_min: Number(e.target.value) })
                   }
-                  title="仅在白天 08:30–22:00 生效，设 0 关闭"
+                  title="上班前多少分钟核验 HomeKit 是否漏切离家，设 0 关闭"
                   className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
                 />
               </div>
+            </div>
+
+            <div className="flex flex-wrap gap-x-5 gap-y-2 pt-0.5 sm:col-span-2 lg:col-span-5">
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={calCfg.shift_departure_coast_enabled ?? true}
+                  onChange={(e) =>
+                    onChange({ ...calCfg, shift_departure_coast_enabled: e.target.checked })
+                  }
+                  className="h-3.5 w-3.5 accent-amber-500"
+                />
+                <span>出门时间起先 30°C 低温滑行（等待核验/HomeKit 切离家）</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={calCfg.sync_homekit_occupancy_switch ?? true}
+                  onChange={(e) =>
+                    onChange({ ...calCfg, sync_homekit_occupancy_switch: e.target.checked })
+                  }
+                  className="h-3.5 w-3.5 accent-amber-500"
+                />
+                <span>核验异常或归家开灯时自动同步 HomeKit「家中有人」开关</span>
+              </label>
             </div>
           </div>
         </div>

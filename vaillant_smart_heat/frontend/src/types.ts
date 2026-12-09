@@ -107,9 +107,9 @@ export interface WorkCalendarConfig {
   illuminance_sensor_entity?: string | null;
   light_on_lux_threshold?: number;
   light_off_lux_threshold?: number;
-  presence_away_override_minutes?: number;
-  presence_away_daytime_start?: string;
-  presence_away_daytime_end?: string;
+  shift_departure_coast_enabled?: boolean;
+  shift_away_check_before_min?: number;
+  sync_homekit_occupancy_switch?: boolean;
   arrival_boost_minutes: number;
   arrival_boost_delta_c: number;
 }
@@ -133,10 +133,11 @@ export interface CommuteEcoStatus {
   current_illuminance_lux?: number | null;
   presence_lux_state?:
     | 'disabled'
+    | 'departure_coasting'
+    | 'shift_checked_home'
+    | 'shift_missed_away_synced'
     | 'confirmed_human'
     | 'pet_filtered'
-    | 'dark_away_counting'
-    | 'dark_away_override'
     | 'sensor_idle';
   presence_lux_detail?: string;
   arrival_boost_active: boolean;

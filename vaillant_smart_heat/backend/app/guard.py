@@ -384,7 +384,7 @@ class AntiShortCycleGuard:
                 self._set_flow_payload(final_command, standby_val)
                 if schedule_phase in ("early_coast", "ramp_down"):
                     reason = (
-                        f"睡前滑行降温中（当前 {t_in:.1f}°C，夜间目标 {floor_t:.1f}°C），"
+                        f"低温滑行降温中（当前 {t_in:.1f}°C，保底目标 {floor_t:.1f}°C），"
                         f"下发待机水温 {standby_val:.1f}°C 静默省气"
                     )
                 else:

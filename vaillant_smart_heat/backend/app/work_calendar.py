@@ -241,11 +241,36 @@ def parse_occupancy_state(state_obj: Optional[Dict[str, Any]]) -> Optional[bool]
         return None
 
 
-def _parse_iso_utc(iso_str: str) -> datetime:
+def parse_iso_utc(iso_str: str) -> datetime:
+    """Parse an ISO timestamp string into UTC timezone."""
     dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=BEIJING_TZ)
     return dt.astimezone(timezone.utc)
+
+
+_parse_iso_utc = parse_iso_utc
+
+
+def find_active_shift(
+    now_utc: datetime,
+    shifts: List[ShiftEvent],
+    leave_early_minutes: int,
+) -> Optional[ShiftEvent]:
+    """Return the first shift whose [depart_home, arrival_home] window spans now_utc."""
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
+    for ev in shifts:
+        ev_start = parse_iso_utc(ev.start_iso)
+        ev_depart = (
+            parse_iso_utc(ev.depart_home_iso)
+            if ev.depart_home_iso
+            else (ev_start - timedelta(minutes=max(0, int(leave_early_minutes))))
+        )
+        ev_arrival = parse_iso_utc(ev.arrival_home_iso)
+        if ev_depart <= now_utc <= ev_arrival:
+            return ev
+    return None
 
 
 def evaluate_commute_eco(

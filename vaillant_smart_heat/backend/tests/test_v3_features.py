@@ -25,6 +25,7 @@ from app.models import (
     HAConfig,
     RoomSensorConfig,
     ScheduleBlock,
+    ShiftEvent,
     WorkCalendarConfig,
 )
 from app.version import APP_VERSION
@@ -35,7 +36,7 @@ def test_version_consistency_across_all_files():
     repo_root = Path(__file__).resolve().parents[3]
     addon_root = repo_root / "vaillant_smart_heat"
 
-    assert APP_VERSION == "3.0.1"
+    assert APP_VERSION == "3.0.2"
 
     config_text = (addon_root / "config.yaml").read_text(encoding="utf-8")
     assert f'version: "{APP_VERSION}"' in config_text
@@ -422,12 +423,12 @@ def test_ha_client_uses_ws_cache_before_rest_and_db_migrates_legacy_telemetry(tm
         loop.close()
 
 
-def test_discovery_illuminance_candidates_and_pet_safe_presence_lux_fusion(tmp_path, monkeypatch):
-    """Discovery finds illuminance sensors; occupancy + lux filters dark pet triggers and overrides stuck HomeKit by day."""
+def test_discovery_illuminance_candidates_and_shift_window_homekit_sync(tmp_path, monkeypatch):
+    """V3.0.2: discovery finds lux sensors; shift departure coast -> T_start-30m audit -> bidirectional HomeKit sync & pet filter."""
     from app.discovery import scan_entities
     import app.engine as engine_mod
 
-    # 1) Discovery picks up illuminance sensor
+    # 1) Discovery picks up illuminance & occupancy candidates
     scanned = scan_entities(
         [
             {
@@ -445,8 +446,8 @@ def test_discovery_illuminance_candidates_and_pet_safe_presence_lux_fusion(tmp_p
     assert any(c.entity_id == "sensor.xiaomi_cn_blt_3_illuminance" for c in scanned.illuminance_candidates)
     assert any(c.entity_id == "binary_sensor.xiaomi_cn_blt_3_occupy_03" for c in scanned.occupancy_candidates)
 
-    # 2) Pet-safe presence + lux runtime evaluation
-    now_holder = {"dt": datetime(2026, 12, 9, 10, 0, tzinfo=BEIJING_TZ).astimezone(timezone.utc)}
+    # Deterministic Beijing clock & shift (08:00-17:00 BJT, depart 07:00, check at 07:30)
+    now_holder = {"dt": datetime(2026, 12, 9, 7, 10, tzinfo=BEIJING_TZ).astimezone(timezone.utc)}
 
     class FakeDatetime(datetime):
         @classmethod
@@ -456,89 +457,153 @@ def test_discovery_illuminance_candidates_and_pet_safe_presence_lux_fusion(tmp_p
 
     monkeypatch.setattr(engine_mod, "datetime", FakeDatetime)
 
-    db = Database(db_path=tmp_path / "pet_lux.db")
+    db = Database(db_path=tmp_path / "shift_homekit_sync.db")
     cfg = db.load_config()
     cfg.ha.connection_mode = "demo"
+    cfg.ha.control_mode = "active"
     cfg.schedules = [
-        ScheduleBlock(id="all", name="全天", days=[0, 1, 2, 3, 4, 5, 6], start_time="00:00", end_time="23:59", target_temp=21.0)
+        ScheduleBlock(id="all", name="全天", days=[0, 1, 2, 3, 4, 5, 6], start_time="00:00", end_time="23:59", target_temp=20.5)
     ]
     cfg.work_calendar = WorkCalendarConfig(
         enabled=True,
-        ics_url="demo://shifts",
-        work_keywords="班",
+        ics_url="https://example.com/work.ics",
+        work_keywords="白班",
+        leave_early_minutes=60,
+        commute_minutes=30,
         eco_target_temp=19.9,
-        away_mode_scope="any_away",
+        away_mode_scope="shift_only",
         away_debounce_minutes=15,
         home_occupancy_entities=["input_boolean.home_occupied"],
         presence_sensor_entity="binary_sensor.xiaomi_living",
         illuminance_sensor_entity="sensor.xiaomi_living_lux",
         light_on_lux_threshold=25.0,
         light_off_lux_threshold=15.0,
-        presence_away_override_minutes=40,
-        presence_away_daytime_start="08:30",
-        presence_away_daytime_end="22:00",
+        shift_departure_coast_enabled=True,
+        shift_away_check_before_min=30,
+        sync_homekit_occupancy_switch=True,
     )
     db.save_config(cfg)
 
     engine = HeatingEngine(db)
-    hk = {"val": "off"}
-    pres = {"val": "on"}
-    lux = {"val": "11"}
+    shift_day = ShiftEvent(
+        summary="白班",
+        depart_home_iso=datetime(2026, 12, 9, 7, 0, tzinfo=BEIJING_TZ).isoformat(),
+        start_iso=datetime(2026, 12, 9, 8, 0, tzinfo=BEIJING_TZ).isoformat(),
+        end_iso=datetime(2026, 12, 9, 17, 0, tzinfo=BEIJING_TZ).isoformat(),
+        arrival_home_iso=datetime(2026, 12, 9, 17, 30, tzinfo=BEIJING_TZ).isoformat(),
+    )
+    engine._cached_shifts = [shift_day]
+    engine._last_calendar_sync = now_holder["dt"]
+
+    hk = {"val": "on"}
+    pres = {"val": "off"}
+    lux = {"val": "10"}
+    room_t = {"val": "20.3"}
+    service_calls = []
 
     async def fake_states(force_refresh: bool = False):
-        return [
+        iso_now = now_holder["dt"].isoformat()
+        climate_eid = engine.config.entities.climate_entity or "climate.vaillant"
+        flow_num_eid = engine.config.entities.flow_temp_number or "number.vaillant_flow_temperature_setpoint"
+        items = [
             {"entity_id": "input_boolean.home_occupied", "state": hk["val"], "attributes": {}},
             {"entity_id": "binary_sensor.xiaomi_living", "state": pres["val"], "attributes": {}},
             {"entity_id": "sensor.xiaomi_living_lux", "state": lux["val"], "attributes": {}},
-            {"entity_id": engine.config.entities.rooms[0].temp_entity, "state": "20.0", "attributes": {}},
+            {"entity_id": climate_eid, "state": "heat", "attributes": {"current_temperature": float(room_t["val"]), "temperature": 21.0}},
+            {"entity_id": flow_num_eid, "state": "45.0", "attributes": {"min": 20.0, "max": 75.0, "step": 0.5}},
         ]
+        for rm in engine.config.entities.rooms:
+            items.append({"entity_id": rm.temp_entity, "state": room_t["val"], "attributes": {}, "last_updated": iso_now})
+        return items
+
+    async def fake_call_service(domain: str, service: str, data: dict):
+        service_calls.append((domain, service, dict(data)))
+        if domain == "input_boolean" and data.get("entity_id") == "input_boolean.home_occupied":
+            if service == "turn_off":
+                hk["val"] = "off"
+            elif service == "turn_on":
+                hk["val"] = "on"
+        return True
 
     monkeypatch.setattr(engine.ha_client, "get_states", fake_states)
+    monkeypatch.setattr(engine.ha_client, "call_service", fake_call_service)
 
     async def run_cases():
-        # Case 1: HomeKit off, pet triggers living room radar in dark (11 lux < 25) -> pet_filtered, stays eco_active
+        # Case 1 (07:10): T_depart..T_start-30m coasting at 30°C standby; HomeKit NOT toggled yet
         s1 = await engine.step_once()
-        assert s1.commute_status.presence_lux_state == "pet_filtered"
-        assert s1.commute_status.home_occupied is False
-        assert s1.commute_status.state == "eco_active"
+        assert s1.schedule_phase == "early_coast"
+        assert s1.commute_status.presence_lux_state == "departure_coasting"
+        assert s1.guard.state == "deadband_hold"
+        assert s1.last_applied_output == 30.0
+        assert not any(d == "input_boolean" for d, _, _ in service_calls)
 
-        # Case 2: Human arrives and turns on living room light (32 lux >= 25) while HomeKit missed -> confirmed_human
-        lux["val"] = "32"
-        now_holder["dt"] += timedelta(minutes=2)
+        # Case 2 (07:35): At T_start - 30m, HomeKit still ON + empty & dark (off, 10 lux) -> call turn_off + immediate eco_active
+        now_holder["dt"] = datetime(2026, 12, 9, 7, 35, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
         s2 = await engine.step_once()
-        assert s2.commute_status.presence_lux_state == "confirmed_human"
-        assert s2.commute_status.home_occupied is True
+        assert ("input_boolean", "turn_off", {"entity_id": "input_boolean.home_occupied"}) in service_calls
+        assert s2.commute_status.presence_lux_state == "shift_missed_away_synced"
+        assert s2.commute_status.home_occupied is False
+        assert s2.commute_status.state == "eco_active"
+        assert s2.target_temp == 19.9
+        actions = db.query_actions(limit=20)
+        assert any(a["service"] == "input_boolean.turn_off" and a["applied"] for a in actions)
 
-        # Case 3: User leaves home, HomeKit gets stuck ON, lights off (10 lux <= 15) and empty for >= 40 min -> daytime override
-        hk["val"] = "on"
-        pres["val"] = "off"
-        lux["val"] = "10"
-        now_holder["dt"] += timedelta(minutes=2)
-        s3 = await engine.step_once()
-        assert s3.commute_status.presence_lux_state == "dark_away_counting"
-        assert s3.commute_status.home_occupied is True
-
-        now_holder["dt"] += timedelta(minutes=41)
-        s4 = await engine.step_once()
-        assert s4.commute_status.presence_lux_state == "dark_away_override"
-        assert s4.commute_status.home_occupied is False
-        assert s4.commute_status.state == "eco_active"
-
-        # Case 4: After daytime override is locked, pet walks in dark (pres=on, lux=10) -> must NOT undo eco_active
+        # Case 3 (10:00): During eco_active, pet walks in dark (pres=on, lux=11 < 25) -> pet_filtered, stays eco_active, no turn_on, no boost
         pres["val"] = "on"
-        now_holder["dt"] += timedelta(minutes=5)
-        s5 = await engine.step_once()
-        assert s5.commute_status.presence_lux_state == "pet_filtered"
-        assert s5.commute_status.home_occupied is False
-        assert s5.commute_status.state == "eco_active"
+        lux["val"] = "11"
+        room_t["val"] = "19.9"
+        now_holder["dt"] = datetime(2026, 12, 9, 10, 0, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+        s3 = await engine.step_once()
+        assert s3.commute_status.presence_lux_state == "pet_filtered"
+        assert s3.commute_status.state == "eco_active"
+        assert s3.commute_status.arrival_boost_active is False
+        assert not any(d == "input_boolean" and svc == "turn_on" for d, svc, _ in service_calls)
 
-        # Case 5: Nighttime sleeping (23:30 BJT, empty + dark for 60 min) -> must NEVER trigger away override
+        # Case 4 (11:00): Human arrives & turns on light (pres=on, lux=30 >= 25, room cold 19.9°C) -> turn_on HomeKit + arrival_boost
+        lux["val"] = "30"
+        now_holder["dt"] = datetime(2026, 12, 9, 11, 0, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+        s4 = await engine.step_once()
+        assert ("input_boolean", "turn_on", {"entity_id": "input_boolean.home_occupied"}) in service_calls
+        assert s4.commute_status.presence_lux_state == "confirmed_human"
+        assert s4.commute_status.home_occupied is True
+        assert s4.commute_status.arrival_boost_active is True
+
+        # Case 5 (Next day shift, 07:10 -> 07:35): Confirmed home (pres=on / lux=30) -> stops early_coast, stays partner_home_hold, no turn_off
+        service_calls.clear()
+        shift_next = ShiftEvent(
+            summary="白班",
+            depart_home_iso=datetime(2026, 12, 10, 7, 0, tzinfo=BEIJING_TZ).isoformat(),
+            start_iso=datetime(2026, 12, 10, 8, 0, tzinfo=BEIJING_TZ).isoformat(),
+            end_iso=datetime(2026, 12, 10, 17, 0, tzinfo=BEIJING_TZ).isoformat(),
+            arrival_home_iso=datetime(2026, 12, 10, 17, 30, tzinfo=BEIJING_TZ).isoformat(),
+        )
+        engine._cached_shifts = [shift_next]
+        hk["val"] = "on"
+        pres["val"] = "on"
+        lux["val"] = "30"
+        room_t["val"] = "20.3"
+        now_holder["dt"] = datetime(2026, 12, 10, 7, 10, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+        engine._last_calendar_sync = now_holder["dt"]
+        s5_coast = await engine.step_once()
+        assert s5_coast.schedule_phase == "early_coast"
+
+        now_holder["dt"] = datetime(2026, 12, 10, 7, 35, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+        s5_home = await engine.step_once()
+        assert s5_home.schedule_phase != "early_coast"
+        assert s5_home.commute_status.presence_lux_state == "shift_checked_home"
+        assert s5_home.commute_status.state == "partner_home_hold"
+        assert not any(d == "input_boolean" and svc == "turn_off" for d, svc, _ in service_calls)
+
+        # Case 6 (Rest day, no active shift): empty & dark (pres=off, lux=9) with HomeKit ON must NEVER toggle off
+        engine._cached_shifts = []
         pres["val"] = "off"
-        now_holder["dt"] = datetime(2026, 12, 9, 23, 30, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
-        await engine.step_once()
-        now_holder["dt"] += timedelta(minutes=60)
+        lux["val"] = "9"
+        now_holder["dt"] = datetime(2026, 12, 11, 14, 0, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+        engine._last_calendar_sync = now_holder["dt"]
         s6 = await engine.step_once()
         assert s6.commute_status.home_occupied is True
+        assert s6.commute_status.state == "normal"
+        assert not any(d == "input_boolean" and svc == "turn_off" for d, svc, _ in service_calls)
 
     loop = asyncio.new_event_loop()
     try:

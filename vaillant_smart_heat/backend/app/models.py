@@ -130,9 +130,9 @@ class WorkCalendarConfig(BaseModel):
     illuminance_sensor_entity: Optional[str] = None
     light_on_lux_threshold: float = Field(default=25.0, ge=1.0, le=5000.0)
     light_off_lux_threshold: float = Field(default=15.0, ge=0.0, le=2000.0)
-    presence_away_override_minutes: int = Field(default=40, ge=0, le=240)
-    presence_away_daytime_start: str = "08:30"
-    presence_away_daytime_end: str = "22:00"
+    shift_departure_coast_enabled: bool = True
+    shift_away_check_before_min: int = Field(default=30, ge=0, le=120)
+    sync_homekit_occupancy_switch: bool = True
     arrival_boost_minutes: int = Field(default=20, ge=5, le=60)
     arrival_boost_delta_c: float = Field(default=4.0, ge=1.0, le=10.0)
 
@@ -192,10 +192,11 @@ class CommuteEcoStatus(BaseModel):
     current_illuminance_lux: Optional[float] = None
     presence_lux_state: Literal[
         "disabled",
+        "departure_coasting",
+        "shift_checked_home",
+        "shift_missed_away_synced",
         "confirmed_human",
         "pet_filtered",
-        "dark_away_counting",
-        "dark_away_override",
         "sensor_idle",
     ] = "disabled"
     presence_lux_detail: str = ""

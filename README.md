@@ -1,7 +1,7 @@
 # 威能智能供暖系统 · Vaillant SmartHeat
 
 [![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fjelinfu%2Fvaillant-smart-heat)
-![Version](https://img.shields.io/badge/Version-v3.0.1-f59e0b?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v3.0.2-f59e0b?style=flat-square)
 ![Arch](https://img.shields.io/badge/HAOS%20Add--on-aarch64%20%7C%20amd64-03a9f4?style=flat-square)
 ![PWA](https://img.shields.io/badge/Mobile-PWA%20Ready-10b981?style=flat-square)
 

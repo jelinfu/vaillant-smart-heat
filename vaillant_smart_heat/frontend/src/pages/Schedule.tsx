@@ -215,9 +215,9 @@ const DEFAULT_WORK_CALENDAR: WorkCalendarConfig = {
   illuminance_sensor_entity: null,
   light_on_lux_threshold: 25,
   light_off_lux_threshold: 15,
-  presence_away_override_minutes: 40,
-  presence_away_daytime_start: '08:30',
-  presence_away_daytime_end: '22:00',
+  shift_departure_coast_enabled: true,
+  shift_away_check_before_min: 30,
+  sync_homekit_occupancy_switch: true,
   arrival_boost_minutes: 20,
   arrival_boost_delta_c: 4.0,
 };

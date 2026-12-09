@@ -47,26 +47,13 @@ from .weather import (
 from .work_calendar import (
     evaluate_commute_eco,
     fetch_ics_text,
+    find_active_shift,
     parse_ics_shifts,
+    parse_iso_utc,
     parse_occupancy_state,
 )
 
 logger = logging.getLogger("smartheat.engine")
-
-
-def _in_daytime_window(now_local: datetime, start_hhmm: str, end_hhmm: str) -> bool:
-    """Return True when local HH:MM lies inside [start_hhmm, end_hhmm)."""
-    try:
-        sh, sm = [int(x) for x in start_hhmm.split(":", 1)]
-        eh, em = [int(x) for x in end_hhmm.split(":", 1)]
-        cur = now_local.hour * 60 + now_local.minute
-        start_m = sh * 60 + sm
-        end_m = eh * 60 + em
-        if start_m <= end_m:
-            return start_m <= cur < end_m
-        return cur >= start_m or cur < end_m
-    except (ValueError, TypeError):
-        return 8 * 60 + 30 <= (now_local.hour * 60 + now_local.minute) < 22 * 60
 
 
 def _resolve_local_time(now_utc: datetime) -> datetime:
@@ -128,8 +115,9 @@ class HeatingEngine:
         self._calendar_sync_error: Optional[str] = None
         self._prev_home_occupied: Optional[bool] = None
         self._away_since: Optional[datetime] = None
-        self._dark_empty_since: Optional[datetime] = None
-        self._dark_away_overridden: bool = False
+        self._shift_checked_key: Optional[str] = None
+        self._shift_checked_result: Optional[str] = None
+        self._shift_away_overridden_key: Optional[str] = None
         self._prev_primary_occupied: Optional[bool] = None
         self._prev_commute_state: str = "disabled"
         self._arrival_boost_until: Optional[datetime] = None
@@ -375,8 +363,10 @@ class HeatingEngine:
         now_utc: datetime,
         states_map: Dict[str, Dict[str, Any]],
         wcal: WorkCalendarConfig,
+        active_shift: Optional[ShiftEvent] = None,
+        override_active: bool = False,
     ) -> Tuple[Optional[bool], List[str], int, Dict[str, Any]]:
-        """Fuse primary presence entities (OR) with optional pet-safe presence + illuminance sensor."""
+        """Fuse primary presence entities (OR) with shift-window audit & pet-safe light confirmation."""
         occ_entities = list(wcal.home_occupancy_entities or [])
         if not occ_entities and wcal.home_occupancy_entity:
             occ_entities = [wcal.home_occupancy_entity.strip()]
@@ -398,77 +388,67 @@ class HeatingEngine:
         else:
             primary_occupied = None
 
+        shift_key = f"{active_shift.start_iso}|{active_shift.summary}" if (wcal.enabled and active_shift is not None) else None
+        if shift_key is None or (self._shift_checked_key is not None and self._shift_checked_key != shift_key):
+            self._shift_checked_key = None
+            self._shift_checked_result = None
+            self._shift_away_overridden_key = None
+
         if self._prev_primary_occupied is False and primary_occupied is True:
-            self._dark_away_overridden = False
-            self._dark_empty_since = None
+            self._shift_away_overridden_key = None
+            if self._shift_checked_key == shift_key:
+                self._shift_checked_result = "home"
         if primary_occupied is not None:
             self._prev_primary_occupied = primary_occupied
 
         raw_home_occupied: Optional[bool] = primary_occupied
         bypass_away_debounce = False
+        departure_coasting = False
+        pending_homekit_sync: Optional[str] = None
 
         pres_eid = (wcal.presence_sensor_entity or "").strip()
         lux_eid = (wcal.illuminance_sensor_entity or "").strip()
-        pres_occ: Optional[bool] = None
-        lux_val: Optional[float] = None
+        has_aux_sensors = bool(pres_eid and lux_eid)
+        pres_occ: Optional[bool] = parse_occupancy_state(states_map.get(pres_eid)) if pres_eid else None
+        lux_val: Optional[float] = _safe_float((states_map.get(lux_eid) or {}).get("state")) if lux_eid else None
         lux_state = "disabled"
         lux_detail = ""
 
-        if pres_eid and lux_eid:
-            pres_occ = parse_occupancy_state(states_map.get(pres_eid))
-            lux_val = _safe_float((states_map.get(lux_eid) or {}).get("state"))
-            now_bj = now_utc.astimezone(BEIJING_TZ)
-            in_day = _in_daytime_window(now_bj, wcal.presence_away_daytime_start, wcal.presence_away_daytime_end)
-            if not in_day or (lux_val is not None and lux_val >= wcal.light_on_lux_threshold):
-                self._dark_away_overridden = False
+        shift_overridden = bool(shift_key is not None and self._shift_away_overridden_key == shift_key)
 
-            if pres_occ is True and lux_val is not None:
-                self._dark_empty_since = None
-                if lux_val >= wcal.light_on_lux_threshold:
-                    self._dark_away_overridden = False
-                    raw_home_occupied = True
-                    lux_state = "confirmed_human"
-                    lux_detail = f"客厅人在 + 光照 {lux_val:.0f} lux (≥{wcal.light_on_lux_threshold:.0f})，确认有人"
-                else:
-                    if self._dark_away_overridden:
-                        raw_home_occupied = False
-                        bypass_away_debounce = True
-                    lux_state = "pet_filtered"
-                    lux_detail = f"客厅触发但光照偏暗 ({lux_val:.0f} lux < {wcal.light_on_lux_threshold:.0f})，已过滤防宠物误判"
-            elif (
-                pres_occ is False
-                and lux_val is not None
-                and lux_val <= wcal.light_off_lux_threshold
-            ):
-                if wcal.presence_away_override_minutes > 0 and in_day:
-                    if self._dark_empty_since is None:
-                        self._dark_empty_since = now_utc
-                    dark_elapsed = (now_utc - self._dark_empty_since).total_seconds()
-                    override_sec = int(wcal.presence_away_override_minutes) * 60
-                    if dark_elapsed >= override_sec:
-                        self._dark_away_overridden = True
-                        raw_home_occupied = False
-                        bypass_away_debounce = True
-                        lux_state = "dark_away_override"
+        if primary_occupied is False or shift_overridden:
+            # Away / Eco state (either HomeKit is off or SmartHeat already confirmed missed departure for this shift)
+            if has_aux_sensors:
+                if pres_occ is True and lux_val is not None:
+                    if lux_val >= wcal.light_on_lux_threshold:
+                        self._shift_away_overridden_key = None
+                        if shift_key is not None and self._shift_checked_key == shift_key:
+                            self._shift_checked_result = "home"
+                        raw_home_occupied = True
+                        lux_state = "confirmed_human"
                         lux_detail = (
-                            f"白天持续无人且关灯 ({lux_val:.0f} lux ≤ {wcal.light_off_lux_threshold:.0f}) "
-                            f"满 {wcal.presence_away_override_minutes} 分钟，自动纠偏为离家"
+                            f"客厅人在 + 光照 {lux_val:.0f} lux (≥{wcal.light_on_lux_threshold:.0f})，确认有人回家"
                         )
+                        if (
+                            primary_occupied is False
+                            and wcal.sync_homekit_occupancy_switch
+                            and self._prev_home_occupied is False
+                        ):
+                            pending_homekit_sync = "turn_on"
                     else:
-                        rem_m = max(1, int((override_sec - dark_elapsed + 59) // 60))
-                        lux_state = "dark_away_counting"
-                        lux_detail = f"客厅无人且关灯 ({lux_val:.0f} lux)，离家纠偏计时剩 {rem_m} 分钟"
-                else:
-                    self._dark_empty_since = None
-                    lux_state = "sensor_idle"
-                    lux_detail = f"夜间/关闭纠偏时段（当前 {lux_val:.0f} lux）"
-            else:
-                self._dark_empty_since = None
-                if self._dark_away_overridden:
+                        lux_state = "pet_filtered"
+                        lux_detail = (
+                            f"客厅触发但光照偏暗 ({lux_val:.0f} lux < {wcal.light_on_lux_threshold:.0f})，"
+                            "已过滤防宠物误判"
+                        )
+                        if shift_overridden:
+                            raw_home_occupied = False
+                            bypass_away_debounce = True
+                elif shift_overridden:
                     raw_home_occupied = False
                     bypass_away_debounce = True
-                    lux_state = "dark_away_override"
-                    lux_detail = "白天关灯无人纠偏生效中"
+                    lux_state = "shift_missed_away_synced"
+                    lux_detail = "班表出门核验为离家，温和节能运行中"
                 else:
                     lux_state = "sensor_idle"
                     lux_detail = (
@@ -476,9 +456,113 @@ class HeatingEngine:
                         if lux_val is not None
                         else "等待人在/光照传感器上报"
                     )
-        else:
-            self._dark_empty_since = None
-            self._dark_away_overridden = False
+            elif shift_overridden:
+                raw_home_occupied = False
+                bypass_away_debounce = True
+                lux_state = "shift_missed_away_synced"
+                lux_detail = "班表出门核验为离家，温和节能运行中"
+
+        elif (
+            wcal.enabled
+            and active_shift is not None
+            and not override_active
+            and primary_occupied is True
+        ):
+            # Active shift departure window with HomeKit still showing home
+            shift_start_dt = parse_iso_utc(active_shift.start_iso)
+            shift_end_dt = parse_iso_utc(active_shift.end_iso)
+            shift_depart_dt = (
+                parse_iso_utc(active_shift.depart_home_iso)
+                if active_shift.depart_home_iso
+                else (shift_start_dt - timedelta(minutes=max(0, int(wcal.leave_early_minutes))))
+            )
+            check_before = max(0, int(wcal.shift_away_check_before_min))
+            check_at = max(shift_depart_dt, shift_start_dt - timedelta(minutes=check_before))
+
+            if now_utc < check_at:
+                if wcal.shift_departure_coast_enabled and self._shift_checked_key != shift_key:
+                    departure_coasting = True
+                    lux_state = "departure_coasting"
+                    check_hhmm = check_at.astimezone(BEIJING_TZ).strftime("%H:%M")
+                    lux_detail = (
+                        f"出门窗口 30°C 低温滑行中，将于 {check_hhmm} 核验客厅在室与光照"
+                        if (has_aux_sensors and check_before > 0)
+                        else "出门窗口 30°C 低温滑行中（等待 HomeKit 切离家）"
+                    )
+                elif has_aux_sensors:
+                    lux_state = "sensor_idle"
+                    lux_detail = (
+                        f"客厅传感器待命中（当前 {lux_val:.0f} lux）"
+                        if lux_val is not None
+                        else "等待人在/光照传感器上报"
+                    )
+            elif check_before > 0 and now_utc < shift_end_dt and has_aux_sensors:
+                if self._shift_checked_key != shift_key:
+                    if (
+                        pres_occ is False
+                        and lux_val is not None
+                        and lux_val <= wcal.light_off_lux_threshold
+                    ):
+                        self._shift_checked_key = shift_key
+                        self._shift_checked_result = "missed_away"
+                        self._shift_away_overridden_key = shift_key
+                        raw_home_occupied = False
+                        bypass_away_debounce = True
+                        lux_state = "shift_missed_away_synced"
+                        lux_detail = (
+                            f"上班前核验：客厅无人且关灯 ({lux_val:.0f} lux ≤ {wcal.light_off_lux_threshold:.0f})，"
+                            "判定 HomeKit 漏切离家"
+                        )
+                        if wcal.sync_homekit_occupancy_switch:
+                            pending_homekit_sync = "turn_off"
+                    elif pres_occ is not None or lux_val is not None:
+                        self._shift_checked_key = shift_key
+                        self._shift_checked_result = "home"
+                        lux_state = "shift_checked_home"
+                        lux_val_str = f"{lux_val:.0f} lux" if lux_val is not None else "未知光照"
+                        state_desc = "有人" if pres_occ is True else "亮灯/非关灯状态"
+                        lux_detail = f"上班前核验：客厅{state_desc} ({lux_val_str})，确认家中有人，维持舒适供暖"
+                    else:
+                        lux_state = "sensor_idle"
+                        lux_detail = "上班前核验：等待客厅人在/光照传感器数据"
+                elif self._shift_checked_result == "home":
+                    lux_state = "shift_checked_home"
+                    lux_detail = "本次班表已核验家中有人，维持正常舒适供暖"
+                else:
+                    lux_state = (
+                        "confirmed_human"
+                        if (pres_occ is True and lux_val is not None and lux_val >= wcal.light_on_lux_threshold)
+                        else "sensor_idle"
+                    )
+                    lux_detail = (
+                        f"客厅传感器待命中（当前 {lux_val:.0f} lux）"
+                        if lux_val is not None
+                        else "等待人在/光照传感器上报"
+                    )
+            elif has_aux_sensors:
+                lux_state = (
+                    "confirmed_human"
+                    if (pres_occ is True and lux_val is not None and lux_val >= wcal.light_on_lux_threshold)
+                    else "sensor_idle"
+                )
+                lux_detail = (
+                    f"客厅传感器待命中（当前 {lux_val:.0f} lux）"
+                    if lux_val is not None
+                    else "等待人在/光照传感器上报"
+                )
+
+        elif has_aux_sensors:
+            # Rest days, evenings, or outside shifts: never override HomeKit to away
+            lux_state = (
+                "confirmed_human"
+                if (pres_occ is True and lux_val is not None and lux_val >= wcal.light_on_lux_threshold)
+                else "sensor_idle"
+            )
+            lux_detail = (
+                f"非排班时段不触发离家核验（当前 {lux_val:.0f} lux）"
+                if lux_val is not None
+                else "非排班时段传感器待命"
+            )
 
         debounce_sec = max(0, int(wcal.away_debounce_minutes)) * 60
         away_debounce_remaining_sec = 0
@@ -506,6 +590,8 @@ class HeatingEngine:
             "current_illuminance_lux": round(lux_val, 1) if lux_val is not None else None,
             "presence_lux_state": lux_state,
             "presence_lux_detail": lux_detail,
+            "departure_coasting": departure_coasting,
+            "pending_homekit_sync": pending_homekit_sync,
         }
         return home_occupied, occupied_entities, away_debounce_remaining_sec, lux_meta
 
@@ -593,9 +679,58 @@ class HeatingEngine:
                 dt_seconds=dt_seconds,
             )
 
-            home_occupied, occupied_entities, away_debounce_rem, lux_meta = self._evaluate_multi_presence(
-                now_utc, states_map, wcal
+            active_shift = (
+                find_active_shift(now_utc, self._cached_shifts, wcal.leave_early_minutes)
+                if wcal.enabled
+                else None
             )
+            home_occupied, occupied_entities, away_debounce_rem, lux_meta = self._evaluate_multi_presence(
+                now_utc,
+                states_map,
+                wcal,
+                active_shift=active_shift,
+                override_active=self.config.override.active,
+            )
+
+            pending_sync = lux_meta.get("pending_homekit_sync")
+            if pending_sync in ("turn_off", "turn_on"):
+                ib_entities = [eid for eid in (wcal.home_occupancy_entities or []) if eid.startswith("input_boolean.")]
+                for ib_eid in ib_entities:
+                    if self.config.ha.control_mode == "active":
+                        try:
+                            await self.ha_client.call_service("input_boolean", pending_sync, {"entity_id": ib_eid})
+                            self.db.insert_action(
+                                ts=now_utc.isoformat(),
+                                mode="active",
+                                driver_mode="presence_sync",
+                                entity_id=ib_eid,
+                                service=f"input_boolean.{pending_sync}",
+                                payload={"entity_id": ib_eid},
+                                applied=True,
+                                reason=lux_meta["presence_lux_detail"],
+                            )
+                        except Exception as exc:
+                            self.db.insert_action(
+                                ts=now_utc.isoformat(),
+                                mode="active",
+                                driver_mode="presence_sync",
+                                entity_id=ib_eid,
+                                service=f"input_boolean.{pending_sync}",
+                                payload={"entity_id": ib_eid},
+                                applied=False,
+                                reason=f"同步 HomeKit 开关失败: {exc}",
+                            )
+                    else:
+                        self.db.insert_action(
+                            ts=now_utc.isoformat(),
+                            mode="shadow",
+                            driver_mode="presence_sync",
+                            entity_id=ib_eid,
+                            service=f"input_boolean.{pending_sync}",
+                            payload={"entity_id": ib_eid},
+                            applied=False,
+                            reason=f"[观察模式未写回] {lux_meta['presence_lux_detail']}",
+                        )
 
             if (
                 wcal.enabled
@@ -638,6 +773,12 @@ class HeatingEngine:
             if away_debounce_rem > 0 and commute_status.enabled:
                 rem_min = max(1, (away_debounce_rem + 59) // 60)
                 commute_status.detail = f"{commute_status.detail} · 全员离开防抖确认剩 {rem_min} 分钟"
+            if lux_meta.get("departure_coasting") and commute_status.state == "partner_home_hold":
+                eff_sched_phase = "early_coast"
+                coast_floor = min(eff_target_temp, wcal.eco_target_temp)
+                eff_sched_detail = lux_meta["presence_lux_detail"] or eff_sched_detail
+                if active_shift is not None:
+                    commute_status.detail = f"📅 出门低温滑行中（{active_shift.summary} · 30°C 待机）"
 
             self._prev_commute_state = commute_status.state
             if not commute_status.arrival_boost_active and self._arrival_boost_until is not None:
