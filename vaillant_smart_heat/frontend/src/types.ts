@@ -79,6 +79,9 @@ export interface ControllerParams {
   dhw_recovery_min_duration_min?: number;
   dhw_recovery_session_gap_min?: number;
   dhw_recovery_window_min?: number;
+  deficit_relax_c?: number;
+  deficit_relax_minutes?: number;
+  state_restore_window_minutes?: number;
   auto_apply_learning?: boolean;
 }
 
@@ -97,7 +100,9 @@ export interface WorkCalendarConfig {
   commute_minutes: number;
   eco_target_temp: number;
   away_mode_scope: 'shift_only' | 'any_away';
+  away_debounce_minutes?: number;
   home_occupancy_entity?: string | null;
+  home_occupancy_entities?: string[];
   arrival_boost_minutes: number;
   arrival_boost_delta_c: number;
 }
@@ -114,6 +119,9 @@ export interface CommuteEcoStatus {
   enabled: boolean;
   state: 'disabled' | 'normal' | 'eco_active' | 'partner_home_hold' | 'preheating_home' | 'arrival_boost';
   home_occupied?: boolean | null;
+  occupancy_entities?: string[];
+  occupied_entities?: string[];
+  away_debounce_remaining_sec?: number;
   arrival_boost_active: boolean;
   arrival_boost_until?: string | null;
   coming_home_active: boolean;
@@ -210,8 +218,12 @@ export interface GuardStatus {
   burning: boolean;
   lock_remaining_sec: number;
   cycles_last_hour: number;
+  cycle_count_source?: 'hardware' | 'software';
   command_throttled: boolean;
   command_cooldown_sec: number;
+  post_dhw_recovery_remaining_sec?: number;
+  deficit_relaxed?: boolean;
+  deficit_duration_min?: number;
   trv_choking_alert: boolean;
   trv_alert_message?: string | null;
   reason: string;
@@ -242,6 +254,8 @@ export interface BoilerStatus {
   cloud_last_update?: string | null;
   cloud_reconnect_count?: number | null;
   gateway_offline?: boolean;
+  ch_start_count?: number | null;
+  ch_work_time?: number | null;
   modulation_pct?: number | null;
   flow_temp?: number | null;
   return_temp?: number | null;
@@ -371,6 +385,8 @@ export interface TelemetryPoint {
   room_temps: Record<string, number | null>;
   guard_reason: string;
   gas_today_kwh?: number | null;
+  dhw_active?: boolean;
+  commute_state?: string;
 }
 
 export interface ControlActionLog {

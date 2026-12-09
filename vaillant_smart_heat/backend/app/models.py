@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 DriverModeChoice = Literal["auto", "flow_temp", "heating_curve", "setpoint_offset"]
@@ -98,6 +98,9 @@ class ControllerParams(BaseModel):
     dhw_recovery_min_duration_min: int = Field(default=6, ge=1, le=60)
     dhw_recovery_session_gap_min: int = Field(default=15, ge=0, le=60)
     dhw_recovery_window_min: int = Field(default=30, ge=0, le=120)
+    deficit_relax_c: float = Field(default=0.3, ge=0.1, le=1.5)
+    deficit_relax_minutes: int = Field(default=30, ge=0, le=180)
+    state_restore_window_minutes: int = Field(default=120, ge=0, le=720)
     auto_apply_learning: bool = False
 
 
@@ -111,7 +114,7 @@ class ManualOverride(BaseModel):
 
 
 class WorkCalendarConfig(BaseModel):
-    """Apple Calendar shift subscription and 2-person HomeKit eco settings."""
+    """Calendar subscription shift sync and multi-entity home presence eco settings."""
 
     enabled: bool = False
     ics_url: str = ""
@@ -120,9 +123,36 @@ class WorkCalendarConfig(BaseModel):
     commute_minutes: int = Field(default=35, ge=0, le=180)
     eco_target_temp: float = Field(default=20.0, ge=15.0, le=25.0)
     away_mode_scope: Literal["shift_only", "any_away"] = "shift_only"
+    away_debounce_minutes: int = Field(default=15, ge=0, le=60)
     home_occupancy_entity: Optional[str] = None
+    home_occupancy_entities: List[str] = Field(default_factory=list)
     arrival_boost_minutes: int = Field(default=20, ge=5, le=60)
     arrival_boost_delta_c: float = Field(default=4.0, ge=1.0, le=10.0)
+
+    @model_validator(mode="after")
+    def _sync_occupancy_entities(self) -> "WorkCalendarConfig":
+        raw_list = [e.strip() for e in (self.home_occupancy_entities or []) if isinstance(e, str) and e.strip()]
+        seen = set()
+        deduped: List[str] = []
+        for eid in raw_list:
+            if eid not in seen:
+                seen.add(eid)
+                deduped.append(eid)
+        single = self.home_occupancy_entity.strip() if isinstance(self.home_occupancy_entity, str) and self.home_occupancy_entity.strip() else None
+
+        if "home_occupancy_entities" not in self.model_fields_set and single:
+            self.home_occupancy_entities = [single]
+            self.home_occupancy_entity = single
+        elif deduped:
+            self.home_occupancy_entities = deduped
+            self.home_occupancy_entity = deduped[0]
+        elif single:
+            self.home_occupancy_entities = [single]
+            self.home_occupancy_entity = single
+        else:
+            self.home_occupancy_entities = []
+            self.home_occupancy_entity = None
+        return self
 
 
 class ShiftEvent(BaseModel):
@@ -148,6 +178,9 @@ class CommuteEcoStatus(BaseModel):
         "arrival_boost",
     ] = "disabled"
     home_occupied: Optional[bool] = None
+    occupancy_entities: List[str] = Field(default_factory=list)
+    occupied_entities: List[str] = Field(default_factory=list)
+    away_debounce_remaining_sec: int = 0
     arrival_boost_active: bool = False
     arrival_boost_until: Optional[str] = None
     coming_home_active: bool = False
@@ -258,8 +291,12 @@ class GuardStatus(BaseModel):
     burning: bool = False
     lock_remaining_sec: int = 0
     cycles_last_hour: int = 0
+    cycle_count_source: Literal["hardware", "software"] = "software"
     command_throttled: bool = False
     command_cooldown_sec: int = 0
+    post_dhw_recovery_remaining_sec: int = 0
+    deficit_relaxed: bool = False
+    deficit_duration_min: int = 0
     trv_choking_alert: bool = False
     trv_alert_message: Optional[str] = None
     reason: str = ""
@@ -327,6 +364,8 @@ class BoilerStatus(BaseModel):
     cloud_last_update: Optional[str] = None
     cloud_reconnect_count: Optional[int] = None
     gateway_offline: bool = False
+    ch_start_count: Optional[int] = None
+    ch_work_time: Optional[int] = None
 
 
 class ControlSnapshot(BaseModel):

@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from .api.routes import router as api_router
 from .database import Database
 from .engine import HeatingEngine
+from .version import APP_VERSION
 
 
 def _resolve_frontend_dist() -> Path:
@@ -44,7 +45,7 @@ def create_app(db_path: Optional[Path] = None, start_background: bool = True) ->
     app = FastAPI(
         title="Vaillant SmartHeat",
         description="Home Assistant 威能锅炉智能供暖全栈控制系统",
-        version="2.0.10",
+        version=APP_VERSION,
         lifespan=lifespan,
     )
     app.state.db = db

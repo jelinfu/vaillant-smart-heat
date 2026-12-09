@@ -83,36 +83,14 @@ class SelfLearningEngine:
         loss_u = float(max(0.005, min(0.20, w[1])))
         return round(heat_gain, 4), round(loss_u, 4)
 
-    def run_review(
-        self,
-        params: ControllerParams,
-        hours: int = 24,
-        apply_changes: bool = True,
-        since_ts: Optional[str] = None,
-    ) -> Tuple[LearningSnapshot, ControllerParams]:
-        """Evaluate historical comfort & efficiency and propose bounded iterative updates."""
-        all_rows = self.db.query_telemetry(hours=hours)
-        rows = [r for r in all_rows if (r.get("data_quality") or "clean") == "clean"]
-        used_post_change_window = False
-        if since_ts:
-            post_rows = [r for r in rows if str(r.get("ts") or "") >= since_ts]
-            if len(post_rows) >= 12:
-                try:
-                    pt0 = datetime.fromisoformat(post_rows[0]["ts"])
-                    pt1 = datetime.fromisoformat(post_rows[-1]["ts"])
-                    post_span_h = (pt1 - pt0).total_seconds() / 3600.0
-                except ValueError:
-                    post_span_h = len(post_rows) / 12.0
-                if post_span_h >= 6.0:
-                    rows = post_rows
-                    all_rows = [r for r in all_rows if str(r.get("ts") or "") >= since_ts]
-                    used_post_change_window = True
-        excluded_count = max(0, len(all_rows) - len(rows))
-        old_dict = self._extract_tunable_dict(params)
-
+    @staticmethod
+    def _extract_steady_metrics(
+        rows: List[Dict[str, Any]],
+    ) -> Tuple[List[float], List[float], int, float, List[Tuple[float, float]]]:
         errors: List[float] = []
         overshoots: List[float] = []
         ignitions = 0
+        regime_points: List[Tuple[float, float]] = []
         prev_burn: Optional[bool] = None
         prev_target: Optional[float] = None
         ramp_peak_target: Optional[float] = None
@@ -122,6 +100,7 @@ class SelfLearningEngine:
         for r in rows:
             wt = r.get("weighted_temp")
             tg = r.get("target_temp")
+            out_t = r.get("outdoor_temp")
             guard_txt = str(r.get("guard_reason") or "")
             row_ts: Optional[datetime] = None
             raw_ts = r.get("ts")
@@ -172,6 +151,8 @@ class SelfLearningEngine:
                 diff = float(wt) - float(tg)
                 errors.append(diff)
                 overshoots.append(max(0.0, diff))
+                if out_t is not None and not r.get("dhw_active"):
+                    regime_points.append((float(out_t), diff))
             if tg is not None:
                 prev_target = float(tg)
             b = bool(r.get("boiler_burning"))
@@ -186,6 +167,79 @@ class SelfLearningEngine:
                 span_hours = max(1.0, (t1 - t0).total_seconds() / 3600.0)
             except ValueError:
                 span_hours = max(1.0, len(rows) / 12.0)
+
+        return errors, overshoots, ignitions, span_hours, regime_points
+
+    @staticmethod
+    def _analyze_outdoor_regime_bias(
+        regime_points: List[Tuple[float, float]],
+    ) -> Tuple[bool, float, float]:
+        """Determine whether outdoor span (>=4°C) justifies decoupled curve_slope tuning."""
+        if len(regime_points) < 48:
+            return False, 0.0, 0.0
+        cold_8 = [pt for pt in regime_points if pt[0] < 8.0]
+        mild_8 = [pt for pt in regime_points if pt[0] >= 8.0]
+        if len(cold_8) >= 18 and len(mild_8) >= 18:
+            cold_pts, mild_pts = cold_8, mild_8
+        else:
+            med_out = float(np.median([p[0] for p in regime_points]))
+            cold_pts = [pt for pt in regime_points if pt[0] < med_out]
+            mild_pts = [pt for pt in regime_points if pt[0] >= med_out]
+        if len(cold_pts) < 18 or len(mild_pts) < 18:
+            return False, 0.0, 0.0
+
+        mean_cold_out = float(np.mean([p[0] for p in cold_pts]))
+        mean_mild_out = float(np.mean([p[0] for p in mild_pts]))
+        span_out = mean_mild_out - mean_cold_out
+        if span_out < 4.0:
+            return False, 0.0, round(span_out, 2)
+
+        mean_err_cold = float(np.mean([p[1] for p in cold_pts]))
+        mean_err_mild = float(np.mean([p[1] for p in mild_pts]))
+        slope_diff = mean_err_cold - mean_err_mild
+        return abs(slope_diff) >= 0.25, round(slope_diff, 3), round(span_out, 2)
+
+    def _filter_clean_window(
+        self,
+        all_rows: List[Dict[str, Any]],
+        since_ts: Optional[str],
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], bool]:
+        rows = [r for r in all_rows if (r.get("data_quality") or "clean") == "clean"]
+        used_post_change_window = False
+        if since_ts:
+            post_rows = [r for r in rows if str(r.get("ts") or "") >= since_ts]
+            if len(post_rows) >= 12:
+                try:
+                    pt0 = datetime.fromisoformat(post_rows[0]["ts"])
+                    pt1 = datetime.fromisoformat(post_rows[-1]["ts"])
+                    post_span_h = (pt1 - pt0).total_seconds() / 3600.0
+                except ValueError:
+                    post_span_h = len(post_rows) / 12.0
+                if post_span_h >= 6.0:
+                    rows = post_rows
+                    all_rows = [r for r in all_rows if str(r.get("ts") or "") >= since_ts]
+                    used_post_change_window = True
+        return rows, all_rows, used_post_change_window
+
+    def run_review(
+        self,
+        params: ControllerParams,
+        hours: int = 24,
+        apply_changes: bool = True,
+        since_ts: Optional[str] = None,
+    ) -> Tuple[LearningSnapshot, ControllerParams]:
+        """Evaluate historical comfort & efficiency and propose bounded iterative updates."""
+        all_rows = self.db.query_telemetry(hours=hours)
+        rows, all_rows, used_post_change_window = self._filter_clean_window(all_rows, since_ts)
+        excluded_count = max(0, len(all_rows) - len(rows))
+        old_dict = self._extract_tunable_dict(params)
+
+        errors, overshoots, ignitions, span_hours, regime_points_24 = self._extract_steady_metrics(rows)
+        multi_all = self.db.query_telemetry(hours=max(hours, 168))
+        multi_rows, _, _ = self._filter_clean_window(multi_all, since_ts)
+        _, _, _, _, regime_points_multi = self._extract_steady_metrics(multi_rows)
+        regime_points = regime_points_multi if len(regime_points_multi) >= len(regime_points_24) else regime_points_24
+        can_tune_slope, slope_diff, out_span = self._analyze_outdoor_regime_bias(regime_points)
 
         rmse = float(np.sqrt(np.mean(np.square(errors)))) if errors else 0.0
         mean_bias = float(np.mean(errors)) if errors else 0.0
@@ -204,23 +258,50 @@ class SelfLearningEngine:
         if len(errors) < 12:
             notes.append("有效温度记录还不够多（不足 1 小时），本次先做体检，参数保持不变。")
         else:
-            # 1. Steady-state cold or warm bias -> bounded <= 5% shift on curve_intercept & slope
+            # 1. Steady-state bias -> adjust curve_intercept; decouple curve_slope unless outdoor regimes diverge
             if mean_bias < -0.25:
                 delta_int = min(1.2, max(0.3, abs(mean_bias) * 1.5))
                 new_params.curve_intercept = min(40.0, round(params.curve_intercept + delta_int, 2))
-                new_params.curve_slope = min(3.5, round(params.curve_slope * 1.04, 3))
-                notes.append(
-                    f"{window_label}室温平均比目标低 {abs(mean_bias):.2f}°C，"
-                    f"建议把基础出水起步温度调高约 {delta_int:.2f}°C，并略微加大天冷补温力度，让升温更有劲。"
-                )
+                if can_tune_slope and slope_diff <= -0.25:
+                    new_params.curve_slope = min(3.5, round(params.curve_slope * 1.04, 3))
+                    notes.append(
+                        f"{window_label}室温平均比目标低 {abs(mean_bias):.2f}°C，"
+                        f"且跨温区样本（温差 {out_span:.1f}°C）显示天冷时偏低更明显，"
+                        f"建议将基础起步水温调高 {delta_int:.2f}°C 并同步加大天冷补温斜率。"
+                    )
+                else:
+                    notes.append(
+                        f"{window_label}室温平均比目标低 {abs(mean_bias):.2f}°C，"
+                        f"仅平移基础起步水温 +{delta_int:.2f}°C（保持天冷斜率 {params.curve_slope:.3f} 不变以避免窄温区误改斜率）。"
+                    )
             elif mean_bias > 0.30:
                 delta_int = min(1.2, max(0.3, mean_bias * 1.5))
                 new_params.curve_intercept = max(14.0, round(params.curve_intercept - delta_int, 2))
-                new_params.curve_slope = max(0.3, round(params.curve_slope * 0.96, 3))
-                notes.append(
-                    f"{window_label}室温平均比目标高 +{mean_bias:.2f}°C，"
-                    f"建议把基础出水起步温度调低约 {delta_int:.2f}°C，更省气也更贴近设定温度。"
-                )
+                if can_tune_slope and slope_diff >= 0.25:
+                    new_params.curve_slope = max(0.3, round(params.curve_slope * 0.96, 3))
+                    notes.append(
+                        f"{window_label}室温平均比目标高 +{mean_bias:.2f}°C，"
+                        f"且跨温区样本（温差 {out_span:.1f}°C）显示天冷时偏热更明显，"
+                        f"建议将基础起步水温调低 {delta_int:.2f}°C 并同步调温和天冷补温斜率。"
+                    )
+                else:
+                    notes.append(
+                        f"{window_label}室温平均比目标高 +{mean_bias:.2f}°C，"
+                        f"仅平移基础起步水温 -{delta_int:.2f}°C（保持天冷斜率 {params.curve_slope:.3f} 不变）。"
+                    )
+            elif can_tune_slope and abs(slope_diff) >= 0.28:
+                if slope_diff <= -0.28:
+                    new_params.curve_slope = min(3.5, round(params.curve_slope * 1.04, 3))
+                    notes.append(
+                        f"多日跨温区对比（室外温差 {out_span:.1f}°C）显示天冷时比温和天低 {abs(slope_diff):.2f}°C，"
+                        f"建议微调天冷补温斜率至 {new_params.curve_slope:.3f}（基准截距保持 {params.curve_intercept:.1f}°C 不变）。"
+                    )
+                else:
+                    new_params.curve_slope = max(0.3, round(params.curve_slope * 0.96, 3))
+                    notes.append(
+                        f"多日跨温区对比（室外温差 {out_span:.1f}°C）显示天冷时比温和天偏高 +{slope_diff:.2f}°C，"
+                        f"建议微降天冷补温斜率至 {new_params.curve_slope:.3f}（基准截距保持 {params.curve_intercept:.1f}°C 不变）。"
+                    )
 
             # 2. Overshoot suppression -> adjust Kd damping
             if max_overshoot > 0.45:

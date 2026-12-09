@@ -663,7 +663,7 @@ def test_guard_ignores_dhw_ignitions_and_flow_spikes():
 
 def test_guard_thermostat_cadence_protects_burn_and_s08():
     guard = AntiShortCycleGuard()
-    params = ControllerParams(min_flow_temp=40.0, standby_flow_temp=30.0, command_min_interval_sec=300)
+    params = ControllerParams(min_flow_temp=40.0, standby_flow_temp=30.0, command_min_interval_sec=300, deficit_relax_minutes=0)
 
     def make_cmd(temp: float):
         bd = ControllerBreakdown(active_driver_mode="flow_temp", desired_flow_temp=temp, recommended_command_value=temp)

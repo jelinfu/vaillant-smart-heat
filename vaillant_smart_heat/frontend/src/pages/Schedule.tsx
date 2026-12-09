@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, CalendarClock, Flame, Home, Minus, Plus, RefreshCw, Save, Snowflake, Trash2 } from 'lucide-react';
+import { CalendarClock, Flame, Minus, Plus, Save, Snowflake, Trash2 } from 'lucide-react';
 import {
   Area,
   CartesianGrid,
@@ -12,6 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import { api } from '../api';
+import { CommutePresenceCard } from '../components/schedule/CommutePresenceCard';
 import type {
   CommuteEcoStatus,
   ControllerParams,
@@ -207,7 +208,9 @@ const DEFAULT_WORK_CALENDAR: WorkCalendarConfig = {
   commute_minutes: 35,
   eco_target_temp: 20.0,
   away_mode_scope: 'shift_only',
+  away_debounce_minutes: 15,
   home_occupancy_entity: null,
+  home_occupancy_entities: [],
   arrival_boost_minutes: 20,
   arrival_boost_delta_c: 4.0,
 };
@@ -719,312 +722,46 @@ export const Schedule: React.FC<ScheduleProps> = ({
         })}
       </div>
 
-      {/* Apple Calendar Shift Subscription & HomeKit 2-Person Commute Eco */}
       {onSaveWorkCalendar && (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
-                <Calendar className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-semibold text-white">
-                  排班日历订阅 & 家庭在室离家节能
-                </h3>
-                <p className="text-xs text-slate-400">
-                  支持各类 ICS 日历订阅与家庭在室状态联动，全员离家自动降为温和节能档；下班提前回暖，家人提前归来自动触发「速暖脉冲」。
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {onSyncWorkCalendar && (
-                <button
-                  type="button"
-                  disabled={calSyncing}
-                  onClick={async () => {
-                    setCalSyncing(true);
-                    setCalMsg(null);
-                    try {
-                      await onSyncWorkCalendar();
-                      setCalMsg({ ok: true, text: '已重新拉取订阅日历排班并刷新状态。' });
-                    } catch (e: unknown) {
-                      setCalMsg({ ok: false, text: e instanceof Error ? e.message : '同步失败' });
-                    } finally {
-                      setCalSyncing(false);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${calSyncing ? 'animate-spin' : ''}`} />
-                  同步并预览排班
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={calSaving}
-                onClick={async () => {
-                  setCalSaving(true);
+        <CommutePresenceCard
+          calCfg={calCfg}
+          calDirty={calDirty}
+          calSaving={calSaving}
+          calSyncing={calSyncing}
+          calMsg={calMsg}
+          commuteStatus={commuteStatus}
+          occCandidates={occCandidates}
+          onChange={setCalCfg}
+          onSave={async () => {
+            setCalSaving(true);
+            setCalMsg(null);
+            try {
+              await onSaveWorkCalendar(calCfg);
+              lastServerCalRef.current = JSON.stringify(calCfg);
+              setCalMsg({ ok: true, text: '日历订阅与多人在室节能规则已保存生效。' });
+            } catch (e: unknown) {
+              setCalMsg({ ok: false, text: e instanceof Error ? e.message : '保存失败' });
+            } finally {
+              setCalSaving(false);
+            }
+          }}
+          onSync={
+            onSyncWorkCalendar
+              ? async () => {
+                  setCalSyncing(true);
                   setCalMsg(null);
                   try {
-                    await onSaveWorkCalendar(calCfg);
-                    lastServerCalRef.current = JSON.stringify(calCfg);
-                    setCalMsg({ ok: true, text: '日历订阅与离家节能规则已保存生效。' });
+                    await onSyncWorkCalendar();
+                    setCalMsg({ ok: true, text: '已重新拉取订阅日历排班并刷新状态。' });
                   } catch (e: unknown) {
-                    setCalMsg({ ok: false, text: e instanceof Error ? e.message : '保存失败' });
+                    setCalMsg({ ok: false, text: e instanceof Error ? e.message : '同步失败' });
                   } finally {
-                    setCalSaving(false);
+                    setCalSyncing(false);
                   }
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
-              >
-                <Save className="h-3.5 w-3.5" />
-                {calSaving ? '保存中...' : calDirty ? '保存节能规则 (未保存)' : '保存节能规则'}
-              </button>
-            </div>
-          </div>
-
-          {calMsg && (
-            <div
-              className={`mt-3 rounded-xl border px-3.5 py-2 text-xs ${
-                calMsg.ok
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                  : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
-              }`}
-            >
-              {calMsg.text}
-            </div>
-          )}
-
-          {commuteStatus?.calendar_warning && (
-            <div className="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-300">
-              {commuteStatus.calendar_warning}
-            </div>
-          )}
-
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
-            <label className="flex cursor-pointer items-center gap-2 text-slate-200">
-              <input
-                type="checkbox"
-                checked={calCfg.enabled}
-                onChange={(e) => setCalCfg({ ...calCfg, enabled: e.target.checked })}
-                className="h-4 w-4 accent-amber-500"
-              />
-              <span className="font-medium">开启排班日历订阅 & 家庭离家节能联动</span>
-            </label>
-            {commuteStatus && (
-              <span className="text-[11px] text-slate-400">
-                当前状态：<strong className="text-amber-300">{commuteStatus.detail}</strong>
-                {commuteStatus.home_occupied !== null && commuteStatus.home_occupied !== undefined && (
-                  <> · 家中：{commuteStatus.home_occupied ? '有人' : '无人'}</>
-                )}
-              </span>
-            )}
-          </div>
-
-          <div className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
-            <div className="sm:col-span-2">
-              <label className="mb-1 block text-[11px] text-slate-400">
-                日历订阅链接 ICS（支持 iCloud / Google / 飞书 / 钉钉等 webcal:// 或 https://）
-              </label>
-              <input
-                value={calCfg.ics_url}
-                onChange={(e) => setCalCfg({ ...calCfg, ics_url: e.target.value })}
-                placeholder="webcal://p...-caldav.icloud.com/... 或 demo://shifts"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">上班日程标题关键词（逗号分隔，留空匹配全日程）</label>
-              <input
-                value={calCfg.work_keywords}
-                onChange={(e) => setCalCfg({ ...calCfg, work_keywords: e.target.value })}
-                placeholder="例如 班,值班"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">
-                家庭「家中有人」在室实体（支持 HomeKit / person / zone.home，留空仅按日历执行）
-              </label>
-              {occCandidates.length > 0 ? (
-                <select
-                  value={calCfg.home_occupancy_entity ?? ''}
-                  onChange={(e) =>
-                    setCalCfg({ ...calCfg, home_occupancy_entity: e.target.value || null })
-                  }
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-                >
-                  <option value="">-- 未绑定（仅按日历时间段节能）--</option>
-                  {occCandidates.map((c) => (
-                    <option key={c.entity_id} value={c.entity_id}>
-                      {c.friendly_name} ({c.entity_id}: {c.state})
-                    </option>
-                  ))}
-                  {calCfg.home_occupancy_entity &&
-                    !occCandidates.some((c) => c.entity_id === calCfg.home_occupancy_entity) && (
-                      <option value={calCfg.home_occupancy_entity}>
-                        {calCfg.home_occupancy_entity}
-                      </option>
-                    )}
-                </select>
-              ) : (
-                <input
-                  value={calCfg.home_occupancy_entity ?? ''}
-                  onChange={(e) =>
-                    setCalCfg({ ...calCfg, home_occupancy_entity: e.target.value || null })
-                  }
-                  placeholder="input_boolean.home_occupied"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-                />
-              )}
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">节能触发范围</label>
-              <select
-                value={calCfg.away_mode_scope}
-                onChange={(e) =>
-                  setCalCfg({
-                    ...calCfg,
-                    away_mode_scope: e.target.value as 'shift_only' | 'any_away',
-                  })
                 }
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-              >
-                <option value="shift_only">仅在我排班时段 & 家中无人时节能</option>
-                <option value="any_away">任意时段全员离家即进入节能</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">离家节能目标室温 (°C)</label>
-              <div className="flex items-center justify-between rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCalCfg({
-                      ...calCfg,
-                      eco_target_temp: Math.max(15, Number((calCfg.eco_target_temp - 0.1).toFixed(1))),
-                    })
-                  }
-                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200"
-                >
-                  <Minus className="h-3 w-3" />
-                </button>
-                <span className="font-mono text-sm font-bold text-amber-400">
-                  {calCfg.eco_target_temp.toFixed(1)} °C
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCalCfg({
-                      ...calCfg,
-                      eco_target_temp: Math.min(25, Number((calCfg.eco_target_temp + 0.1).toFixed(1))),
-                    })
-                  }
-                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200"
-                >
-                  <Plus className="h-3 w-3" />
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">上班提前出门时长（分钟，按最早出门设如 60）</label>
-              <input
-                type="number"
-                min="0"
-                max="180"
-                step="5"
-                value={calCfg.leave_early_minutes ?? 60}
-                onChange={(e) => setCalCfg({ ...calCfg, leave_early_minutes: Number(e.target.value) })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">下班常态通勤时长（分钟，按不堵车设如 35）</label>
-              <input
-                type="number"
-                min="0"
-                max="180"
-                step="5"
-                value={calCfg.commute_minutes}
-                onChange={(e) => setCalCfg({ ...calCfg, commute_minutes: Number(e.target.value) })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">突然回家「速暖脉冲」时长（分钟）</label>
-              <input
-                type="number"
-                min="5"
-                max="60"
-                step="5"
-                value={calCfg.arrival_boost_minutes}
-                onChange={(e) => setCalCfg({ ...calCfg, arrival_boost_minutes: Number(e.target.value) })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">速暖脉冲临时提高水温（+°C）</label>
-              <input
-                type="number"
-                min="1"
-                max="10"
-                step="0.5"
-                value={calCfg.arrival_boost_delta_c}
-                onChange={(e) => setCalCfg({ ...calCfg, arrival_boost_delta_c: Number(e.target.value) })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
-              />
-            </div>
-          </div>
-
-          <div className="mt-3 flex items-start gap-2 rounded-xl border border-slate-800/80 bg-slate-950/40 px-3 py-2 text-[11px] text-slate-400">
-            <Home className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
-            <span>
-              <strong>零耗电多人在室配置法（推荐）</strong>：在 HA「辅助元素」新建一个「切换（input_boolean）」开关并同步到 HomeKit「家庭」（或直接选用 HA 的 <code>zone.home</code> / 在室传感器），设置两条自动化：「当最后一人离开家 → 关闭此开关」、「当任意家人回到家 → 打开此开关」。只要家中有人系统便维持舒适温度，全员离家自动节能，有人提前归来触发速暖脉冲。
-            </span>
-          </div>
-
-          {commuteStatus && commuteStatus.upcoming_shifts.length > 0 && (
-            <div className="mt-3 border-t border-slate-800 pt-3">
-              <div className="mb-2 text-[11px] font-medium text-slate-300">
-                已解析到的近期排班日程（共 {commuteStatus.upcoming_shifts_count} 场）
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {commuteStatus.upcoming_shifts.slice(0, 6).map((sh) => {
-                  const s = new Date(sh.start_iso);
-                  const e = new Date(sh.end_iso);
-                  const dep = sh.depart_home_iso ? new Date(sh.depart_home_iso) : null;
-                  const arr = new Date(sh.arrival_home_iso);
-                  const mmdd = `${String(s.getMonth() + 1).padStart(2, '0')}/${String(s.getDate()).padStart(2, '0')}`;
-                  const hm = (d: Date) =>
-                    `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-                  return (
-                    <div
-                      key={`${sh.start_iso}_${sh.summary}`}
-                      className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-[11px]"
-                    >
-                      <div className="flex items-center justify-between font-medium text-slate-200">
-                        <span>{sh.summary}</span>
-                        <span className="text-amber-300">{mmdd}</span>
-                      </div>
-                      <div className="mt-0.5 text-slate-400">
-                        {dep ? `出门 ${hm(dep)} · ` : ''}上班 {hm(s)}–{hm(e)} · 到家 {hm(arr)}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
+              : undefined
+          }
+        />
       )}
     </div>
   );

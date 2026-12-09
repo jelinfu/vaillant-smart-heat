@@ -9,7 +9,7 @@ import math
 import os
 import random
 import socket
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import aiohttp
@@ -42,6 +42,8 @@ class DemoSimulator:
         self.dhw_mode = "on"
         self.dhw_setpoint = 42.0
         self.burning = True
+        self.ch_start_count = 12
+        self._was_burning = True
         self.flow_temp = 43.2
         self.return_temp = 35.8
         self.pressure_bar = 1.6
@@ -82,6 +84,10 @@ class DemoSimulator:
                 self.burning = False
             elif self.climate_target >= living_t - 0.1 and self.flow_setpoint >= 34.0:
                 self.burning = True
+
+        if self.burning and not self._was_burning:
+            self.ch_start_count += 1
+        self._was_burning = self.burning
 
         target_flow = self.flow_setpoint if self.burning else max(living_t + 1.5, 25.0)
         alpha = min(1.0, dt_seconds / 90.0)
@@ -306,6 +312,11 @@ class DemoSimulator:
                 },
             },
             {
+                "entity_id": "sensor.vaillant_central_heating_start_count",
+                "state": str(self.ch_start_count),
+                "attributes": {"friendly_name": "威能采暖硬件点火累计次数"},
+            },
+            {
                 "entity_id": "water_heater.vaillant_demo_water_heater",
                 "state": self.dhw_mode,
                 "attributes": {
@@ -432,10 +443,37 @@ class HAClient:
         self._state_cache: Dict[str, Dict[str, Any]] = {}
         self._ws_task: Optional[asyncio.Task] = None
         self._ws_connected = False
+        self._last_full_sync_at: Optional[datetime] = None
+        self._http_session: Optional[aiohttp.ClientSession] = None
+        self._http_session_url: str = ""
+        self.on_state_change: Optional[
+            Callable[[str, Optional[Dict[str, Any]], Dict[str, Any]], None]
+        ] = None
         self._stop_event = asyncio.Event()
 
     def update_config(self, config: HAConfig) -> None:
         self.config = config
+        self._last_full_sync_at = None
+
+    async def _get_session(self, base_url: str) -> aiohttp.ClientSession:
+        """Return a pooled ClientSession bound to base_url, recreating if closed or URL changed."""
+        if (
+            self._http_session is None
+            or self._http_session.closed
+            or self._http_session_url != base_url
+        ):
+            if self._http_session is not None and not self._http_session.closed:
+                await self._http_session.close()
+            self._http_session = aiohttp.ClientSession(connector=self._make_connector(base_url))
+            self._http_session_url = base_url
+        return self._http_session
+
+    async def close(self) -> None:
+        """Close pooled HTTP client session cleanly."""
+        if self._http_session is not None and not self._http_session.closed:
+            await self._http_session.close()
+        self._http_session = None
+        self._http_session_url = ""
 
     def _effective_base_and_token(self) -> Dict[str, str]:
         sup_token = os.environ.get("SUPERVISOR_TOKEN")
@@ -470,38 +508,49 @@ class HAClient:
             return {"ok": False, "message": "请填写 Home Assistant 地址和长期访问令牌（Token）"}
         timeout = aiohttp.ClientTimeout(total=8)
         try:
-            async with aiohttp.ClientSession(timeout=timeout, connector=self._make_connector(creds["url"])) as session:
-                async with session.get(f"{creds['url']}/api/", headers=self._headers(creds["token"])) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        return {
-                            "ok": True,
-                            "message": f"已成功连接 Home Assistant（{data.get('message', 'API running')}）",
-                        }
-                    if resp.status == 401:
-                        return {"ok": False, "message": "Token 鉴权失败（401），请检查长期访问令牌是否有效"}
-                    text = await resp.text()
-                    return {"ok": False, "message": f"HA 返回异常状态 {resp.status}: {text[:120]}"}
+            session = await self._get_session(creds["url"])
+            async with session.get(f"{creds['url']}/api/", headers=self._headers(creds["token"]), timeout=timeout) as resp:
+                if resp.status == 200:
+                    data = await resp.json()
+                    return {
+                        "ok": True,
+                        "message": f"已成功连接 Home Assistant（{data.get('message', 'API running')}）",
+                    }
+                if resp.status == 401:
+                    return {"ok": False, "message": "Token 鉴权失败（401），请检查长期访问令牌是否有效"}
+                text = await resp.text()
+                return {"ok": False, "message": f"HA 返回异常状态 {resp.status}: {text[:120]}"}
         except Exception as exc:
             return {"ok": False, "message": f"连接失败: {exc}"}
 
-    async def get_states(self) -> List[Dict[str, Any]]:
+    async def get_states(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
         if self.config.connection_mode == "demo":
             self.demo.step(5.0)
             states = await self.demo.get_states()
             self._state_cache = {s["entity_id"]: s for s in states}
             return states
 
+        now_utc = datetime.now(timezone.utc)
+        if (
+            not force_refresh
+            and self._ws_connected
+            and self._state_cache
+            and self._last_full_sync_at is not None
+            and (now_utc - self._last_full_sync_at).total_seconds() < 300.0
+        ):
+            return list(self._state_cache.values())
+
         creds = self._effective_base_and_token()
         timeout = aiohttp.ClientTimeout(total=10)
         for attempt in range(2):
             try:
-                async with aiohttp.ClientSession(timeout=timeout, connector=self._make_connector(creds["url"])) as session:
-                    async with session.get(f"{creds['url']}/api/states", headers=self._headers(creds["token"])) as resp:
-                        resp.raise_for_status()
-                        states = await resp.json()
-                        self._state_cache = {s["entity_id"]: s for s in states}
-                        return states
+                session = await self._get_session(creds["url"])
+                async with session.get(f"{creds['url']}/api/states", headers=self._headers(creds["token"]), timeout=timeout) as resp:
+                    resp.raise_for_status()
+                    states = await resp.json()
+                    self._state_cache = {s["entity_id"]: s for s in states}
+                    self._last_full_sync_at = datetime.now(timezone.utc)
+                    return states
             except (aiohttp.ClientError, OSError):
                 if attempt == 0:
                     await asyncio.sleep(0.5)
@@ -522,10 +571,10 @@ class HAClient:
         timeout = aiohttp.ClientTimeout(total=8)
         # Try HA >= 2024.3 weather.get_forecasts?return_response first
         try:
-            async with aiohttp.ClientSession(timeout=timeout, connector=self._make_connector(creds["url"])) as session:
-                url = f"{creds['url']}/api/services/weather/get_forecasts?return_response"
-                payload = {"entity_id": weather_entity, "type": "hourly"}
-                async with session.post(url, headers=self._headers(creds["token"]), json=payload) as resp:
+            session = await self._get_session(creds["url"])
+            url = f"{creds['url']}/api/services/weather/get_forecasts?return_response"
+            payload = {"entity_id": weather_entity, "type": "hourly"}
+            async with session.post(url, headers=self._headers(creds["token"]), json=payload, timeout=timeout) as resp:
                     if resp.status == 200:
                         data = await resp.json()
                         resp_map = data.get("service_response", data)
@@ -563,10 +612,10 @@ class HAClient:
         timeout = aiohttp.ClientTimeout(total=8)
         for ftype in ("daily", "twice_daily", "hourly"):
             try:
-                async with aiohttp.ClientSession(timeout=timeout, connector=self._make_connector(creds["url"])) as session:
-                    url = f"{creds['url']}/api/services/weather/get_forecasts?return_response"
-                    payload = {"entity_id": weather_entity, "type": ftype}
-                    async with session.post(url, headers=self._headers(creds["token"]), json=payload) as resp:
+                session = await self._get_session(creds["url"])
+                url = f"{creds['url']}/api/services/weather/get_forecasts?return_response"
+                payload = {"entity_id": weather_entity, "type": ftype}
+                async with session.post(url, headers=self._headers(creds["token"]), json=payload, timeout=timeout) as resp:
                         if resp.status != 200:
                             continue
                         data = await resp.json()
@@ -593,8 +642,8 @@ class HAClient:
         url = f"{creds['url']}/api/services/{domain}/{service}"
         for attempt in range(2):
             try:
-                async with aiohttp.ClientSession(timeout=timeout, connector=self._make_connector(creds["url"])) as session:
-                    async with session.post(url, headers=self._headers(creds["token"]), json=data) as resp:
+                session = await self._get_session(creds["url"])
+                async with session.post(url, headers=self._headers(creds["token"]), json=data, timeout=timeout) as resp:
                         if resp.status >= 400:
                             body = await resp.text()
                             raise RuntimeError(f"HA service {domain}.{service} failed ({resp.status}): {body[:200]}")
@@ -615,8 +664,8 @@ class HAClient:
         if not creds["url"] or not creds["token"]:
             return []
         timeout = aiohttp.ClientTimeout(total=8)
-        async with aiohttp.ClientSession(timeout=timeout, connector=self._make_connector(creds["url"])) as session:
-            async with session.get(f"{creds['url']}/api/services", headers=self._headers(creds["token"])) as resp:
+        session = await self._get_session(creds["url"])
+        async with session.get(f"{creds['url']}/api/services", headers=self._headers(creds["token"]), timeout=timeout) as resp:
                 resp.raise_for_status()
                 items = await resp.json()
         raw_names: List[str] = []
@@ -659,6 +708,7 @@ class HAClient:
                 await self._ws_task
             except asyncio.CancelledError:
                 pass
+        await self.close()
 
     async def _ws_loop(self) -> None:
         backoff = 3
@@ -695,9 +745,18 @@ class HAClient:
                                 payload = ws_msg.json()
                                 if payload.get("type") == "event":
                                     event_data = payload.get("event", {}).get("data", {})
+                                    old_state = event_data.get("old_state")
                                     new_state = event_data.get("new_state")
                                     if new_state and "entity_id" in new_state:
-                                        self._state_cache[new_state["entity_id"]] = new_state
+                                        eid = new_state["entity_id"]
+                                        self._state_cache[eid] = new_state
+                                        if self.on_state_change is not None and (
+                                            old_state is None or old_state.get("state") != new_state.get("state")
+                                        ):
+                                            try:
+                                                self.on_state_change(eid, old_state, new_state)
+                                            except Exception as cb_exc:
+                                                logger.debug("WS state_change callback error: %s", cb_exc)
                             elif ws_msg.type in (aiohttp.WSMsgType.ERROR, aiohttp.WSMsgType.CLOSED):
                                 break
             except asyncio.CancelledError:

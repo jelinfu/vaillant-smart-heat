@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+import statistics
 from datetime import datetime, timedelta, timezone
 import math
 import re
@@ -322,7 +323,9 @@ class SensorFusion:
 
     def __init__(self) -> None:
         self._room_history: Dict[str, Deque[Tuple[datetime, float]]] = {}
+        self._room_clean_window: Dict[str, Deque[Tuple[datetime, float]]] = {}
         self._weighted_history: Deque[Tuple[datetime, float]] = deque(maxlen=120)
+        self._slope_weighted_history: Deque[Tuple[datetime, float]] = deque(maxlen=120)
         self._room_offsets: Dict[str, float] = {}
         self._last_room_temp: Dict[str, float] = {}
         self._sim_room_temp: Dict[str, float] = {}
@@ -335,6 +338,7 @@ class SensorFusion:
         """Preload recent weighted room temperatures so restarts preserve slope continuity."""
         for ts, val in sorted(points, key=lambda p: p[0]):
             self._weighted_history.append((ts, val))
+            self._slope_weighted_history.append((ts, val))
 
     def seed_room_history(self, rows: List[Dict[str, Any]]) -> None:
         """Preload recent weighted temps and learned inter-room offsets from SQLite telemetry."""
@@ -586,14 +590,50 @@ class SensorFusion:
             rd.effective_weight = round(norm_w, 3)
             weighted_temp += (rd.temperature or 0.0) * norm_w
 
+        # Isolated single-sensor relocation / hand-touch derivative damping (slope tracker only)
+        online_real = [
+            rd for rd, _ in valid_candidates
+            if not rd.simulated and not rd.open_window and not rd.spike_rejected and rd.temperature is not None
+        ]
+        room_deltas: Dict[str, Tuple[float, float]] = {}
+        win_cutoff = now - timedelta(minutes=15)
+        for rd in online_real:
+            assert rd.temperature is not None
+            buf = self._room_clean_window.setdefault(rd.id, deque(maxlen=60))
+            buf.append((now, float(rd.temperature)))
+            while buf and buf[0][0] < win_cutoff:
+                buf.popleft()
+            if len(buf) >= 2 and (now - buf[0][0]).total_seconds() >= 90.0:
+                anchor = buf[0][1]
+                room_deltas[rd.id] = (anchor, float(rd.temperature) - anchor)
+
+        slope_temp_overrides: Dict[str, float] = {}
+        if len(room_deltas) >= 2:
+            for rid, (anchor, delta_i) in room_deltas.items():
+                peers = [d for pid, (_, d) in room_deltas.items() if pid != rid]
+                if not peers:
+                    continue
+                peer_med = float(statistics.median(peers))
+                if abs(peer_med) <= 0.10 and abs(delta_i - peer_med) >= 0.35:
+                    clamped_delta = peer_med + max(-0.15, min(0.15, delta_i - peer_med))
+                    slope_temp_overrides[rid] = anchor + clamped_delta
+
+        slope_weighted_temp = 0.0
+        for rd, w in valid_candidates:
+            norm_w = w / total_w
+            t_val = slope_temp_overrides.get(rd.id, rd.temperature or 0.0)
+            slope_weighted_temp += t_val * norm_w
+
         weighted_temp = round(weighted_temp, 3)
         self._weighted_history.append((now, weighted_temp))
+        self._slope_weighted_history.append((now, round(slope_weighted_temp, 3)))
         slope_c_per_h = self._estimate_slope(now)
         return round(weighted_temp, 2), round(slope_c_per_h, 3), readings
 
     def _estimate_slope(self, now: datetime) -> float:
         cutoff = now - timedelta(minutes=25)
-        pts = [(ts, val) for ts, val in self._weighted_history if ts >= cutoff]
+        history = self._slope_weighted_history if self._slope_weighted_history else self._weighted_history
+        pts = [(ts, val) for ts, val in history if ts >= cutoff]
         if len(pts) < 3:
             return 0.0
         t0 = pts[0][0]

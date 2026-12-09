@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 
 from ..database import BEIJING_TZ
+from ..version import APP_VERSION
 from ..models import (
     AppConfig,
     ControlModeRequest,
@@ -36,7 +37,7 @@ def get_engine(request: Request) -> Any:
 
 @router.get("/health")
 async def health() -> Dict[str, str]:
-    return {"status": "ok", "service": "vaillant-smart-heat", "version": "2.0.10"}
+    return {"status": "ok", "service": "vaillant-smart-heat", "version": APP_VERSION}
 
 
 @router.get("/status", response_model=ControlSnapshot)
@@ -189,6 +190,7 @@ async def get_telemetry(
 async def clear_telemetry(engine: Any = Depends(get_engine)) -> Dict[str, Any]:
     engine.db.clear_all_telemetry()
     engine.reset_gas_ledger()
+    engine.reset_runtime_state()
     await engine.step_once(force_telemetry=True)
     return {"ok": True, "message": "已清空历史采样与模拟数据，并从当前时刻重新开始记录"}
 

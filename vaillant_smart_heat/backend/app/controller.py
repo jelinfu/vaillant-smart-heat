@@ -37,6 +37,14 @@ class DualLoopController:
     def reset_integral(self) -> None:
         self._integral = 0.0
 
+    def export_integral(self) -> float:
+        """Return bounded PID integral state for warm-restart checkpointing."""
+        return round(float(self._integral), 6)
+
+    def restore_integral(self, value: float) -> None:
+        """Restore bounded PID integral state across add-on restarts."""
+        self._integral = max(-3.5, min(4.2, float(value)))
+
     @staticmethod
     def resolve_driver_mode(
         entities: EntityBinding,

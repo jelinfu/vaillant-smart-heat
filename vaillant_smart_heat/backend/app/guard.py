@@ -34,6 +34,9 @@ class AntiShortCycleGuard:
         self._post_dhw_recovery_until: Optional[datetime] = None
         self._last_dhw_tick_at: Optional[datetime] = None
         self._last_burning_delta_t: Optional[float] = None
+        self._hw_last_start_count: Optional[int] = None
+        self._hw_ignition_events: Deque[Tuple[datetime, int]] = deque(maxlen=120)
+        self._deficit_since: Optional[datetime] = None
 
     @property
     def in_deadband_hold(self) -> bool:
@@ -46,6 +49,90 @@ class AntiShortCycleGuard:
             cmd["payload"] = {"entity_id": cmd["entity_id"], "temperature": value}
         else:
             cmd["payload"] = {"entity_id": cmd["entity_id"], "value": value}
+
+    def export_state(self) -> Dict[str, Any]:
+        """Serialize anti-short-cycling & recovery runtime state for warm restarts."""
+        def _dt(v: Optional[datetime]) -> Optional[str]:
+            return v.isoformat() if v is not None else None
+
+        return {
+            "in_deadband_hold": self._in_deadband_hold,
+            "last_burning": self._last_burning,
+            "state_changed_at": _dt(self._state_changed_at),
+            "last_burn_ended_at": _dt(self._last_burn_ended_at),
+            "last_dhw_active": self._last_dhw_active,
+            "last_dhw_ended_at": _dt(self._last_dhw_ended_at),
+            "dhw_session_accum_sec": round(self._dhw_session_accum_sec, 2),
+            "post_dhw_recovery_until": _dt(self._post_dhw_recovery_until),
+            "last_command_at": _dt(self._last_command_at),
+            "last_command_value": self._last_command_value,
+            "last_command_deadband": self._last_command_deadband,
+            "ignition_timestamps": [ts.isoformat() for ts in self._ignition_timestamps],
+            "hw_last_start_count": self._hw_last_start_count,
+            "hw_ignition_events": [[ts.isoformat(), int(cnt)] for ts, cnt in self._hw_ignition_events],
+            "deficit_since": _dt(self._deficit_since),
+            "last_burning_delta_t": self._last_burning_delta_t,
+        }
+
+    def restore_state(self, data: Dict[str, Any], now_utc: datetime) -> None:
+        """Restore anti-short-cycling & recovery runtime state from checkpoint."""
+        if not isinstance(data, dict):
+            return
+
+        def _parse_dt(raw: Any) -> Optional[datetime]:
+            if not raw or not isinstance(raw, str):
+                return None
+            try:
+                dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return dt
+            except ValueError:
+                return None
+
+        if "in_deadband_hold" in data:
+            self._in_deadband_hold = bool(data["in_deadband_hold"])
+        if data.get("last_burning") is not None:
+            self._last_burning = bool(data["last_burning"])
+        self._state_changed_at = _parse_dt(data.get("state_changed_at"))
+        self._last_burn_ended_at = _parse_dt(data.get("last_burn_ended_at"))
+        self._last_dhw_active = bool(data.get("last_dhw_active", False))
+        self._last_dhw_ended_at = _parse_dt(data.get("last_dhw_ended_at"))
+        try:
+            self._dhw_session_accum_sec = max(0.0, float(data.get("dhw_session_accum_sec", 0.0)))
+        except (TypeError, ValueError):
+            self._dhw_session_accum_sec = 0.0
+        rec_until = _parse_dt(data.get("post_dhw_recovery_until"))
+        self._post_dhw_recovery_until = rec_until if (rec_until and rec_until > now_utc) else None
+        self._last_command_at = _parse_dt(data.get("last_command_at"))
+        val_raw = data.get("last_command_value")
+        self._last_command_value = float(val_raw) if val_raw is not None else None
+        db_raw = data.get("last_command_deadband")
+        self._last_command_deadband = bool(db_raw) if db_raw is not None else None
+
+        one_hour_ago = now_utc - timedelta(hours=1)
+        self._ignition_timestamps.clear()
+        for raw_ts in data.get("ignition_timestamps") or []:
+            dt = _parse_dt(raw_ts)
+            if dt is not None and dt >= one_hour_ago:
+                self._ignition_timestamps.append(dt)
+
+        hw_last = data.get("hw_last_start_count")
+        self._hw_last_start_count = int(hw_last) if hw_last is not None else None
+        self._hw_ignition_events.clear()
+        for entry in data.get("hw_ignition_events") or []:
+            if isinstance(entry, (list, tuple)) and len(entry) == 2:
+                dt = _parse_dt(entry[0])
+                try:
+                    cnt = int(entry[1])
+                except (TypeError, ValueError):
+                    cnt = 0
+                if dt is not None and dt >= one_hour_ago and cnt > 0:
+                    self._hw_ignition_events.append((dt, cnt))
+
+        self._deficit_since = _parse_dt(data.get("deficit_since"))
+        dt_val = data.get("last_burning_delta_t")
+        self._last_burning_delta_t = float(dt_val) if dt_val is not None else None
 
     def reset_command_cooldown(self) -> None:
         """Clear gateway command throttle so mode switch dispatches immediately."""
@@ -130,6 +217,7 @@ class AntiShortCycleGuard:
         boiler_burn_status_code: Optional[int] = None,
         arrival_boost_active: bool = False,
         return_temp: Optional[float] = None,
+        ch_start_count: Optional[int] = None,
     ) -> Tuple[GuardStatus, bool, Dict[str, Any]]:
         """Decide whether to emit a gateway command and report safety/TRV diagnostics."""
         self.update_dhw_state(
@@ -158,6 +246,13 @@ class AntiShortCycleGuard:
                 if not recent_flicker and not recent_dhw_handoff:
                     self._ignition_timestamps.append(now)
             else:
+                if (
+                    self._state_changed_at is not None
+                    and (now - self._state_changed_at).total_seconds() < 45.0
+                    and self._ignition_timestamps
+                    and abs((self._ignition_timestamps[-1] - self._state_changed_at).total_seconds()) <= 1.0
+                ):
+                    self._ignition_timestamps.pop()
                 self._last_burn_ended_at = now
             self._last_burning = ch_burning
             self._state_changed_at = now
@@ -165,11 +260,24 @@ class AntiShortCycleGuard:
         if ch_burning and flow_temp is not None and return_temp is not None:
             self._last_burning_delta_t = round(flow_temp - return_temp, 2)
 
-        # Prune ignition counts older than 1h
+        # Prune ignition counts older than 1h; prefer hardware CH_startTimes counter when available
         one_hour_ago = now - timedelta(hours=1)
         while self._ignition_timestamps and self._ignition_timestamps[0] < one_hour_ago:
             self._ignition_timestamps.popleft()
-        cycles_last_hour = len(self._ignition_timestamps)
+        while self._hw_ignition_events and self._hw_ignition_events[0][0] < one_hour_ago:
+            self._hw_ignition_events.popleft()
+
+        cycle_count_source = "software"
+        if ch_start_count is not None and ch_start_count >= 0:
+            if self._hw_last_start_count is not None:
+                delta = ch_start_count - self._hw_last_start_count
+                if 0 < delta <= 5:
+                    self._hw_ignition_events.append((now, delta))
+            self._hw_last_start_count = ch_start_count
+            cycles_last_hour = sum(cnt for _, cnt in self._hw_ignition_events)
+            cycle_count_source = "hardware"
+        else:
+            cycles_last_hour = len(self._ignition_timestamps)
 
         # Track flow temperature climb rate for mechanical TRV choking detection
         trv_alert = False
@@ -241,6 +349,26 @@ class AntiShortCycleGuard:
                     self._in_deadband_hold = True
 
         want_heat = not self._in_deadband_hold
+        if (
+            want_heat
+            and not ch_burning
+            and not dhw_active
+            and schedule_phase not in ("early_coast", "ramp_down")
+            and weighted_temp is not None
+            and (target_temp - weighted_temp) >= params.deficit_relax_c
+        ):
+            if self._deficit_since is None:
+                self._deficit_since = now
+        else:
+            self._deficit_since = None
+
+        deficit_duration_sec = (now - self._deficit_since).total_seconds() if self._deficit_since is not None else 0.0
+        deficit_duration_min = max(0, int(deficit_duration_sec // 60))
+        deficit_relaxed = bool(
+            params.deficit_relax_minutes > 0 and deficit_duration_sec >= float(params.deficit_relax_minutes) * 60.0
+        )
+        min_effective_delta = 1.0 if deficit_relaxed else 2.0
+
         lock_remaining = 0
         guard_state = "burning" if ch_burning else "idle"
         reason = "双闭环预测稳态运行中"
@@ -318,14 +446,14 @@ class AntiShortCycleGuard:
             is_hw_anti_cycle = (boiler_burn_status_code in (7, 8)) or boiler_in_s08
             is_hw_idle_no_demand = boiler_burn_status_code == 0
 
-            # 2) Within ±2.0°C of current gateway/applied setpoint -> treat as close enough, no adjustment
-            if not mode_switch and effective_delta < 2.0:
+            # 2) Within ±2.0°C (or ±1.0°C when persistent deficit relaxes throttle) -> no adjustment
+            if not mode_switch and effective_delta < min_effective_delta:
                 throttled = True
                 cooldown = 0
                 should_send = False
             # 3A) Vaillant S.00 (pure idle / no heating demand): no anti-short-cycling delay
             elif is_hw_idle_no_demand:
-                if mode_switch or (effective_delta >= 2.0 and since_cmd >= 60):
+                if mode_switch or (effective_delta >= min_effective_delta and since_cmd >= 60):
                     should_send = True
                 else:
                     throttled = True
@@ -369,7 +497,7 @@ class AntiShortCycleGuard:
                     lock_remaining = cooldown
                     should_send = False
                     reason = f"防短循环冷却期（剩 {max(1, (cooldown + 59) // 60)} 分钟），暂缓上调水温以防打破停机间隔"
-                elif mode_switch or (effective_delta >= 2.0 and since_cmd >= params.command_min_interval_sec):
+                elif mode_switch or (effective_delta >= min_effective_delta and since_cmd >= params.command_min_interval_sec):
                     should_send = True
                 else:
                     throttled = True
@@ -377,29 +505,46 @@ class AntiShortCycleGuard:
                     should_send = False
             # 3D) Other non-burning transitional states (e.g. S.02 / S.05)
             else:
-                if mode_switch or (effective_delta >= 2.0 and since_cmd >= params.command_min_interval_sec):
+                if mode_switch or (effective_delta >= min_effective_delta and since_cmd >= params.command_min_interval_sec):
                     should_send = True
                 else:
                     throttled = True
                     cooldown = max(0, params.command_min_interval_sec - since_cmd)
                     should_send = False
 
+            if (
+                should_send
+                and deficit_relaxed
+                and not mode_switch
+                and effective_delta < 2.0
+                and reason == "双闭环预测稳态运行中"
+            ):
+                reason = f"室温持续偏低满 {deficit_duration_min} 分钟，已放宽节流微调水温至 {new_val:.1f}°C"
+
+        post_dhw_rem_sec = 0
+        if self.is_post_dhw_recovery(now) and self._post_dhw_recovery_until is not None:
+            post_dhw_rem_sec = max(0, int((self._post_dhw_recovery_until - now).total_seconds()))
+
         if (
             want_heat
             and not ch_burning
             and not dhw_active
-            and self.is_post_dhw_recovery(now)
+            and post_dhw_rem_sec > 0
             and reason == "双闭环预测稳态运行中"
         ):
-            reason = "生活热水刚结束，柔和恢复采暖（防余热冲高）"
+            reason = f"生活热水刚结束，柔和恢复采暖（防余热冲高，剩 {max(1, (post_dhw_rem_sec + 59) // 60)} 分钟）"
 
         status = GuardStatus(
             state=guard_state,  # type: ignore[arg-type]
             burning=ch_burning,
             lock_remaining_sec=lock_remaining,
             cycles_last_hour=cycles_last_hour,
+            cycle_count_source=cycle_count_source,  # type: ignore[arg-type]
             command_throttled=throttled,
             command_cooldown_sec=cooldown,
+            post_dhw_recovery_remaining_sec=post_dhw_rem_sec,
+            deficit_relaxed=deficit_relaxed,
+            deficit_duration_min=deficit_duration_min,
             trv_choking_alert=trv_alert,
             trv_alert_message=trv_msg,
             reason=reason,

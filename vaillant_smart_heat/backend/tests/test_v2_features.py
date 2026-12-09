@@ -442,6 +442,7 @@ def test_occupancy_debounce_and_arrival_boost_only_from_eco(tmp_path, monkeypatc
         work_keywords="班",
         eco_target_temp=19.9,
         away_mode_scope="any_away",
+        away_debounce_minutes=10,
         home_occupancy_entity="input_boolean.home_occupied",
         arrival_boost_minutes=20,
         arrival_boost_delta_c=4.0,

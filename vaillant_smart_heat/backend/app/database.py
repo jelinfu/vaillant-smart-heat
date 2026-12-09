@@ -181,7 +181,9 @@ class Database:
                     room_temps_json TEXT,
                     guard_reason TEXT,
                     data_quality TEXT DEFAULT 'clean',
-                    gas_today_kwh REAL
+                    gas_today_kwh REAL,
+                    dhw_active INTEGER DEFAULT 0,
+                    commute_state TEXT DEFAULT 'disabled'
                 );
                 CREATE INDEX IF NOT EXISTS idx_telemetry_ts ON telemetry(ts);
 
@@ -221,6 +223,10 @@ class Database:
                 conn.execute("ALTER TABLE telemetry ADD COLUMN data_quality TEXT DEFAULT 'clean'")
             if "gas_today_kwh" not in cols:
                 conn.execute("ALTER TABLE telemetry ADD COLUMN gas_today_kwh REAL")
+            if "dhw_active" not in cols:
+                conn.execute("ALTER TABLE telemetry ADD COLUMN dhw_active INTEGER DEFAULT 0")
+            if "commute_state" not in cols:
+                conn.execute("ALTER TABLE telemetry ADD COLUMN commute_state TEXT DEFAULT 'disabled'")
             learn_cols = {r["name"] for r in conn.execute("PRAGMA table_info(learning_history)").fetchall()}
             if "status" not in learn_cols:
                 conn.execute("ALTER TABLE learning_history ADD COLUMN status TEXT NOT NULL DEFAULT ''")
@@ -314,6 +320,18 @@ class Database:
         """Delete persisted Beijing-time DHW gas accumulation ledger."""
         self._delete_kv("dhw_gas_ledger")
 
+    def load_runtime_state(self) -> Optional[Dict[str, Any]]:
+        """Load persisted controller/guard warm-restart checkpoint from kv_config."""
+        return self._load_json_kv("runtime_controller_state")
+
+    def save_runtime_state(self, state: Dict[str, Any]) -> None:
+        """Persist controller/guard warm-restart checkpoint into kv_config."""
+        self._save_json_kv("runtime_controller_state", state)
+
+    def delete_runtime_state(self) -> None:
+        """Delete persisted controller/guard warm-restart checkpoint."""
+        self._delete_kv("runtime_controller_state")
+
     def load_params_updated_at(self) -> Optional[str]:
         """Load the UTC ISO timestamp when controller params were last modified."""
         with self._connect() as conn:
@@ -363,6 +381,8 @@ class Database:
         guard_reason: str,
         data_quality: str = "clean",
         gas_today_kwh: Optional[float] = None,
+        dhw_active: bool = False,
+        commute_state: str = "disabled",
     ) -> None:
         """Insert a single telemetry point."""
         with self._connect() as conn:
@@ -372,8 +392,9 @@ class Database:
                     ts, outdoor_temp, forecast_temp_2h, weighted_temp, target_temp,
                     indoor_slope_c_per_h, flow_temp, return_temp, boiler_burning,
                     active_driver_mode, recommended_output, applied_output,
-                    control_mode, room_temps_json, guard_reason, data_quality, gas_today_kwh
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    control_mode, room_temps_json, guard_reason, data_quality, gas_today_kwh,
+                    dhw_active, commute_state
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     ts,
@@ -393,6 +414,8 @@ class Database:
                     guard_reason,
                     data_quality,
                     gas_today_kwh,
+                    1 if dhw_active else 0,
+                    commute_state,
                 ),
             )
 
@@ -402,6 +425,8 @@ class Database:
         for row in rows:
             item = dict(row)
             item["boiler_burning"] = bool(item["boiler_burning"])
+            item["dhw_active"] = bool(item.get("dhw_active", 0))
+            item["commute_state"] = str(item.get("commute_state") or "disabled")
             try:
                 item["room_temps"] = json.loads(item.pop("room_temps_json") or "{}")
             except json.JSONDecodeError:
@@ -481,12 +506,12 @@ class Database:
             )
 
     def clear_all_telemetry(self) -> None:
-        """Clear all telemetry, actions, learning history, and gas ledger for a fresh start."""
+        """Clear all telemetry, actions, learning history, gas ledgers, and runtime state for a fresh start."""
         with self._connect() as conn:
             conn.execute("DELETE FROM telemetry")
             conn.execute("DELETE FROM control_actions")
             conn.execute("DELETE FROM learning_history")
-            conn.execute("DELETE FROM kv_config WHERE key = 'gas_ledger'")
+            conn.execute("DELETE FROM kv_config WHERE key IN ('gas_ledger', 'dhw_gas_ledger', 'runtime_controller_state')")
 
     def prune_old_records(self, retention_days: int = 90) -> Dict[str, int]:
         """Delete telemetry and control actions older than retention_days and trim old learning rows."""

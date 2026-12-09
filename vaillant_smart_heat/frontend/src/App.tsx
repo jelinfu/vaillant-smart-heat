@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   CalendarClock,
@@ -12,11 +12,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { api, connectStatusSocket } from './api';
-import { Analytics } from './pages/Analytics';
+import { useBeijingClock } from './hooks/useBeijingClock';
 import { Dashboard } from './pages/Dashboard';
-import { Schedule } from './pages/Schedule';
-import { SetupWizard } from './pages/SetupWizard';
 import type { AppConfig, ControlMode, ControlSnapshot, GasBillingConfig, ScheduleBlock, WorkCalendarConfig } from './types';
+
+const Schedule = lazy(() => import('./pages/Schedule').then((m) => ({ default: m.Schedule })));
+const Analytics = lazy(() => import('./pages/Analytics').then((m) => ({ default: m.Analytics })));
+const SetupWizard = lazy(() => import('./pages/SetupWizard').then((m) => ({ default: m.SetupWizard })));
 
 type TabKey = 'dashboard' | 'schedule' | 'analytics' | 'setup';
 
@@ -26,6 +28,9 @@ export function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [heroClockVisible, setHeroClockVisible] = useState(true);
+  const clock = useBeijingClock(snapshot?.timestamp);
+  const showTopClock = Boolean(snapshot) && (tab !== 'dashboard' || !heroClockVisible);
 
   const loadInitial = useCallback(async () => {
     try {
@@ -207,10 +212,10 @@ export function App() {
               <h1 className="truncate text-sm font-bold tracking-wide text-white sm:text-base">
                 威能智能供暖 <span className="hidden font-normal text-amber-400 sm:inline">SmartHeat</span>
                 <span className="ml-1.5 rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
-                  V2.0.10
+                  V3.0.0
                 </span>
               </h1>
-              <div className="flex items-center gap-2 text-[11px] text-slate-400">
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
                 {snapshot?.connection_ok ? (
                   <span className="inline-flex items-center gap-1 truncate text-emerald-400">
                     <Wifi className="h-3 w-3 shrink-0" />
@@ -222,6 +227,15 @@ export function App() {
                     {snapshot?.connection_message || '连接异常'}
                   </span>
                 )}
+                <span
+                  aria-hidden={!showTopClock}
+                  className={`inline-flex items-center gap-1 tabular-nums transition-all duration-200 ${
+                    showTopClock ? 'opacity-100 translate-y-0' : 'pointer-events-none opacity-0 -translate-y-0.5'
+                  }`}
+                >
+                  <span className="text-slate-600">·</span>
+                  <span className={clock.isStale ? 'text-amber-300' : 'text-slate-300'}>{clock.label}</span>
+                </span>
               </div>
             </div>
           </div>
@@ -294,7 +308,13 @@ export function App() {
             正在加载威能供暖引擎状态...
           </div>
         ) : (
-          <>
+          <Suspense
+            fallback={
+              <div className="flex h-48 items-center justify-center text-xs text-slate-400">
+                正在按需加载页面模块...
+              </div>
+            }
+          >
             {tab === 'dashboard' && (
               <Dashboard
                 snapshot={snapshot}
@@ -303,6 +323,7 @@ export function App() {
                 onControlDHW={handleControlDHW}
                 onComingHome={handleComingHome}
                 onCancelBoost={handleCancelBoost}
+                onHeroClockVisibilityChange={setHeroClockVisible}
                 busy={busy}
               />
             )}
@@ -332,7 +353,7 @@ export function App() {
               />
             )}
             {tab === 'setup' && <SetupWizard config={config} snapshot={snapshot} onRefresh={loadInitial} />}
-          </>
+          </Suspense>
         )}
       </main>
 
