@@ -36,7 +36,7 @@ def test_version_consistency_across_all_files():
     repo_root = Path(__file__).resolve().parents[3]
     addon_root = repo_root / "vaillant_smart_heat"
 
-    assert APP_VERSION == "3.0.2"
+    assert APP_VERSION == "3.0.3"
 
     config_text = (addon_root / "config.yaml").read_text(encoding="utf-8")
     assert f'version: "{APP_VERSION}"' in config_text
@@ -608,5 +608,83 @@ def test_discovery_illuminance_candidates_and_shift_window_homekit_sync(tmp_path
     loop = asyncio.new_event_loop()
     try:
         loop.run_until_complete(run_cases())
+    finally:
+        loop.close()
+
+
+def test_update_entities_prunes_deleted_room_weights_and_clears_rebound_fusion_cache(tmp_path, monkeypatch):
+    """V3.0.3: adding 0-weight room keeps schedule weights; rebinding clears room cache; deleting prunes schedule weights."""
+    db = Database(db_path=tmp_path / "room_mgmt.db")
+    cfg = db.load_config()
+    cfg.ha.connection_mode = "demo"
+    cfg.entities.rooms = [
+        RoomSensorConfig(id="living", name="客厅", temp_entity="sensor.living_old", default_weight=0.6, enabled=True),
+        RoomSensorConfig(id="bedroom", name="主卧", temp_entity="sensor.bedroom", default_weight=0.4, enabled=True),
+    ]
+    cfg.schedules = [
+        ScheduleBlock(
+            id="all",
+            name="全天",
+            days=[0, 1, 2, 3, 4, 5, 6],
+            start_time="00:00",
+            end_time="23:59",
+            target_temp=20.5,
+            room_weights={"living": 0.6, "bedroom": 0.4},
+        )
+    ]
+    db.save_config(cfg)
+
+    engine = HeatingEngine(db)
+    sensor_vals = {
+        "sensor.living_old": "21.8",
+        "sensor.living_new": "19.5",
+        "sensor.bedroom": "20.4",
+        "sensor.hallway": "18.9",
+    }
+
+    async def fake_states(force_refresh: bool = False):
+        iso_now = datetime.now(timezone.utc).isoformat()
+        return [
+            {"entity_id": eid, "state": val, "attributes": {}, "last_updated": iso_now}
+            for eid, val in sensor_vals.items()
+        ]
+
+    monkeypatch.setattr(engine.ha_client, "get_states", fake_states)
+
+    async def run():
+        await engine.step_once()
+        assert "living" in engine.fusion._room_history
+        assert "bedroom" in engine.fusion._room_history
+
+        # 1) Add 0-weight hallway sensor -> preserves existing 0.6/0.4 schedule weights cleanly
+        ent_add = cfg.entities.model_copy(deep=True)
+        ent_add.rooms.append(
+            RoomSensorConfig(id="hallway", name="玄关", temp_entity="sensor.hallway", default_weight=0.0, enabled=True)
+        )
+        await engine.update_entities(ent_add)
+        assert engine.config.schedules[0].room_weights == {"living": 0.6, "bedroom": 0.4}
+        assert any(r.id == "hallway" and r.temperature == 18.9 for r in engine._latest_snapshot.rooms)
+
+        # 2) Rebind living room sensor from 21.8 -> 19.5 -> cache clears first so new 19.5 reading is NOT flagged open-window
+        ent_rebind = engine.config.entities.model_copy(deep=True)
+        ent_rebind.rooms[0].temp_entity = "sensor.living_new"
+        await engine.update_entities(ent_rebind)
+        living_snap = next(r for r in engine._latest_snapshot.rooms if r.id == "living")
+        assert living_snap.temperature == 19.5
+        assert living_snap.open_window is False
+        assert living_snap.spike_rejected is False
+        assert len(engine.fusion._room_history["living"]) == 1
+
+        # 3) Delete bedroom -> removes 'bedroom' from schedule weights and SensorFusion caches
+        ent_del = engine.config.entities.model_copy(deep=True)
+        ent_del.rooms = [r for r in ent_del.rooms if r.id != "bedroom"]
+        await engine.update_entities(ent_del)
+        assert "bedroom" not in engine.config.schedules[0].room_weights
+        assert "bedroom" not in engine.fusion._room_history
+        assert "bedroom" not in engine.fusion._last_room_temp
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(run())
     finally:
         loop.close()

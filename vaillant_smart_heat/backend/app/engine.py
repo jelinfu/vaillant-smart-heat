@@ -1078,17 +1078,31 @@ class HeatingEngine:
         return self.config
 
     async def update_entities(self, entities: EntityBinding) -> AppConfig:
+        prev_rooms = {r.id: r for r in self.config.entities.rooms}
+        new_rooms = {r.id: r for r in entities.rooms}
+        for rid, old_room in prev_rooms.items():
+            new_room = new_rooms.get(rid)
+            if new_room is None or old_room.temp_entity != new_room.temp_entity:
+                self.fusion.clear_room_cache(rid)
+
         self.config.entities = entities
         enabled_rooms = [r for r in entities.rooms if r.enabled]
         if enabled_rooms:
             enabled_ids = {r.id for r in enabled_rooms}
             total_w = sum(max(0.0, r.default_weight) for r in enabled_rooms)
             for blk in self.config.schedules:
-                if not any(k in enabled_ids for k in blk.room_weights.keys()):
+                blk.room_weights = {k: v for k, v in blk.room_weights.items() if k in new_rooms}
+                if not any(
+                    k in enabled_ids and float(blk.room_weights.get(k, 0.0) or 0.0) > 0.0
+                    for k in blk.room_weights.keys()
+                ):
                     blk.room_weights = {
                         r.id: round((r.default_weight / total_w) if total_w > 0 else (1.0 / len(enabled_rooms)), 2)
                         for r in enabled_rooms
                     }
+        else:
+            for blk in self.config.schedules:
+                blk.room_weights = {k: v for k, v in blk.room_weights.items() if k in new_rooms}
         self.db.save_config(self.config)
         self._weekly_forecast_cache = None
         await self.step_once(force_telemetry=False)

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { AdvancedParamsSection } from '../components/setup/AdvancedParamsSection';
+import { analyzeRoomEntityImpact, RoomSensorsSection } from '../components/setup/RoomSensorsSection';
 import type {
   AppConfig,
   ControllerParams,
@@ -19,7 +20,6 @@ import type {
   DriverModeChoice,
   EntityBinding,
   HAConfig,
-  RoomSensorConfig,
 } from '../types';
 
 interface SetupWizardProps {
@@ -38,6 +38,12 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [onlyEnabledRooms, setOnlyEnabledRooms] = useState(false);
   const [notifyServices, setNotifyServices] = useState<string[]>([]);
+  const [confirmModal, setConfirmModal] = useState<{
+    title: string;
+    bullets: string[];
+    confirmLabel: string;
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
   const prevConfigJsonRef = useRef<string>(JSON.stringify(config));
 
   const showToast = (text: string, ok = true) => setToast({ ok, text });
@@ -56,6 +62,10 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
     api
       .getNotifyServices()
       .then((res) => setNotifyServices(res.services || []))
+      .catch(() => {});
+    api
+      .scanEntities()
+      .then(setScanResult)
       .catch(() => {});
   }, []);
 
@@ -111,11 +121,22 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
 
   const applySuggestedBinding = () => {
     if (!scanResult) return;
-    setEntities(scanResult.suggested_binding);
-    showToast('已自动填入推荐的威能实体与全部小米/Aqara 温湿度计，请核对后点击「保存实体绑定」。', true);
+    setConfirmModal({
+      title: '确认一键覆盖当前全部实体绑定？',
+      bullets: [
+        '此操作会全量替换当前所有的威能锅炉绑定与全部房间名称/权重配置。',
+        '若你只是在现有家庭基础上新增了玄关等个别温度计，建议点「取消」后使用下方绿色提示栏中的「+ 添加（仅观察）」。',
+      ],
+      confirmLabel: '确认全量覆盖',
+      onConfirm: () => {
+        setEntities(scanResult.suggested_binding);
+        setConfirmModal(null);
+        showToast('已填入自动推荐绑定，请核对后点击「保存实体绑定」。', true);
+      },
+    });
   };
 
-  const handleSaveEntities = async () => {
+  const executeSaveEntities = async () => {
     setBusy(true);
     setToast(null);
     try {
@@ -127,6 +148,33 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleSaveEntities = async () => {
+    const enabledRooms = entities.rooms.filter((r) => r.enabled);
+    if (enabledRooms.length === 0) {
+      showToast('保存失败：至少需要保留 1 个启用的房间温度传感器。', false);
+      return;
+    }
+    if (entities.rooms.some((r) => !r.name.trim() || !r.temp_entity.trim())) {
+      showToast('保存失败：请确保所有房间的名称与温度传感器实体 ID 均已填写。', false);
+      return;
+    }
+
+    const warnings = analyzeRoomEntityImpact(config.entities.rooms, entities.rooms, config.schedules);
+    if (warnings.length > 0) {
+      setConfirmModal({
+        title: '以下传感器变更将影响系统运行或历史记录，确认继续？',
+        bullets: warnings,
+        confirmLabel: '确认保存并生效',
+        onConfirm: async () => {
+          setConfirmModal(null);
+          await executeSaveEntities();
+        },
+      });
+      return;
+    }
+    await executeSaveEntities();
   };
 
   const handleSaveParams = async () => {
@@ -141,20 +189,6 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
     } finally {
       setBusy(false);
     }
-  };
-
-  const toggleRoomEnabled = (roomId: string) => {
-    setEntities((prev) => ({
-      ...prev,
-      rooms: prev.rooms.map((r) => (r.id === roomId ? { ...r, enabled: !r.enabled } : r)),
-    }));
-  };
-
-  const updateRoomField = (roomId: string, patch: Partial<RoomSensorConfig>) => {
-    setEntities((prev) => ({
-      ...prev,
-      rooms: prev.rooms.map((r) => (r.id === roomId ? { ...r, ...patch } : r)),
-    }));
   };
 
   const candidateOptions = (list: { entity_id: string; friendly_name: string; state: string }[]) =>
@@ -626,63 +660,14 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           </div>
         </div>
 
-        {/* Rooms Table */}
-        <div className="mt-5">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs font-medium text-slate-300">已绑定的房间传感器（小米 / Aqara）</div>
-            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-400">
-              <input
-                type="checkbox"
-                checked={onlyEnabledRooms}
-                onChange={(e) => setOnlyEnabledRooms(e.target.checked)}
-                className="h-3.5 w-3.5 accent-amber-500"
-              />
-              仅显示已启用房间
-            </label>
-          </div>
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-            {entities.rooms
-              .filter((r) => !onlyEnabledRooms || r.enabled)
-              .map((r) => (
-              <div
-                key={r.id}
-                className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <input
-                    type="checkbox"
-                    checked={r.enabled}
-                    onChange={() => toggleRoomEnabled(r.id)}
-                    className="h-4 w-4 accent-amber-500"
-                  />
-                  <div className="min-w-0">
-                    <input
-                      value={r.name}
-                      onChange={(e) => updateRoomField(r.id, { name: e.target.value })}
-                      className="w-28 rounded bg-transparent font-semibold text-white focus:bg-slate-900 focus:outline-none sm:w-36"
-                    />
-                    <div className="truncate text-[10px] text-slate-500">{r.temp_entity}</div>
-                    {r.humidity_entity && (
-                      <div className="truncate text-[10px] text-sky-400/70">{r.humidity_entity}</div>
-                    )}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-[11px] text-slate-400">默认权重</span>
-                  <input
-                    type="number"
-                    step="0.05"
-                    min="0"
-                    max="1"
-                    value={r.default_weight}
-                    onChange={(e) => updateRoomField(r.id, { default_weight: Number(e.target.value) })}
-                    className="w-16 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-right text-amber-300"
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+        <RoomSensorsSection
+          rooms={entities.rooms}
+          savedRooms={config.entities.rooms}
+          scanResult={scanResult}
+          onlyEnabledRooms={onlyEnabledRooms}
+          onToggleOnlyEnabled={setOnlyEnabledRooms}
+          onChangeRooms={(nextRooms) => setEntities((prev) => ({ ...prev, rooms: nextRooms }))}
+        />
       </div>
 
       <AdvancedParamsSection
@@ -693,6 +678,42 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
         onSave={handleSaveParams}
         onToast={showToast}
       />
+
+      {confirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-3xl border border-amber-500/40 bg-slate-900 p-5 shadow-2xl">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+              <div>
+                <h3 className="text-sm font-semibold text-white">{confirmModal.title}</h3>
+                <ul className="mt-2.5 list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-slate-300">
+                  {confirmModal.bullets.map((item, idx) => (
+                    <li key={idx}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmModal(null)}
+                className="rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs text-slate-200 transition hover:bg-slate-700"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={confirmModal.onConfirm}
+                className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400"
+              >
+                {confirmModal.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

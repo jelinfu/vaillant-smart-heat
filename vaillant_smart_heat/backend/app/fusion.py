@@ -334,6 +334,21 @@ class SensorFusion:
         self._raw_samples: Dict[str, Deque[float]] = {}
         self._spike_confirm: Dict[str, Tuple[int, float]] = {}
 
+    def clear_room_cache(self, room_id: str) -> None:
+        """Clear transient history/offset/despike caches when a room sensor is deleted or rebound."""
+        for store in (
+            self._room_history,
+            self._room_clean_window,
+            self._room_offsets,
+            self._last_room_temp,
+            self._sim_room_temp,
+            self._recovery_streak,
+            self._reentry_blend,
+            self._raw_samples,
+            self._spike_confirm,
+        ):
+            store.pop(room_id, None)
+
     def seed_weighted_history(self, points: List[Tuple[datetime, float]]) -> None:
         """Preload recent weighted room temperatures so restarts preserve slope continuity."""
         for ts, val in sorted(points, key=lambda p: p[0]):
