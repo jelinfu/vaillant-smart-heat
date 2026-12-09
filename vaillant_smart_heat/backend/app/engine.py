@@ -586,7 +586,7 @@ class HeatingEngine:
             best: Optional[Tuple[int, str]] = None
             for eid, st in states_map.items():
                 eid_low = eid.lower()
-                if not eid_low.startswith("sensor.") or "last_update" not in eid_low:
+                if not eid_low.startswith("sensor.") or ("last_cloud_update" not in eid_low and "last_update" not in eid_low):
                     continue
                 raw = str(st.get("state", "")).strip()
                 if not raw or raw.lower() in ("unknown", "unavailable", "none"):
@@ -597,7 +597,7 @@ class HeatingEngine:
                     continue
                 if any(v in eid_low for v in ("vaillant", "familyconnect", "zhi_neng_wang_guan")):
                     prio = 0
-                elif re.fullmatch(r"sensor\.last_update(_\d+)?", eid_low):
+                elif re.fullmatch(r"sensor\.(last_cloud_update|last_update)(_\d+)?", eid_low):
                     prio = 1
                 else:
                     continue

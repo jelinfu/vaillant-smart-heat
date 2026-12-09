@@ -1,5 +1,9 @@
 # 更新日志 · Changelog
 
+## 2.0.10
+
+- **修复 `cloud_last_update` 实体匹配遗漏**：新增对 `vaillant_plus` 真实实体命名 `sensor.*last_cloud_update`（如 `sensor.familyconnect_last_cloud_update`）的兼容解析，同时继续兼容 `last_update` 命名。
+
 ## 2.0.9
 
 - **浴后柔和恢复参数全量可配**：在「设置 → 控制与保护参数」新增 3 项生活热水恢复自定义参数，避免洗碗等日常较长热水误触发，也方便按家庭习惯随时微调：

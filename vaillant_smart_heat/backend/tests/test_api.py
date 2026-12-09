@@ -472,7 +472,7 @@ def test_vaillant_plus_entities_and_cloud_offline_protection(tmp_path, monkeypat
             {"entity_id": "binary_sensor.familyconnect_anti_cycling_lock_s_8", "state": "on", "attributes": {}},
             {"entity_id": "sensor.familyconnect_boiler_status", "state": "防频繁启停锁 (S.8)", "attributes": {}},
             {"entity_id": "sensor.familyconnect_reconnect_count", "state": "3", "attributes": {}},
-            {"entity_id": "sensor.familyconnect_last_update", "state": "2026-12-07T11:36:00+08:00", "attributes": {}},
+            {"entity_id": "sensor.familyconnect_last_cloud_update", "state": "2026-12-07T11:36:00+08:00", "attributes": {}},
             {"entity_id": "sensor.familyconnect_burner_modulation", "state": "0", "attributes": {"unit_of_measurement": "%"}},
             {"entity_id": "sensor.flow_temperature", "state": "31.0", "attributes": {"unit_of_measurement": "°C"}},
             {"entity_id": "sensor.return_flow_temperature", "state": "29.0", "attributes": {"unit_of_measurement": "°C"}},
