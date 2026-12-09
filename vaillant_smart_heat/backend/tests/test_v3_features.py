@@ -36,7 +36,7 @@ def test_version_consistency_across_all_files():
     repo_root = Path(__file__).resolve().parents[3]
     addon_root = repo_root / "vaillant_smart_heat"
 
-    assert APP_VERSION == "3.0.3"
+    assert APP_VERSION == "3.0.4"
 
     config_text = (addon_root / "config.yaml").read_text(encoding="utf-8")
     assert f'version: "{APP_VERSION}"' in config_text
@@ -185,7 +185,7 @@ def test_runtime_state_checkpoint_restores_across_restart_and_respects_ttl(tmp_p
 
 
 def test_guard_hardware_ch_start_count_and_persistent_deficit_relaxation():
-    """Hardware CH_startTimes drives cycles_last_hour; persistent deficit relaxes ±2°C deadband to 1.0°C."""
+    """Software debounced flame transitions drive cycles_last_hour (ignoring coarse x100 CH_startTimes); persistent deficit relaxes ±2°C deadband to 1.0°C."""
     guard = AntiShortCycleGuard()
     params = ControllerParams(
         min_flow_temp=40.0,
@@ -210,41 +210,40 @@ def test_guard_hardware_ch_start_count_and_persistent_deficit_relaxation():
     bd48, cmd48 = make_cmd(48.0)
     st0, send0, _ = guard.evaluate(
         t0, 20.0, 20.5, False, 34.0, bd48, cmd48, params,
-        current_gateway_target=45.0, boiler_burn_status_code=0, ch_start_count=100,
+        current_gateway_target=45.0, boiler_burn_status_code=0, ch_start_count=171,
     )
     assert send0 is True
-    assert st0.cycle_count_source == "hardware"
+    assert st0.cycle_count_source == "software"
     assert st0.cycles_last_hour == 0
     guard.mark_command_sent(t0, 48.0)
 
-    # Software flame flicker while hardware CH_startTimes stays 100 -> hardware counter reports 0
+    # Sustained CH burn (>= 45s) increments cycles_last_hour to 1 even while coarse x100 CH_startTimes stays 171
     st1, send1, _ = guard.evaluate(
         t0 + timedelta(minutes=10), 20.0, 20.5, True, 44.0, bd48, cmd48, params,
-        current_gateway_target=48.0, boiler_burn_status_code=4, ch_start_count=100,
+        current_gateway_target=48.0, boiler_burn_status_code=4, ch_start_count=171,
     )
-    assert st1.cycles_last_hour == 0
-    assert st1.cycle_count_source == "hardware"
+    assert st1.cycles_last_hour == 1
+    assert st1.cycle_count_source == "software"
 
-    # Hardware CH_startTimes increments by 2 -> reports 2
-    # Wait: reset burning to False and advance past 30 min continuous deficit (>= 0.3°C)
+    # Burn stops after 5 min (> 45s, retained) and advance past 30 min continuous deficit (>= 0.3°C)
     st_pre, send_pre, _ = guard.evaluate(
         t0 + timedelta(minutes=15), 20.0, 20.5, False, 35.0, bd48, cmd48, params,
-        current_gateway_target=48.0, boiler_burn_status_code=0, ch_start_count=102,
+        current_gateway_target=48.0, boiler_burn_status_code=0, ch_start_count=171,
     )
-    assert st_pre.cycles_last_hour == 2
+    assert st_pre.cycles_last_hour == 1
     assert st_pre.deficit_relaxed is False
 
     bd492, cmd492 = make_cmd(49.2)  # +1.2°C < 2.0°C -> blocked at 25 min, allowed at 46 min (31 min deficit)
     st_mid, send_mid, _ = guard.evaluate(
         t0 + timedelta(minutes=40), 20.0, 20.5, False, 35.0, bd492, cmd492, params,
-        current_gateway_target=48.0, boiler_burn_status_code=0, ch_start_count=102,
+        current_gateway_target=48.0, boiler_burn_status_code=0, ch_start_count=171,
     )
     assert send_mid is False
     assert st_mid.deficit_relaxed is False
 
     st_rel, send_rel, _ = guard.evaluate(
         t0 + timedelta(minutes=46), 20.0, 20.5, False, 35.0, bd492, cmd492, params,
-        current_gateway_target=48.0, boiler_burn_status_code=0, ch_start_count=102,
+        current_gateway_target=48.0, boiler_burn_status_code=0, ch_start_count=171,
     )
     assert st_rel.deficit_relaxed is True
     assert st_rel.deficit_duration_min >= 30
@@ -255,19 +254,23 @@ def test_guard_hardware_ch_start_count_and_persistent_deficit_relaxation():
     guard._last_burn_ended_at = t0 + timedelta(minutes=45)
     st_s08, send_s08, _ = guard.evaluate(
         t0 + timedelta(minutes=47), 20.0, 20.5, False, 35.0, bd492, cmd492, params,
-        current_gateway_target=48.0, boiler_burn_status_code=8, boiler_in_s08=True, ch_start_count=102,
+        current_gateway_target=48.0, boiler_burn_status_code=8, boiler_in_s08=True, ch_start_count=171,
     )
     assert send_s08 is False
 
-    # Software fallback (< 45s brief blip pruning when ch_start_count is None)
+    # Brief flame blip pruning (< 45s)
     sw_guard = AntiShortCycleGuard()
     t_sw = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
-    sw_guard.evaluate(t_sw, 20.0, 20.5, False, 32.0, bd48, cmd48, params)
-    st_sw_on, _, _ = sw_guard.evaluate(t_sw + timedelta(seconds=30), 20.0, 20.5, True, 44.0, bd48, cmd48, params)
+    sw_guard.evaluate(t_sw, 20.0, 20.5, False, 32.0, bd48, cmd48, params, ch_start_count=171)
+    st_sw_on, _, _ = sw_guard.evaluate(
+        t_sw + timedelta(seconds=30), 20.0, 20.5, True, 44.0, bd48, cmd48, params, ch_start_count=171
+    )
     assert st_sw_on.cycles_last_hour == 1
     assert st_sw_on.cycle_count_source == "software"
     # Turns off 25s later (< 45s brief flame blip) -> pruned back to 0
-    st_sw_blip, _, _ = sw_guard.evaluate(t_sw + timedelta(seconds=55), 20.0, 20.5, False, 34.0, bd48, cmd48, params)
+    st_sw_blip, _, _ = sw_guard.evaluate(
+        t_sw + timedelta(seconds=55), 20.0, 20.5, False, 34.0, bd48, cmd48, params, ch_start_count=171
+    )
     assert st_sw_blip.cycles_last_hour == 0
 
 

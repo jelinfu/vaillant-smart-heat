@@ -260,24 +260,17 @@ class AntiShortCycleGuard:
         if ch_burning and flow_temp is not None and return_temp is not None:
             self._last_burning_delta_t = round(flow_temp - return_temp, 2)
 
-        # Prune ignition counts older than 1h; prefer hardware CH_startTimes counter when available
+        # Prune ignition counts older than 1h.
+        # Note: Vaillant eBUS CH_startTimes (d.82) increments in x100 units (once every 100 starts),
+        # so 1h cycle counting must rely on debounced CH flame transitions (<45s blip pruning + 90s flicker guard).
         one_hour_ago = now - timedelta(hours=1)
         while self._ignition_timestamps and self._ignition_timestamps[0] < one_hour_ago:
             self._ignition_timestamps.popleft()
         while self._hw_ignition_events and self._hw_ignition_events[0][0] < one_hour_ago:
             self._hw_ignition_events.popleft()
 
+        cycles_last_hour = len(self._ignition_timestamps)
         cycle_count_source = "software"
-        if ch_start_count is not None and ch_start_count >= 0:
-            if self._hw_last_start_count is not None:
-                delta = ch_start_count - self._hw_last_start_count
-                if 0 < delta <= 5:
-                    self._hw_ignition_events.append((now, delta))
-            self._hw_last_start_count = ch_start_count
-            cycles_last_hour = sum(cnt for _, cnt in self._hw_ignition_events)
-            cycle_count_source = "hardware"
-        else:
-            cycles_last_hour = len(self._ignition_timestamps)
 
         # Track flow temperature climb rate for mechanical TRV choking detection
         trv_alert = False
