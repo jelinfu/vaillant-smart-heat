@@ -652,9 +652,12 @@ def test_guard_ignores_dhw_ignitions_and_flow_spikes():
         )
         assert st_off.cycles_last_hour == 0
 
-    # A genuine CH ignition counts as exactly 1 cycle
-    st_ch, _, _ = guard.evaluate(
+    # A genuine CH ignition sustained >= 60s counts as exactly 1 cycle
+    guard.evaluate(
         t0 + timedelta(minutes=40), 19.8, 20.8, True, 44.0, bd, cmd, params, dhw_active=False
+    )
+    st_ch, _, _ = guard.evaluate(
+        t0 + timedelta(minutes=41, seconds=5), 19.8, 20.8, True, 46.0, bd, cmd, params, dhw_active=False
     )
     assert st_ch.cycles_last_hour == 1
     assert st_ch.burning is True
@@ -930,31 +933,37 @@ def test_guard_flame_flicker_debounce_and_delta_t_trv_filter():
     }
     t0 = datetime(2026, 12, 7, 0, 10, tzinfo=timezone.utc)
 
-    # 1) Short flicker (< 90s off-gap) and immediate post-DHW handoff (< 90s) do NOT count as new CH cycles
+    # 1) Short flicker (< 180s off-gap) and immediate post-DHW handoff (< 90s) do NOT count as new CH cycles
     g = AntiShortCycleGuard()
     g.evaluate(t0, 19.8, 20.5, False, 32.0, bd, cmd, params, return_temp=30.0)
-    st_c1, _, _ = g.evaluate(t0 + timedelta(minutes=2), 19.8, 20.5, True, 52.0, bd, cmd, params, return_temp=46.0)
+    g.evaluate(t0 + timedelta(minutes=2), 19.8, 20.5, True, 52.0, bd, cmd, params, return_temp=46.0)
+    st_c1, _, _ = g.evaluate(
+        t0 + timedelta(minutes=3, seconds=5), 19.8, 20.5, True, 53.0, bd, cmd, params, return_temp=47.0
+    )
     assert st_c1.cycles_last_hour == 1
 
-    # Flicker off for 30s then back on -> stays at 1
+    # Cloud status flicker off for 2 min (< 180s) then back on -> stays at 1
     g.evaluate(t0 + timedelta(minutes=4), 19.8, 20.5, False, 48.0, bd, cmd, params, return_temp=44.0)
+    g.evaluate(t0 + timedelta(minutes=6), 19.8, 20.5, True, 53.0, bd, cmd, params, return_temp=47.0)
     st_flicker, _, _ = g.evaluate(
-        t0 + timedelta(minutes=4, seconds=30), 19.8, 20.5, True, 53.0, bd, cmd, params, return_temp=47.0
+        t0 + timedelta(minutes=7, seconds=10), 19.8, 20.5, True, 53.5, bd, cmd, params, return_temp=47.5
     )
     assert st_flicker.cycles_last_hour == 1
 
     # DHW runs then hands back within 60s -> stays at 1
-    g.evaluate(t0 + timedelta(minutes=6), 19.8, 20.5, True, 55.0, bd, cmd, params, dhw_active=True, return_temp=45.0)
-    g.evaluate(t0 + timedelta(minutes=7), 19.8, 20.5, False, 45.0, bd, cmd, params, dhw_active=False, return_temp=40.0)
+    g.evaluate(t0 + timedelta(minutes=8), 19.8, 20.5, True, 55.0, bd, cmd, params, dhw_active=True, return_temp=45.0)
+    g.evaluate(t0 + timedelta(minutes=9), 19.8, 20.5, False, 45.0, bd, cmd, params, dhw_active=False, return_temp=40.0)
+    g.evaluate(t0 + timedelta(minutes=10), 19.8, 20.5, True, 52.0, bd, cmd, params, dhw_active=False, return_temp=46.5)
     st_handoff, _, _ = g.evaluate(
-        t0 + timedelta(minutes=7, seconds=60), 19.8, 20.5, True, 52.0, bd, cmd, params, dhw_active=False, return_temp=46.5
+        t0 + timedelta(minutes=11, seconds=10), 19.8, 20.5, True, 53.0, bd, cmd, params, dhw_active=False, return_temp=47.0
     )
     assert st_handoff.cycles_last_hour == 1
 
-    # Sustained off >= 90s then back on -> counts as cycle 2
-    g.evaluate(t0 + timedelta(minutes=9), 19.8, 20.5, False, 38.0, bd, cmd, params, return_temp=36.0)
+    # Sustained off >= 180s then sustained burn >= 60s -> counts as cycle 2
+    g.evaluate(t0 + timedelta(minutes=12), 19.8, 20.5, False, 38.0, bd, cmd, params, return_temp=36.0)
+    g.evaluate(t0 + timedelta(minutes=15, seconds=10), 19.8, 20.5, True, 52.0, bd, cmd, params, return_temp=46.5)
     st_c2, _, _ = g.evaluate(
-        t0 + timedelta(minutes=11), 19.8, 20.5, True, 52.0, bd, cmd, params, return_temp=46.5
+        t0 + timedelta(minutes=16, seconds=20), 19.8, 20.5, True, 53.0, bd, cmd, params, return_temp=47.0
     )
     assert st_c2.cycles_last_hour == 2
 
@@ -964,7 +973,10 @@ def test_guard_flame_flicker_debounce_and_delta_t_trv_filter():
     g_healthy.evaluate(t_b, 19.8, 20.5, False, 32.0, bd, cmd, params, return_temp=31.0)
     for i in range(6):
         t_on = t_b + timedelta(minutes=i * 8 + 1)
-        st_h, _, _ = g_healthy.evaluate(t_on, 19.8, 20.5, True, 54.0, bd, cmd, params, return_temp=48.0)  # dT = 6.0°C
+        g_healthy.evaluate(t_on, 19.8, 20.5, True, 54.0, bd, cmd, params, return_temp=48.0)  # dT = 6.0°C
+        st_h, _, _ = g_healthy.evaluate(
+            t_on + timedelta(minutes=1, seconds=10), 19.8, 20.5, True, 55.0, bd, cmd, params, return_temp=49.0
+        )
         g_healthy.evaluate(t_on + timedelta(minutes=3), 19.8, 20.5, False, 35.0, bd, cmd, params, return_temp=34.0)
     assert st_h.cycles_last_hour == 6
     assert st_h.trv_choking_alert is False
@@ -974,7 +986,10 @@ def test_guard_flame_flicker_debounce_and_delta_t_trv_filter():
     g_choked.evaluate(t_b, 19.8, 20.5, False, 32.0, bd, cmd, params, return_temp=22.0)
     for i in range(6):
         t_on = t_b + timedelta(minutes=i * 8 + 1)
-        st_bad, _, _ = g_choked.evaluate(t_on, 19.8, 20.5, True, 58.0, bd, cmd, params, return_temp=42.0)  # dT = 16.0°C
+        g_choked.evaluate(t_on, 19.8, 20.5, True, 58.0, bd, cmd, params, return_temp=42.0)  # dT = 16.0°C
+        st_bad, _, _ = g_choked.evaluate(
+            t_on + timedelta(minutes=1, seconds=10), 19.8, 20.5, True, 59.0, bd, cmd, params, return_temp=43.0
+        )
         g_choked.evaluate(t_on + timedelta(minutes=3), 19.8, 20.5, False, 35.0, bd, cmd, params, return_temp=25.0)
     assert st_bad.cycles_last_hour == 6
     assert st_bad.trv_choking_alert is True

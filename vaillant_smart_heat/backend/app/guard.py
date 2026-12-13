@@ -19,6 +19,7 @@ class AntiShortCycleGuard:
     def __init__(self) -> None:
         self._last_burning: Optional[bool] = None
         self._state_changed_at: Optional[datetime] = None
+        self._pending_ignition_at: Optional[datetime] = None
         self._ignition_timestamps: Deque[datetime] = deque(maxlen=60)
         self._flow_history: Deque[Tuple[datetime, float]] = deque(maxlen=40)
         self._last_command_at: Optional[datetime] = None
@@ -228,7 +229,9 @@ class AntiShortCycleGuard:
             recovery_window_sec=float(params.dhw_recovery_window_min) * 60.0,
         )
 
-        # Track actual CH boiler flame transitions (exclude DHW domestic hot water ignitions)
+        # Track actual CH boiler flame transitions (exclude DHW domestic hot water ignitions).
+        # Require >=60s sustained burn before committing an ignition, plus >=180s off-gap and
+        # >=240s inter-ignition spacing so cloud status flickers never inflate hourly cycle counts.
         ch_burning = bool(boiler_burning and not dhw_active)
         if self._last_burning is None:
             self._last_burning = ch_burning
@@ -237,25 +240,31 @@ class AntiShortCycleGuard:
             if ch_burning:
                 recent_flicker = (
                     self._last_burn_ended_at is not None
-                    and (now - self._last_burn_ended_at).total_seconds() < 90
+                    and (now - self._last_burn_ended_at).total_seconds() < 180.0
+                )
+                recent_cycle = bool(self._ignition_timestamps) and (
+                    (now - self._ignition_timestamps[-1]).total_seconds() < 240.0
                 )
                 recent_dhw_handoff = (
                     self._last_dhw_ended_at is not None
-                    and (now - self._last_dhw_ended_at).total_seconds() < 90
+                    and (now - self._last_dhw_ended_at).total_seconds() < 90.0
                 )
-                if not recent_flicker and not recent_dhw_handoff:
-                    self._ignition_timestamps.append(now)
+                if not recent_flicker and not recent_cycle and not recent_dhw_handoff:
+                    self._pending_ignition_at = now
+                else:
+                    self._pending_ignition_at = None
             else:
-                if (
-                    self._state_changed_at is not None
-                    and (now - self._state_changed_at).total_seconds() < 45.0
-                    and self._ignition_timestamps
-                    and abs((self._ignition_timestamps[-1] - self._state_changed_at).total_seconds()) <= 1.0
-                ):
-                    self._ignition_timestamps.pop()
+                if self._pending_ignition_at is not None:
+                    if (now - self._pending_ignition_at).total_seconds() >= 60.0:
+                        self._ignition_timestamps.append(self._pending_ignition_at)
+                    self._pending_ignition_at = None
                 self._last_burn_ended_at = now
             self._last_burning = ch_burning
             self._state_changed_at = now
+        elif ch_burning and self._pending_ignition_at is not None:
+            if (now - self._pending_ignition_at).total_seconds() >= 60.0:
+                self._ignition_timestamps.append(self._pending_ignition_at)
+                self._pending_ignition_at = None
 
         if ch_burning and flow_temp is not None and return_temp is not None:
             self._last_burning_delta_t = round(flow_temp - return_temp, 2)

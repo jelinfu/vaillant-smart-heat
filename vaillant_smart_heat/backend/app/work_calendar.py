@@ -325,10 +325,15 @@ def evaluate_commute_eco(
         elif cfg.ics_url.strip() and within_7d == 0:
             warning = "未来 7 天未读到任何排班日程，请检查日历订阅链接是否过期或排班关键词是否正确"
 
-    coming_active = coming_home_until is not None and now_utc < coming_home_until
+    coming_active = (
+        coming_home_until is not None
+        and now_utc < coming_home_until
+        and base_phase not in ("early_coast", "ramp_down")
+    )
     boost_active = (
         arrival_boost_until is not None
         and now_utc < arrival_boost_until
+        and base_phase not in ("early_coast", "ramp_down")
         and (current_temp is None or current_temp < base_target - 0.12)
     )
 

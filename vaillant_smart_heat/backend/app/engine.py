@@ -418,6 +418,16 @@ class HeatingEngine:
 
         if primary_occupied is False or shift_overridden:
             # Away / Eco state (either HomeKit is off or SmartHeat already confirmed missed departure for this shift)
+            short_outing_bright = bool(
+                primary_occupied is False
+                and not shift_overridden
+                and wcal.enabled
+                and wcal.away_mode_scope == "any_away"
+                and active_shift is None
+                and wcal.any_away_require_dark
+                and lux_val is not None
+                and lux_val >= wcal.light_on_lux_threshold
+            )
             if has_aux_sensors:
                 if pres_occ is True and lux_val is not None:
                     if lux_val >= wcal.light_on_lux_threshold:
@@ -444,6 +454,12 @@ class HeatingEngine:
                         if shift_overridden:
                             raw_home_occupied = False
                             bypass_away_debounce = True
+                elif short_outing_bright:
+                    raw_home_occupied = True
+                    lux_state = "short_outing_light_hold"
+                    lux_detail = (
+                        f"短时外出亮灯保持（客厅 {lux_val:.0f} lux ≥ {wcal.light_on_lux_threshold:.0f}），暂不切入离家节能"
+                    )
                 elif shift_overridden:
                     raw_home_occupied = False
                     bypass_away_debounce = True
@@ -456,6 +472,12 @@ class HeatingEngine:
                         if lux_val is not None
                         else "等待人在/光照传感器上报"
                     )
+            elif short_outing_bright:
+                raw_home_occupied = True
+                lux_state = "short_outing_light_hold"
+                lux_detail = (
+                    f"短时外出亮灯保持（客厅 {lux_val:.0f} lux ≥ {wcal.light_on_lux_threshold:.0f}），暂不切入离家节能"
+                )
             elif shift_overridden:
                 raw_home_occupied = False
                 bypass_away_debounce = True
@@ -732,7 +754,11 @@ class HeatingEngine:
                             reason=f"[观察模式未写回] {lux_meta['presence_lux_detail']}",
                         )
 
-            if (
+            if sched_phase in ("early_coast", "ramp_down"):
+                # Nighttime coast / smooth ramp-down strictly overrides arrival boost
+                self._arrival_boost_until = None
+                self._coming_home_until = None
+            elif (
                 wcal.enabled
                 and home_occupied is True
                 and self._prev_home_occupied is False

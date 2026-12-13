@@ -36,7 +36,7 @@ def test_version_consistency_across_all_files():
     repo_root = Path(__file__).resolve().parents[3]
     addon_root = repo_root / "vaillant_smart_heat"
 
-    assert APP_VERSION == "3.0.4"
+    assert APP_VERSION == "3.0.5"
 
     config_text = (addon_root / "config.yaml").read_text(encoding="utf-8")
     assert f'version: "{APP_VERSION}"' in config_text
@@ -102,6 +102,16 @@ def test_work_calendar_legacy_migration_and_multi_entity_or_fusion(tmp_path, mon
     db.save_config(cfg)
 
     engine = HeatingEngine(db)
+    engine._cached_shifts = [
+        ShiftEvent(
+            summary="白班",
+            depart_home_iso=datetime(2026, 12, 9, 7, 0, tzinfo=BEIJING_TZ).isoformat(),
+            start_iso=datetime(2026, 12, 9, 8, 0, tzinfo=BEIJING_TZ).isoformat(),
+            end_iso=datetime(2026, 12, 9, 17, 0, tzinfo=BEIJING_TZ).isoformat(),
+            arrival_home_iso=datetime(2026, 12, 9, 17, 30, tzinfo=BEIJING_TZ).isoformat(),
+        )
+    ]
+    engine._last_calendar_sync = now_holder["dt"]
     p1 = {"val": "home"}
     p2 = {"val": "off"}
 
@@ -217,15 +227,20 @@ def test_guard_hardware_ch_start_count_and_persistent_deficit_relaxation():
     assert st0.cycles_last_hour == 0
     guard.mark_command_sent(t0, 48.0)
 
-    # Sustained CH burn (>= 45s) increments cycles_last_hour to 1 even while coarse x100 CH_startTimes stays 171
-    st1, send1, _ = guard.evaluate(
+    # Sustained CH burn (>= 60s) commits cycles_last_hour=1 even while coarse x100 CH_startTimes stays 171
+    st1_pending, _, _ = guard.evaluate(
         t0 + timedelta(minutes=10), 20.0, 20.5, True, 44.0, bd48, cmd48, params,
+        current_gateway_target=48.0, boiler_burn_status_code=4, ch_start_count=171,
+    )
+    assert st1_pending.cycles_last_hour == 0  # not committed yet before 60s confirmation
+    st1, send1, _ = guard.evaluate(
+        t0 + timedelta(minutes=11, seconds=5), 20.0, 20.5, True, 46.0, bd48, cmd48, params,
         current_gateway_target=48.0, boiler_burn_status_code=4, ch_start_count=171,
     )
     assert st1.cycles_last_hour == 1
     assert st1.cycle_count_source == "software"
 
-    # Burn stops after 5 min (> 45s, retained) and advance past 30 min continuous deficit (>= 0.3°C)
+    # Burn stops after 5 min (> 60s, retained) and advance past 30 min continuous deficit (>= 0.3°C)
     st_pre, send_pre, _ = guard.evaluate(
         t0 + timedelta(minutes=15), 20.0, 20.5, False, 35.0, bd48, cmd48, params,
         current_gateway_target=48.0, boiler_burn_status_code=0, ch_start_count=171,
@@ -258,18 +273,18 @@ def test_guard_hardware_ch_start_count_and_persistent_deficit_relaxation():
     )
     assert send_s08 is False
 
-    # Brief flame blip pruning (< 45s)
+    # Brief flame blip (< 60s) never increments cycles_last_hour even momentarily
     sw_guard = AntiShortCycleGuard()
     t_sw = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
     sw_guard.evaluate(t_sw, 20.0, 20.5, False, 32.0, bd48, cmd48, params, ch_start_count=171)
     st_sw_on, _, _ = sw_guard.evaluate(
         t_sw + timedelta(seconds=30), 20.0, 20.5, True, 44.0, bd48, cmd48, params, ch_start_count=171
     )
-    assert st_sw_on.cycles_last_hour == 1
+    assert st_sw_on.cycles_last_hour == 0
     assert st_sw_on.cycle_count_source == "software"
-    # Turns off 25s later (< 45s brief flame blip) -> pruned back to 0
+    # Turns off 40s later (< 60s brief flame blip) -> stays 0
     st_sw_blip, _, _ = sw_guard.evaluate(
-        t_sw + timedelta(seconds=55), 20.0, 20.5, False, 34.0, bd48, cmd48, params, ch_start_count=171
+        t_sw + timedelta(seconds=70), 20.0, 20.5, False, 34.0, bd48, cmd48, params, ch_start_count=171
     )
     assert st_sw_blip.cycles_last_hour == 0
 
@@ -277,7 +292,7 @@ def test_guard_hardware_ch_start_count_and_persistent_deficit_relaxation():
 def test_learner_decouples_slope_from_intercept_on_uniform_or_narrow_regime(tmp_path):
     """Uniform cold bias in narrow outdoor temperature band adjusts curve_intercept ONLY, preserving curve_slope."""
     db = Database(db_path=tmp_path / "learner_decouple.db")
-    base = datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc)
+    base = datetime.now(timezone.utc) - timedelta(hours=23)
     # 24h steady data in narrow 6.0..7.5°C outdoor band, indoor consistently ~0.4°C below target
     for i in range(288):
         ts = (base + timedelta(minutes=i * 5)).isoformat()
@@ -685,6 +700,126 @@ def test_update_entities_prunes_deleted_room_weights_and_clears_rebound_fusion_c
         assert "bedroom" not in engine.config.schedules[0].room_weights
         assert "bedroom" not in engine.fusion._room_history
         assert "bedroom" not in engine.fusion._last_room_temp
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(run())
+    finally:
+        loop.close()
+
+
+def test_night_coast_overrides_arrival_boost_and_short_outing_light_hold(tmp_path, monkeypatch):
+    """V3.0.5: arrival_boost yields to early_coast/ramp_down; non-shift any_away holds comfort when living room lights are ON."""
+    import app.engine as engine_mod
+
+    now_holder = {"dt": datetime(2026, 12, 12, 15, 0, tzinfo=BEIJING_TZ).astimezone(timezone.utc)}
+
+    class FakeDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            dt = now_holder["dt"]
+            return dt.astimezone(tz) if tz else dt.replace(tzinfo=None)
+
+    monkeypatch.setattr(engine_mod, "datetime", FakeDatetime)
+
+    db = Database(db_path=tmp_path / "v305.db")
+    cfg = db.load_config()
+    cfg.ha.connection_mode = "demo"
+    cfg.ha.control_mode = "active"
+    cfg.schedules = [
+        ScheduleBlock(
+            id="day",
+            name="白天",
+            days=[0, 1, 2, 3, 4, 5, 6],
+            start_time="07:30",
+            end_time="22:30",
+            target_temp=20.5,
+        ),
+        ScheduleBlock(
+            id="night",
+            name="夜间",
+            days=[0, 1, 2, 3, 4, 5, 6],
+            start_time="22:30",
+            end_time="07:30",
+            target_temp=19.8,
+            early_coast_minutes=30,
+            ramp_down_minutes=120,
+        ),
+    ]
+    cfg.work_calendar = WorkCalendarConfig(
+        enabled=True,
+        ics_url="",
+        eco_target_temp=19.9,
+        away_mode_scope="any_away",
+        away_debounce_minutes=0,
+        home_occupancy_entities=["input_boolean.home_occupied"],
+        presence_sensor_entity="binary_sensor.xiaomi_living",
+        illuminance_sensor_entity="sensor.xiaomi_living_lux",
+        light_on_lux_threshold=22.0,
+        light_off_lux_threshold=11.0,
+        any_away_require_dark=True,
+        sync_homekit_occupancy_switch=True,
+    )
+    db.save_config(cfg)
+
+    engine = HeatingEngine(db)
+    engine._cached_shifts = []
+    engine._last_calendar_sync = now_holder["dt"]
+
+    hk = {"val": "off"}
+    pres = {"val": "off"}
+    lux = {"val": "28"}
+    room_t = {"val": "20.0"}
+    service_calls = []
+
+    async def fake_states(force_refresh: bool = False):
+        iso_now = now_holder["dt"].isoformat()
+        climate_eid = engine.config.entities.climate_entity or "climate.vaillant"
+        flow_num_eid = engine.config.entities.flow_temp_number or "number.vaillant_flow_temperature_setpoint"
+        items = [
+            {"entity_id": "input_boolean.home_occupied", "state": hk["val"], "attributes": {}},
+            {"entity_id": "binary_sensor.xiaomi_living", "state": pres["val"], "attributes": {}},
+            {"entity_id": "sensor.xiaomi_living_lux", "state": lux["val"], "attributes": {}},
+            {"entity_id": climate_eid, "state": "heat", "attributes": {"current_temperature": float(room_t["val"]), "temperature": 20.5}},
+            {"entity_id": flow_num_eid, "state": "52.0", "attributes": {"min": 20.0, "max": 75.0, "step": 0.5}},
+        ]
+        for rm in engine.config.entities.rooms:
+            items.append({"entity_id": rm.temp_entity, "state": room_t["val"], "attributes": {}, "last_updated": iso_now})
+        return items
+
+    async def fake_call_service(domain: str, service: str, data: dict):
+        service_calls.append((domain, service, dict(data)))
+        return True
+
+    monkeypatch.setattr(engine.ha_client, "get_states", fake_states)
+    monkeypatch.setattr(engine.ha_client, "call_service", fake_call_service)
+
+    async def run():
+        # 1) Non-shift any_away with HomeKit OFF + living room lights ON (28 lux >= 22) -> short_outing_light_hold, stays normal, NO turn_on
+        s1 = await engine.step_once()
+        assert s1.commute_status.presence_lux_state == "short_outing_light_hold"
+        assert s1.commute_status.state == "normal"
+        assert s1.target_temp == 20.5
+        assert not any(d == "input_boolean" for d, _, _ in service_calls)
+
+        # 2) Lights turn off (9 lux < 22) -> enters eco_active cleanly
+        lux["val"] = "9"
+        now_holder["dt"] = datetime(2026, 12, 12, 21, 50, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+        s2 = await engine.step_once()
+        assert s2.commute_status.state == "eco_active"
+        assert s2.target_temp == 19.9
+
+        # 3) User returns home at 22:06 (inside night early_coast 22:00-22:30!) -> must NOT trigger arrival_boost, stays early_coast (30°C standby)
+        hk["val"] = "on"
+        pres["val"] = "on"
+        lux["val"] = "30"
+        room_t["val"] = "20.0"
+        now_holder["dt"] = datetime(2026, 12, 12, 22, 6, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+        s3 = await engine.step_once()
+        assert s3.schedule_phase == "early_coast"
+        assert s3.commute_status.arrival_boost_active is False
+        assert s3.guard.state == "deadband_hold"
+        assert s3.last_applied_output == 30.0
 
     loop = asyncio.new_event_loop()
     try:

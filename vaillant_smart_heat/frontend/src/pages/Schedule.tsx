@@ -5,7 +5,6 @@ import {
   CartesianGrid,
   ComposedChart,
   Legend,
-  Line,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -58,15 +57,10 @@ function build24hPreview(
   warmupRate: number,
   outdoorHigh: number,
   outdoorLow: number,
-  heatGain: number,
-  lossU: number,
-  params?: ControllerParams
 ) {
   if (!schedules.length) return [];
-  const baseRows: { time: string; target: number; phase: string; outT: number }[] = [];
-  const outMid = (outdoorHigh + outdoorLow) / 2;
-  const outAmp = Math.max(0, (outdoorHigh - outdoorLow) / 2);
-  const outdoor = outMid;
+  const baseRows: { time: string; target: number; phase: string }[] = [];
+  const outdoor = (outdoorHigh + outdoorLow) / 2;
   const coldFactor = Math.max(0.85, Math.min(1.45, 1.0 + Math.max(0, (10.0 - outdoor) * 0.025)));
   const effRate = Math.max(0.35, warmupRate / coldFactor);
 
@@ -135,43 +129,10 @@ function build24hPreview(
 
     const hh = String(Math.floor(m / 60)).padStart(2, '0');
     const mm = String(m % 60).padStart(2, '0');
-    const hour = m / 60;
-    const outT = outMid + outAmp * Math.sin(((hour - 9) * Math.PI) / 12);
-    baseRows.push({ time: `${hh}:${mm}`, target, phase, outT: Number(outT.toFixed(1)) });
+    baseRows.push({ time: `${hh}:${mm}`, target, phase });
   }
 
-  // 2-pass closed-loop RC digital twin simulation (dt = 0.25h per 15-min slot)
-  const hyst = params?.hysteresis_c ?? 0.3;
-  const kp = params?.kp ?? 3.2;
-  const slope = params?.curve_slope ?? 1.15;
-  const intercept = params?.curve_intercept ?? 24.0;
-  const minFlow = params?.min_flow_temp ?? 36.0;
-  const maxFlow = params?.max_flow_temp ?? 65.0;
-  const g = Math.max(0.015, Math.min(0.12, heatGain || 0.042));
-  const u = Math.max(0.008, Math.min(0.08, lossU || 0.028));
-
-  let tSim = baseRows[0]?.target ?? 20.0;
-  let hold = false;
-  const simTemps: number[] = new Array(baseRows.length).fill(tSim);
-
-  for (let pass = 0; pass < 2; pass += 1) {
-    for (let i = 0; i < baseRows.length; i += 1) {
-      const row = baseRows[i];
-      if (tSim >= row.target + hyst) hold = true;
-      else if (tSim <= row.target - Math.min(0.15, hyst)) hold = false;
-
-      if (pass === 1) {
-        simTemps[i] = Number(tSim.toFixed(2));
-      }
-      const err = row.target - tSim;
-      const ff = intercept + slope * Math.max(0, row.target - row.outT) * 1.45;
-      const flow = hold ? row.outT : Math.max(minFlow, Math.min(maxFlow, ff + kp * err));
-      const dT = (hold ? 0 : g * Math.max(0, flow - tSim)) - u * Math.max(0, tSim - row.outT);
-      tSim = tSim + dT * 0.25;
-    }
-  }
-
-  return baseRows.map((row, i) => ({ ...row, simTemp: simTemps[i] }));
+  return baseRows;
 }
 
 function computeRoomShares(blk: ScheduleBlock, activeRooms: RoomSensorConfig[]): Record<string, number> {
@@ -218,6 +179,7 @@ const DEFAULT_WORK_CALENDAR: WorkCalendarConfig = {
   shift_departure_coast_enabled: true,
   shift_away_check_before_min: 30,
   sync_homekit_occupancy_switch: true,
+  any_away_require_dark: true,
   arrival_boost_minutes: 20,
   arrival_boost_delta_c: 4.0,
 };
@@ -227,8 +189,6 @@ export const Schedule: React.FC<ScheduleProps> = ({
   rooms,
   warmupRate = 1.2,
   outdoorTemp,
-  params,
-  thermalModel,
   gasBillingSummary,
   workCalendar,
   commuteStatus,
@@ -289,17 +249,8 @@ export const Schedule: React.FC<ScheduleProps> = ({
   const isDirty = useMemo(() => JSON.stringify(items) !== lastServerJsonRef.current, [items]);
   const calDirty = useMemo(() => JSON.stringify(calCfg) !== lastServerCalRef.current, [calCfg]);
   const previewData = useMemo(
-    () =>
-      build24hPreview(
-        items,
-        warmupRate,
-        outHigh,
-        outLow,
-        thermalModel?.heat_gain ?? 0.042,
-        thermalModel?.loss_u ?? 0.028,
-        params
-      ),
-    [items, warmupRate, outHigh, outLow, thermalModel?.heat_gain, thermalModel?.loss_u, params]
+    () => build24hPreview(items, warmupRate, outHigh, outLow),
+    [items, warmupRate, outHigh, outLow]
   );
 
   const estTomorrowGas = useMemo(() => {
@@ -461,12 +412,12 @@ export const Schedule: React.FC<ScheduleProps> = ({
         </div>
       )}
 
-      {/* 24h Digital Twin Target & Simulated Indoor Curve */}
+      {/* 24h Target Schedule Preview Curve */}
       {previewData.length > 0 && (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-slate-200">
-              24小时数字孪生推演 · 目标曲线与预计真实室温（明日预报 {Math.round(outLow)}~{Math.round(outHigh)}°C）
+              24小时目标室温排程曲线（明日预报 {Math.round(outLow)}~{Math.round(outHigh)}°C）
             </span>
             <div className="flex flex-wrap items-center gap-2">
               {estTomorrowGas && (
@@ -474,7 +425,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                   按当前排程明日预计采暖 ≈ {estTomorrowGas.m3.toFixed(1)} m³（≈ ¥{estTomorrowGas.yuan}）
                 </span>
               )}
-              <span className="text-slate-400">修改下方时段实时重算模拟室温与用气</span>
+              <span className="text-slate-400">修改下方时段实时预览目标斜坡与明日预计用气</span>
             </div>
           </div>
           <div className="h-48 w-full sm:h-52">
@@ -505,15 +456,6 @@ export const Schedule: React.FC<ScheduleProps> = ({
                   stroke="#fbbf24"
                   strokeWidth={2}
                   fill="url(#targetSlopeFill)"
-                />
-                <Line
-                  type="monotone"
-                  dataKey="simTemp"
-                  name="预计真实室温"
-                  stroke="#38bdf8"
-                  strokeDasharray="5 4"
-                  strokeWidth={2}
-                  dot={false}
                 />
               </ComposedChart>
             </ResponsiveContainer>

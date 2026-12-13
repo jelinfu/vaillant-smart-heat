@@ -110,6 +110,7 @@ export interface WorkCalendarConfig {
   shift_departure_coast_enabled?: boolean;
   shift_away_check_before_min?: number;
   sync_homekit_occupancy_switch?: boolean;
+  any_away_require_dark?: boolean;
   arrival_boost_minutes: number;
   arrival_boost_delta_c: number;
 }
@@ -136,6 +137,7 @@ export interface CommuteEcoStatus {
     | 'departure_coasting'
     | 'shift_checked_home'
     | 'shift_missed_away_synced'
+    | 'short_outing_light_hold'
     | 'confirmed_human'
     | 'pet_filtered'
     | 'sensor_idle';

@@ -133,6 +133,7 @@ class WorkCalendarConfig(BaseModel):
     shift_departure_coast_enabled: bool = True
     shift_away_check_before_min: int = Field(default=30, ge=0, le=120)
     sync_homekit_occupancy_switch: bool = True
+    any_away_require_dark: bool = True
     arrival_boost_minutes: int = Field(default=20, ge=5, le=60)
     arrival_boost_delta_c: float = Field(default=4.0, ge=1.0, le=10.0)
 
@@ -195,6 +196,7 @@ class CommuteEcoStatus(BaseModel):
         "departure_coasting",
         "shift_checked_home",
         "shift_missed_away_synced",
+        "short_outing_light_hold",
         "confirmed_human",
         "pet_filtered",
         "sensor_idle",

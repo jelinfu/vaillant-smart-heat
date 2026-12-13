@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import type {
   DiscoveredEntities,
   DiscoveredRoomCandidate,
@@ -205,6 +205,17 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
     if (editingRoomId === roomId) setEditingRoomId(null);
   };
 
+  const moveRoom = (roomId: string, delta: -1 | 1) => {
+    const idx = rooms.findIndex((r) => r.id === roomId);
+    if (idx < 0) return;
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= rooms.length) return;
+    const next = [...rooms];
+    const [moved] = next.splice(idx, 1);
+    next.splice(targetIdx, 0, moved);
+    onChangeRooms(next);
+  };
+
   const tempOptions = scanResult?.room_temp_sensors ?? [];
   const humOptions = scanResult?.room_humidity_sensors ?? [];
   const deletedRooms = savedRooms.filter((prev) => !rooms.some((r) => r.id === prev.id));
@@ -217,7 +228,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
             已绑定的房间传感器（支持自动发现新增、编辑所属房间/实体与删除）
           </div>
           <div className="text-[11px] text-slate-500">
-            修改房间名称不影响历史曲线；添加权重为 0 的新传感器可先仅观察温度读数，不扰动当前控温。
+            修改房间名称或点击 ↑↓ 调整显示排序不影响历史曲线与控温；添加权重为 0 的新传感器可先仅观察温度读数。
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -475,8 +486,8 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <span className="text-[11px] text-slate-400">默认权重</span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <span className="text-[11px] text-slate-400">权重</span>
                     <input
                       type="number"
                       step="0.05"
@@ -484,8 +495,26 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                       max="1"
                       value={r.default_weight}
                       onChange={(e) => updateRoomField(r.id, { default_weight: Number(e.target.value) })}
-                      className="w-16 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-right text-amber-300"
+                      className="w-14 rounded-lg border border-slate-700 bg-slate-900 px-1.5 py-1 text-right text-amber-300"
                     />
+                    <button
+                      type="button"
+                      disabled={rooms.findIndex((item) => item.id === r.id) <= 0}
+                      onClick={() => moveRoom(r.id, -1)}
+                      title="上移（提高首页显示优先级）"
+                      className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={rooms.findIndex((item) => item.id === r.id) >= rooms.length - 1}
+                      onClick={() => moveRoom(r.id, 1)}
+                      title="下移（降低首页显示优先级）"
+                      className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => setEditingRoomId(isEditing ? null : r.id)}

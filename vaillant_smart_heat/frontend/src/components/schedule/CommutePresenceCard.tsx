@@ -281,7 +281,8 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
               <span
                 className={`rounded-md border px-2 py-0.5 text-[10px] ${
                   commuteStatus.presence_lux_state === 'confirmed_human' ||
-                  commuteStatus.presence_lux_state === 'shift_checked_home'
+                  commuteStatus.presence_lux_state === 'shift_checked_home' ||
+                  commuteStatus.presence_lux_state === 'short_outing_light_hold'
                     ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
                     : commuteStatus.presence_lux_state === 'pet_filtered' ||
                       commuteStatus.presence_lux_state === 'departure_coasting'
@@ -440,6 +441,17 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
                   className="h-3.5 w-3.5 accent-amber-500"
                 />
                 <span>核验异常或归家开灯时自动同步 HomeKit「家中有人」开关</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={calCfg.any_away_require_dark ?? true}
+                  onChange={(e) =>
+                    onChange({ ...calCfg, any_away_require_dark: e.target.checked })
+                  }
+                  className="h-3.5 w-3.5 accent-amber-500"
+                />
+                <span>非排班全员离家时，若客厅亮灯则视为短时外出暂不节能</span>
               </label>
             </div>
           </div>
