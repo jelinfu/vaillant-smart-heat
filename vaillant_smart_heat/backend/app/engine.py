@@ -13,7 +13,13 @@ from .boiler_parser import parse_boiler_status
 from .controller import DualLoopController
 from .database import BEIJING_TZ, Database
 from .discovery import _miot_device_key, scan_entities
-from .fusion import SensorFusion, resolve_coast_floor_temp, resolve_schedule_with_ramps
+from .fusion import (
+    SensorFusion,
+    is_night_schedule_block,
+    resolve_coast_floor_temp,
+    resolve_next_bedtime_coast_start,
+    resolve_schedule_with_ramps,
+)
 from .gas_ledger import BeijingGasLedgerService, _safe_float
 from .guard import AntiShortCycleGuard
 from .ha_client import HAClient, is_supervisor_env
@@ -48,6 +54,7 @@ from .work_calendar import (
     evaluate_commute_eco,
     fetch_ics_text,
     find_active_shift,
+    has_early_departure_shift,
     parse_ics_shifts,
     parse_iso_utc,
     parse_occupancy_state,
@@ -659,6 +666,19 @@ class HeatingEngine:
                     (states_map[self.config.entities.weather_entity].get("attributes") or {}).get("temperature")
                 )
 
+            wcal = self.config.work_calendar
+            if wcal.enabled and (wcal.ics_url.strip() or self.config.ha.connection_mode == "demo"):
+                if self._last_calendar_sync is None or (now_utc - self._last_calendar_sync) >= timedelta(minutes=30):
+                    await self._sync_work_calendar_internal(now_utc)
+
+            early_shift_today = bool(
+                wcal.enabled
+                and not self.config.override.active
+                and now_local.hour < 10
+                and has_early_departure_shift(now_utc, self._cached_shifts, wcal.leave_early_minutes)
+            )
+            preheat_cap = 20.1 if early_shift_today else None
+
             prev_weighted = self._latest_snapshot.weighted_temp if self._latest_snapshot else None
             sched_name, target_temp, sched_weights, new_override, sched_phase, sched_detail = resolve_schedule_with_ramps(
                 now_local,
@@ -667,11 +687,21 @@ class HeatingEngine:
                 current_temp=prev_weighted,
                 outdoor_temp=outdoor_temp,
                 params=self.config.params,
+                preheat_target_cap=preheat_cap,
             )
             coast_floor = resolve_coast_floor_temp(
                 now_local,
                 self.config.schedules,
                 self.config.override,
+            )
+            night_sched_active = is_night_schedule_block(
+                now_local,
+                self.config.schedules,
+                self.config.override,
+            )
+            bedtime_coast_local = resolve_next_bedtime_coast_start(now_local, self.config.schedules)
+            bedtime_coast_utc = (
+                bedtime_coast_local.astimezone(timezone.utc) if bedtime_coast_local is not None else None
             )
             if new_override.active != self.config.override.active:
                 self.config.override = new_override
@@ -681,11 +711,6 @@ class HeatingEngine:
             if self._was_gateway_offline and not boiler.gateway_offline:
                 self.guard.reset_command_cooldown()
             self._was_gateway_offline = boiler.gateway_offline
-
-            wcal = self.config.work_calendar
-            if wcal.enabled and (wcal.ics_url.strip() or self.config.ha.connection_mode == "demo"):
-                if self._last_calendar_sync is None or (now_utc - self._last_calendar_sync) >= timedelta(minutes=30):
-                    await self._sync_work_calendar_internal(now_utc)
 
             weighted_temp, slope_c_per_h, rooms = self.fusion.compute(
                 now_utc,
@@ -788,6 +813,7 @@ class HeatingEngine:
                 last_sync_at=self._last_calendar_sync.astimezone(BEIJING_TZ).isoformat() if self._last_calendar_sync else None,
                 sync_error=self._calendar_sync_error,
                 override_active=self.config.override.active,
+                bedtime_coast_start_utc=bedtime_coast_utc,
             )
             commute_status.occupancy_entities = list(wcal.home_occupancy_entities or [])
             commute_status.occupied_entities = occupied_entities
@@ -830,6 +856,17 @@ class HeatingEngine:
                 recovery_window_sec=float(self.config.params.dhw_recovery_window_min) * 60.0,
             )
             post_dhw_recovery = self.guard.is_post_dhw_recovery(now_utc)
+            sensor_lag_min = self.fusion.get_weighted_sensor_lag_minutes(now_utc, rooms)
+            recent_burn_min = self.guard.get_recent_burn_minutes(now_utc, window_minutes=35)
+            lag_freeze_integral = bool(
+                not (commute_status.arrival_boost_active or commute_status.coming_home_active)
+                and sched_phase not in ("early_coast", "ramp_down")
+                and sensor_lag_min >= 12.0
+                and recent_burn_min >= 4.0
+                and weighted_temp is not None
+                and weighted_temp >= target_temp - 0.35
+                and weighted_temp < target_temp
+            )
 
             breakdown, command_spec = self.controller.compute(
                 weighted_temp=weighted_temp,
@@ -842,7 +879,12 @@ class HeatingEngine:
                 boiler=boiler,
                 climate_attrs=climate_attrs,
                 dt_seconds=dt_seconds,
-                allow_integral=(not self.guard.in_deadband_hold) and (not boiler.dhw_active) and (not post_dhw_recovery),
+                allow_integral=(
+                    (not self.guard.in_deadband_hold)
+                    and (not boiler.dhw_active)
+                    and (not post_dhw_recovery)
+                    and (not lag_freeze_integral)
+                ),
                 schedule_phase=sched_phase,
                 post_dhw_recovery=post_dhw_recovery,
             )
@@ -882,6 +924,10 @@ class HeatingEngine:
                 arrival_boost_active=commute_status.arrival_boost_active or commute_status.coming_home_active,
                 return_temp=boiler.return_temp,
                 ch_start_count=boiler.ch_start_count,
+                eco_active=(commute_status.state == "eco_active"),
+                night_schedule_active=(night_sched_active and sched_phase == "steady"),
+                sensor_lag_minutes=sensor_lag_min,
+                dt_seconds=dt_seconds,
             )
             if boiler.gateway_offline:
                 should_send = False

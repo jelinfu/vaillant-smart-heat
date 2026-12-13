@@ -84,7 +84,7 @@ class ControllerParams(BaseModel):
     min_flow_temp: float = Field(default=34.0, ge=25.0, le=55.0)
     standby_flow_temp: float = Field(default=30.0, ge=20.0, le=45.0)
     max_flow_temp: float = Field(default=62.0, ge=40.0, le=80.0)
-    hysteresis_c: float = Field(default=0.3, ge=0.05, le=2.0)
+    hysteresis_c: float = Field(default=0.2, ge=0.05, le=2.0)
     command_min_interval_sec: int = Field(default=300, ge=30, le=1800)
     open_window_drop_c: float = Field(default=1.5, ge=0.4, le=5.0)
     open_window_window_min: int = Field(default=10, ge=3, le=30)
@@ -318,6 +318,8 @@ class GuardStatus(BaseModel):
     post_dhw_recovery_remaining_sec: int = 0
     deficit_relaxed: bool = False
     deficit_duration_min: int = 0
+    sensor_lag_guard_active: bool = False
+    sensor_lag_minutes: int = 0
     trv_choking_alert: bool = False
     trv_alert_message: Optional[str] = None
     reason: str = ""

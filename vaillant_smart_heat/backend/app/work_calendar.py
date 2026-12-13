@@ -273,6 +273,35 @@ def find_active_shift(
     return None
 
 
+def has_early_departure_shift(
+    now_utc: datetime,
+    shifts: List[ShiftEvent],
+    leave_early_minutes: int,
+    cutoff_hhmm: str = "09:30",
+) -> bool:
+    """Return True if today (Beijing date) has a scheduled shift departing at or before cutoff_hhmm."""
+    if not shifts:
+        return False
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
+    now_bj = now_utc.astimezone(BEIJING_TZ)
+    parts = cutoff_hhmm.split(":")
+    cutoff_min = int(parts[0]) * 60 + int(parts[1])
+    for ev in shifts:
+        ev_start = parse_iso_utc(ev.start_iso)
+        ev_depart = (
+            parse_iso_utc(ev.depart_home_iso)
+            if ev.depart_home_iso
+            else (ev_start - timedelta(minutes=max(0, int(leave_early_minutes))))
+        )
+        dep_bj = ev_depart.astimezone(BEIJING_TZ)
+        if dep_bj.date() == now_bj.date():
+            dep_min = dep_bj.hour * 60 + dep_bj.minute
+            if dep_min <= cutoff_min and ev_depart >= now_utc - timedelta(minutes=30):
+                return True
+    return False
+
+
 def evaluate_commute_eco(
     *,
     now_utc: datetime,
@@ -290,6 +319,7 @@ def evaluate_commute_eco(
     last_sync_at: Optional[str],
     sync_error: Optional[str],
     override_active: bool,
+    bedtime_coast_start_utc: Optional[datetime] = None,
 ) -> Tuple[float, SchedulePhase, str, CommuteEcoStatus]:
     """Compute effective target temp & CommuteEcoStatus from Apple Calendar + HomeKit presence."""
     if now_utc.tzinfo is None:
@@ -417,12 +447,16 @@ def evaluate_commute_eco(
         eff_rate = max(0.35, params.estimated_warmup_rate_c_per_h / cold_factor)
         ref_t = current_temp if current_temp is not None else cfg.eco_target_temp
         deficit = max(0.0, base_target - ref_t)
-        req_preheat_min = min(150, max(20, math.ceil((deficit / eff_rate) * 60.0) + 10))
+        req_preheat_min = min(75, max(20, math.ceil((deficit / eff_rate) * 60.0) + 10))
 
         arrival_hhmm = arrival_dt.astimezone(BEIJING_TZ).strftime("%H:%M")
         preheat_start_hhmm = (arrival_dt - timedelta(minutes=req_preheat_min)).astimezone(BEIJING_TZ).strftime("%H:%M")
+        near_bedtime = (
+            bedtime_coast_start_utc is not None
+            and (bedtime_coast_start_utc - arrival_dt).total_seconds() < 3600.0
+        )
 
-        if mins_to_arrival <= req_preheat_min:
+        if mins_to_arrival <= req_preheat_min and not near_bedtime:
             if home_occupied is True:
                 msg = f"📅 排班尾声（{active_shift.summary}）· 家中有人，维持 {base_target:.1f}°C"
                 return (
@@ -456,11 +490,15 @@ def evaluate_commute_eco(
             )
 
         eco_t = round(min(base_target, cfg.eco_target_temp), 1)
-        msg = (
-            f"📅 已出门去上班（{active_shift.summary} · {eco_t:.1f}°C）· 预计 {preheat_start_hhmm} 提前回暖"
-            if outbound_window
-            else f"📅 排班通勤节能（{active_shift.summary} · {eco_t:.1f}°C）· 预计 {preheat_start_hhmm} 提前回暖"
-        )
+        if near_bedtime:
+            msg = (
+                f"📅 排班通勤节能（{active_shift.summary} · {eco_t:.1f}°C）"
+                f"· 预计 {arrival_hhmm} 到家临近睡前降温，暂不提前猛烧预热"
+            )
+        elif outbound_window:
+            msg = f"📅 已出门去上班（{active_shift.summary} · {eco_t:.1f}°C）· 预计 {preheat_start_hhmm} 提前回暖"
+        else:
+            msg = f"📅 排班通勤节能（{active_shift.summary} · {eco_t:.1f}°C）· 预计 {preheat_start_hhmm} 提前回暖"
         return (
             eco_t,
             base_phase,

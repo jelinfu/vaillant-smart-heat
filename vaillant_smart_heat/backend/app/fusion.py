@@ -99,6 +99,7 @@ def resolve_schedule_with_ramps(
     current_temp: Optional[float] = None,
     outdoor_temp: Optional[float] = None,
     params: Optional[ControllerParams] = None,
+    preheat_target_cap: Optional[float] = None,
 ) -> Tuple[str, float, Dict[str, float], ManualOverride, SchedulePhase, str]:
     """Resolve active schedule with Optimal Start preheat, bedtime ramp-down, and early coasting."""
     if override.active and override.expires_at:
@@ -153,32 +154,44 @@ def resolve_schedule_with_ramps(
             and next_blk.max_preheat_minutes > 0
             and mins_to_next <= next_blk.max_preheat_minutes
         ):
-            # Anti-flapping reference deficit: at least block delta, or actual room deficit if colder
-            block_delta = next_blk.target_temp - matched_block.target_temp
-            room_delta = (next_blk.target_temp - current_temp) if current_temp is not None else 0.0
-            ref_deficit = max(block_delta, room_delta)
+            capped_target = next_blk.target_temp
+            is_capped = False
+            if preheat_target_cap is not None and preheat_target_cap < next_blk.target_temp:
+                capped_target = max(matched_block.target_temp, round(float(preheat_target_cap), 1))
+                is_capped = True
+            if capped_target > matched_block.target_temp:
+                # Anti-flapping reference deficit: at least block delta, or actual room deficit if colder
+                block_delta = capped_target - matched_block.target_temp
+                room_delta = (capped_target - current_temp) if current_temp is not None else 0.0
+                ref_deficit = max(block_delta, room_delta)
 
-            warmup_rate = params.estimated_warmup_rate_c_per_h if params else 1.2
-            t_out = outdoor_temp if outdoor_temp is not None else 5.0
-            cold_factor = max(0.85, min(1.45, 1.0 + max(0.0, (10.0 - t_out) * 0.025)))
-            eff_rate = max(0.35, warmup_rate / cold_factor)
-            required_min = min(
-                next_blk.max_preheat_minutes,
-                max(15, int(math.ceil((ref_deficit / eff_rate) * 60.0)) + 10),
-            )
-            if mins_to_next <= required_min:
-                progress = 1.0 - (mins_to_next / float(max(1, required_min)))
-                target_temp = round(
-                    matched_block.target_temp + (next_blk.target_temp - matched_block.target_temp) * progress,
-                    2,
+                warmup_rate = params.estimated_warmup_rate_c_per_h if params else 1.2
+                t_out = outdoor_temp if outdoor_temp is not None else 5.0
+                cold_factor = max(0.85, min(1.45, 1.0 + max(0.0, (10.0 - t_out) * 0.025)))
+                eff_rate = max(0.35, warmup_rate / cold_factor)
+                required_min = min(
+                    next_blk.max_preheat_minutes,
+                    max(15, int(math.ceil((ref_deficit / eff_rate) * 60.0)) + 10),
                 )
-                weights = _blend_weights(matched_block.room_weights, next_blk.room_weights, progress)
-                phase = "preheat"
-                detail = (
-                    f"智能预升温中：预计 {next_blk.start_time} 准时达温 {next_blk.target_temp:.1f}°C"
-                    f"（提前 {required_min} 分钟启动，当前斜坡目标 {target_temp:.1f}°C）"
-                )
-                return sched_name, target_temp, weights, override, phase, detail
+                if mins_to_next <= required_min:
+                    progress = 1.0 - (mins_to_next / float(max(1, required_min)))
+                    target_temp = round(
+                        matched_block.target_temp + (capped_target - matched_block.target_temp) * progress,
+                        2,
+                    )
+                    weights = _blend_weights(matched_block.room_weights, next_blk.room_weights, progress)
+                    phase = "preheat"
+                    if is_capped:
+                        detail = (
+                            f"早班日温和预升温中：预计 {next_blk.start_time} 达温 {capped_target:.1f}°C"
+                            f"（提前 {required_min} 分钟启动，当前斜坡目标 {target_temp:.1f}°C）"
+                        )
+                    else:
+                        detail = (
+                            f"智能预升温中：预计 {next_blk.start_time} 准时达温 {capped_target:.1f}°C"
+                            f"（提前 {required_min} 分钟启动，当前斜坡目标 {target_temp:.1f}°C）"
+                        )
+                    return sched_name, target_temp, weights, override, phase, detail
 
         # 2) Early Coasting right before a cooler upcoming block
         if (
@@ -275,6 +288,42 @@ def resolve_coast_floor_temp(
     return None
 
 
+def is_night_schedule_block(
+    now_local: datetime,
+    schedules: List[ScheduleBlock],
+    override: ManualOverride,
+) -> bool:
+    """Return True when the active schedule block is an overnight sleep block (start_time > end_time)."""
+    if override.active or not schedules:
+        return False
+    now_min = now_local.hour * 60 + now_local.minute
+    weekday = now_local.weekday()
+    for blk in schedules:
+        if _block_matches_time(blk, weekday, now_min):
+            return _parse_hhmm(blk.start_time) > _parse_hhmm(blk.end_time)
+    return False
+
+
+def resolve_next_bedtime_coast_start(
+    now_local: datetime,
+    schedules: List[ScheduleBlock],
+) -> Optional[datetime]:
+    """Return the local datetime when today's/next overnight sleep early-coast begins, if configured."""
+    if not schedules:
+        return None
+    for blk in schedules:
+        start_m = _parse_hhmm(blk.start_time)
+        end_m = _parse_hhmm(blk.end_time)
+        if start_m > end_m:
+            coast_m = max(0, start_m - max(0, int(blk.early_coast_minutes)))
+            day_base = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+            candidate = day_base + timedelta(minutes=coast_m)
+            if candidate < now_local - timedelta(hours=4):
+                candidate += timedelta(days=1)
+            return candidate
+    return None
+
+
 def _safe_float(val: Any) -> Optional[float]:
     try:
         if val in (None, "", "unknown", "unavailable"):
@@ -333,6 +382,8 @@ class SensorFusion:
         self._reentry_blend: Dict[str, Tuple[datetime, float]] = {}
         self._raw_samples: Dict[str, Deque[float]] = {}
         self._spike_confirm: Dict[str, Tuple[int, float]] = {}
+        self._last_temp_changed_at: Dict[str, datetime] = {}
+        self._last_observed_raw_temp: Dict[str, float] = {}
 
     def clear_room_cache(self, room_id: str) -> None:
         """Clear transient history/offset/despike caches when a room sensor is deleted or rebound."""
@@ -346,8 +397,31 @@ class SensorFusion:
             self._reentry_blend,
             self._raw_samples,
             self._spike_confirm,
+            self._last_temp_changed_at,
+            self._last_observed_raw_temp,
         ):
             store.pop(room_id, None)
+
+    def get_weighted_sensor_lag_minutes(
+        self,
+        now: datetime,
+        readings: List[RoomReading],
+    ) -> float:
+        """Return effective-weight averaged minutes since each online primary room temperature last changed."""
+        weighted_lag = 0.0
+        total_w = 0.0
+        for rd in readings:
+            if rd.effective_weight <= 0.0 or rd.stale or rd.simulated or rd.open_window:
+                continue
+            changed_at = self._last_temp_changed_at.get(rd.id)
+            if changed_at is None:
+                continue
+            lag_min = max(0.0, (now - changed_at).total_seconds() / 60.0)
+            weighted_lag += lag_min * rd.effective_weight
+            total_w += rd.effective_weight
+        if total_w <= 0.0:
+            return 0.0
+        return round(weighted_lag / total_w, 2)
 
     def seed_weighted_history(self, points: List[Tuple[datetime, float]]) -> None:
         """Preload recent weighted room temperatures so restarts preserve slope continuity."""
@@ -547,6 +621,10 @@ class SensorFusion:
                 continue
             if not is_stale and rd.temperature is not None:
                 val = float(rd.temperature)
+                prev_obs = self._last_observed_raw_temp.get(r.id)
+                if prev_obs is None or abs(val - prev_obs) >= 0.01:
+                    self._last_observed_raw_temp[r.id] = val
+                    self._last_temp_changed_at[r.id] = now
                 if not open_win:
                     self._last_room_temp[r.id] = val
                 self._sim_room_temp.pop(r.id, None)

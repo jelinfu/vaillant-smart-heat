@@ -36,7 +36,7 @@ def test_version_consistency_across_all_files():
     repo_root = Path(__file__).resolve().parents[3]
     addon_root = repo_root / "vaillant_smart_heat"
 
-    assert APP_VERSION == "3.0.5"
+    assert APP_VERSION == "3.0.6"
 
     config_text = (addon_root / "config.yaml").read_text(encoding="utf-8")
     assert f'version: "{APP_VERSION}"' in config_text
@@ -826,3 +826,388 @@ def test_night_coast_overrides_arrival_boost_and_short_outing_light_hold(tmp_pat
         loop.run_until_complete(run())
     finally:
         loop.close()
+
+
+def test_v306_sensor_lag_tracking_and_guard_protection() -> None:
+    """Sensor lag guard freezes upward bumps and conservatively holds standby when primary sensors stop refreshing after recent burning."""
+    fusion = SensorFusion()
+    params = ControllerParams(hysteresis_c=0.2)
+    rooms_cfg = [
+        RoomSensorConfig(id="living", name="客厅", temp_entity="sensor.living_t", default_weight=0.7),
+        RoomSensorConfig(id="bedroom", name="卧室", temp_entity="sensor.bed_t", default_weight=0.3),
+    ]
+    t0 = datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc)
+    states = {
+        "sensor.living_t": {"state": "19.7", "last_updated": t0.isoformat()},
+        "sensor.bed_t": {"state": "19.7", "last_updated": t0.isoformat()},
+    }
+    _, _, r0 = fusion.compute(t0, states, rooms_cfg, {"living": 0.7, "bedroom": 0.3}, params)
+    assert fusion.get_weighted_sensor_lag_minutes(t0, r0) == 0.0
+
+    # 15 minutes later with unchanged readings -> weighted lag reaches 15 min
+    t15 = t0 + timedelta(minutes=15)
+    _, _, r15 = fusion.compute(t15, states, rooms_cfg, {"living": 0.7, "bedroom": 0.3}, params)
+    assert fusion.get_weighted_sensor_lag_minutes(t15, r15) == 15.0
+
+    # Once primary room reading updates by +0.1°C, lag resets cleanly
+    states_upd = {
+        "sensor.living_t": {"state": "19.8", "last_updated": (t15 + timedelta(minutes=1)).isoformat()},
+        "sensor.bed_t": {"state": "19.8", "last_updated": (t15 + timedelta(minutes=1)).isoformat()},
+    }
+    _, _, r16 = fusion.compute(t15 + timedelta(minutes=1), states_upd, rooms_cfg, {"living": 0.7, "bedroom": 0.3}, params)
+    assert fusion.get_weighted_sensor_lag_minutes(t15 + timedelta(minutes=1), r16) == 0.0
+
+    # Guard: accumulate 6 minutes of CH burning in the recent 35-min window
+    guard = AntiShortCycleGuard()
+    bd = ControllerBreakdown(
+        active_driver_mode="flow_temp",
+        desired_flow_temp=58.0,
+        recommended_command_value=58.0,
+        recommended_service="climate.set_temperature",
+        recommended_entity="climate.vaillant",
+    )
+    cmd = {
+        "domain": "climate",
+        "service": "set_temperature",
+        "entity_id": "climate.vaillant",
+        "payload": {"entity_id": "climate.vaillant", "temperature": 58.0},
+        "value": 58.0,
+    }
+    for step in range(12):
+        guard.evaluate(
+            now=t0 + timedelta(seconds=30 * step),
+            weighted_temp=19.7,
+            target_temp=19.8,
+            boiler_burning=True,
+            flow_temp=55.0,
+            breakdown=bd,
+            command_spec=cmd,
+            params=params,
+            dt_seconds=30.0,
+        )
+    assert guard.get_recent_burn_minutes(t15) == 6.0
+
+    # 1) When near target (19.65 vs 19.8) with 15 min sensor lag, upward bump (54 -> 58°C) is suppressed
+    guard.mark_command_sent(t0, 54.0)
+    st_up, send_up, _ = guard.evaluate(
+        now=t15,
+        weighted_temp=19.65,
+        target_temp=19.8,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=54.0,
+        night_schedule_active=True,
+        sensor_lag_minutes=15.0,
+        dt_seconds=30.0,
+    )
+    assert st_up.sensor_lag_guard_active is True
+    assert st_up.sensor_lag_minutes == 15
+    assert send_up is False
+    assert "未刷新" in st_up.reason
+
+    # 2) When 19.82 + est_unreported_rise (0.108) >= 19.8 + 0.10 -> proactively enters 30°C standby
+    st_hold, send_hold, final_hold = guard.evaluate(
+        now=t15 + timedelta(seconds=30),
+        weighted_temp=19.82,
+        target_temp=19.8,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=54.0,
+        night_schedule_active=True,
+        sensor_lag_minutes=15.5,
+        dt_seconds=30.0,
+    )
+    assert st_hold.state == "deadband_hold"
+    assert send_hold is True
+    assert final_hold["value"] == 30.0
+    assert "防过冲" in st_hold.reason
+
+    # 3) Large-deficit cold start (19.0 vs 20.5) must NOT trigger sensor lag guard
+    guard_cold = AntiShortCycleGuard()
+    for step in range(12):
+        guard_cold.evaluate(
+            now=t0 + timedelta(seconds=30 * step),
+            weighted_temp=19.0,
+            target_temp=20.5,
+            boiler_burning=True,
+            flow_temp=58.0,
+            breakdown=bd,
+            command_spec=cmd,
+            params=params,
+            dt_seconds=30.0,
+        )
+    st_cold, _, _ = guard_cold.evaluate(
+        now=t15,
+        weighted_temp=19.0,
+        target_temp=20.5,
+        boiler_burning=False,
+        flow_temp=38.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=54.0,
+        sensor_lag_minutes=20.0,
+        dt_seconds=30.0,
+    )
+    assert st_cold.sensor_lag_guard_active is False
+
+    # 4) Warm-restart checkpoint preserves burn_history
+    saved = guard.export_state()
+    guard2 = AntiShortCycleGuard()
+    guard2.restore_state(saved, t15)
+    assert guard2.get_recent_burn_minutes(t15) == 6.0
+
+
+def test_v306_tiered_deadband_eco_night_and_day() -> None:
+    """Three-tier deadband: eco (+0.05°C & immediate coast at target), night (+0.10°C), day (hysteresis_c default 0.20°C)."""
+    params_legacy = ControllerParams(hysteresis_c=0.3)
+    params_default = ControllerParams()
+    assert params_default.hysteresis_c == 0.2
+
+    now = datetime(2026, 12, 14, 2, 0, tzinfo=timezone.utc)
+    bd = ControllerBreakdown(
+        active_driver_mode="flow_temp",
+        desired_flow_temp=56.0,
+        recommended_command_value=56.0,
+        recommended_service="climate.set_temperature",
+        recommended_entity="climate.vaillant",
+    )
+    cmd = {
+        "domain": "climate",
+        "service": "set_temperature",
+        "entity_id": "climate.vaillant",
+        "payload": {"entity_id": "climate.vaillant", "temperature": 56.0},
+        "value": 56.0,
+    }
+
+    # 1) Eco active: at exactly target (19.90 >= 19.90) while not burning -> immediate 30°C coast
+    g_eco = AntiShortCycleGuard()
+    g_eco.mark_command_sent(now - timedelta(minutes=10), 56.0)
+    st_eco, send_eco, cmd_eco = g_eco.evaluate(
+        now=now,
+        weighted_temp=19.90,
+        target_temp=19.90,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params_legacy,
+        current_gateway_target=56.0,
+        eco_active=True,
+    )
+    assert st_eco.state == "deadband_hold"
+    assert send_eco is True
+    assert cmd_eco["value"] == 30.0
+    assert "离家节能已达标" in st_eco.reason
+
+    # 2) Night schedule: 19.91 >= 19.80 + 0.10 -> enters deadband_hold even when hysteresis_c=0.3
+    g_night = AntiShortCycleGuard()
+    g_night.mark_command_sent(now - timedelta(minutes=10), 58.0)
+    st_n, send_n, cmd_n = g_night.evaluate(
+        now=now,
+        weighted_temp=19.91,
+        target_temp=19.80,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params_legacy,
+        current_gateway_target=58.0,
+        night_schedule_active=True,
+    )
+    assert st_n.state == "deadband_hold"
+    assert send_n is True
+    assert cmd_n["value"] == 30.0
+
+    # 3) Daytime with default hysteresis_c=0.2: 20.70 enters standby, 20.34 wakes up
+    g_day = AntiShortCycleGuard()
+    g_day.mark_command_sent(now - timedelta(minutes=10), 56.0)
+    st_d1, _, cmd_d1 = g_day.evaluate(
+        now=now,
+        weighted_temp=20.70,
+        target_temp=20.50,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params_default,
+        current_gateway_target=56.0,
+    )
+    assert st_d1.state == "deadband_hold"
+    assert cmd_d1["value"] == 30.0
+
+    st_d2, _, _ = g_day.evaluate(
+        now=now + timedelta(minutes=20),
+        weighted_temp=20.34,
+        target_temp=20.50,
+        boiler_burning=False,
+        flow_temp=28.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params_default,
+        current_gateway_target=30.0,
+    )
+    assert st_d2.state == "idle"
+
+
+def test_v306_commute_preheat_cap_near_bedtime_and_early_morning_cap() -> None:
+    """Commute auto-preheat caps at 75 min, skips when arrival is <60 min before bedtime coast, and early-shift mornings cap preheat at 20.1°C."""
+    from app.fusion import is_night_schedule_block, resolve_next_bedtime_coast_start, resolve_schedule_with_ramps
+    from app.models import ManualOverride, ScheduleBlock, ShiftEvent, WorkCalendarConfig
+    from app.work_calendar import evaluate_commute_eco, has_early_departure_shift
+
+    params = ControllerParams(estimated_warmup_rate_c_per_h=0.45)
+    wcal = WorkCalendarConfig(enabled=True, eco_target_temp=19.9, leave_early_minutes=60, commute_minutes=30)
+
+    shift_normal = ShiftEvent(
+        summary="R580",
+        depart_home_iso="2026-12-17T08:45:00+08:00",
+        start_iso="2026-12-17T09:45:00+08:00",
+        end_iso="2026-12-17T18:30:00+08:00",
+        arrival_home_iso="2026-12-17T19:00:00+08:00",
+    )
+    bedtime_coast = datetime(2026, 12, 17, 22, 0, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+
+    now_100m = datetime(2026, 12, 17, 17, 20, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+    t_100, ph_100, _, cs_100 = evaluate_commute_eco(
+        now_utc=now_100m,
+        base_target=20.5,
+        base_phase="steady",
+        base_detail="",
+        current_temp=19.6,
+        outdoor_temp=4.0,
+        params=params,
+        cfg=wcal,
+        shifts=[shift_normal],
+        home_occupied=False,
+        coming_home_until=None,
+        arrival_boost_until=None,
+        last_sync_at=None,
+        sync_error=None,
+        override_active=False,
+        bedtime_coast_start_utc=bedtime_coast,
+    )
+    assert cs_100.state == "eco_active"
+    assert t_100 == 19.9
+    assert ph_100 == "steady"
+
+    now_60m = datetime(2026, 12, 17, 18, 0, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+    t_60, ph_60, _, cs_60 = evaluate_commute_eco(
+        now_utc=now_60m,
+        base_target=20.5,
+        base_phase="steady",
+        base_detail="",
+        current_temp=19.6,
+        outdoor_temp=4.0,
+        params=params,
+        cfg=wcal,
+        shifts=[shift_normal],
+        home_occupied=False,
+        coming_home_until=None,
+        arrival_boost_until=None,
+        last_sync_at=None,
+        sync_error=None,
+        override_active=False,
+        bedtime_coast_start_utc=bedtime_coast,
+    )
+    assert cs_60.state == "preheating_home"
+    assert t_60 == 20.5
+    assert ph_60 == "preheat"
+
+    shift_late = ShiftEvent(
+        summary="R580",
+        depart_home_iso="2026-12-15T11:00:00+08:00",
+        start_iso="2026-12-15T12:00:00+08:00",
+        end_iso="2026-12-15T21:00:00+08:00",
+        arrival_home_iso="2026-12-15T21:30:00+08:00",
+    )
+    bedtime_coast_late = datetime(2026, 12, 15, 22, 0, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+    now_late = datetime(2026, 12, 15, 21, 0, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+    t_late, _, _, cs_late = evaluate_commute_eco(
+        now_utc=now_late,
+        base_target=20.5,
+        base_phase="steady",
+        base_detail="",
+        current_temp=19.6,
+        outdoor_temp=4.0,
+        params=params,
+        cfg=wcal,
+        shifts=[shift_late],
+        home_occupied=False,
+        coming_home_until=None,
+        arrival_boost_until=None,
+        last_sync_at=None,
+        sync_error=None,
+        override_active=False,
+        bedtime_coast_start_utc=bedtime_coast_late,
+    )
+    assert cs_late.state == "eco_active"
+    assert t_late == 19.9
+    assert "临近睡前降温" in cs_late.detail
+
+    now_early_morn = datetime(2026, 12, 17, 6, 45, tzinfo=BEIJING_TZ)
+    assert has_early_departure_shift(now_early_morn.astimezone(timezone.utc), [shift_normal], 60) is True
+    assert has_early_departure_shift(
+        datetime(2026, 12, 15, 6, 45, tzinfo=BEIJING_TZ).astimezone(timezone.utc), [shift_late], 60
+    ) is False
+
+    schedules = [
+        ScheduleBlock(
+            id="daytime_comfort",
+            name="白天",
+            days=[0, 1, 2, 3, 4, 5, 6],
+            start_time="07:30",
+            end_time="22:30",
+            target_temp=20.5,
+            room_weights={"living": 0.85, "bedroom": 0.15},
+            preheat_enabled=True,
+            max_preheat_minutes=120,
+        ),
+        ScheduleBlock(
+            id="night_sleep",
+            name="夜间",
+            days=[0, 1, 2, 3, 4, 5, 6],
+            start_time="22:30",
+            end_time="07:30",
+            target_temp=19.8,
+            room_weights={"living": 0.35, "bedroom": 0.65},
+            preheat_enabled=False,
+            ramp_down_minutes=120,
+            early_coast_minutes=30,
+        ),
+    ]
+    assert is_night_schedule_block(now_early_morn, schedules, ManualOverride()) is True
+    coast_dt = resolve_next_bedtime_coast_start(now_early_morn, schedules)
+    assert coast_dt is not None and coast_dt.hour == 22 and coast_dt.minute == 0
+
+    _, tgt_capped, _, _, ph_capped, detail_capped = resolve_schedule_with_ramps(
+        now_early_morn,
+        schedules,
+        ManualOverride(),
+        current_temp=19.8,
+        outdoor_temp=4.0,
+        params=params,
+        preheat_target_cap=20.1,
+    )
+    assert ph_capped == "preheat"
+    assert tgt_capped <= 20.1
+    assert "早班日温和预升温" in detail_capped
+
+    _, tgt_normal, _, _, ph_normal, _ = resolve_schedule_with_ramps(
+        datetime(2026, 12, 17, 7, 25, tzinfo=BEIJING_TZ),
+        schedules,
+        ManualOverride(),
+        current_temp=19.8,
+        outdoor_temp=4.0,
+        params=params,
+        preheat_target_cap=None,
+    )
+    assert ph_normal == "preheat"
+    assert tgt_normal > 20.3
+

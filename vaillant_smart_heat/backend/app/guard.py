@@ -37,7 +37,16 @@ class AntiShortCycleGuard:
         self._last_burning_delta_t: Optional[float] = None
         self._hw_last_start_count: Optional[int] = None
         self._hw_ignition_events: Deque[Tuple[datetime, int]] = deque(maxlen=120)
+        self._burn_history: Deque[Tuple[datetime, float]] = deque(maxlen=180)
         self._deficit_since: Optional[datetime] = None
+
+    def get_recent_burn_minutes(self, now: datetime, window_minutes: int = 35) -> float:
+        """Return total CH combustion duration (minutes) within the recent rolling window."""
+        cutoff = now - timedelta(minutes=max(1, int(window_minutes)))
+        while self._burn_history and self._burn_history[0][0] < cutoff:
+            self._burn_history.popleft()
+        total_sec = sum(sec for ts, sec in self._burn_history if ts >= cutoff)
+        return round(total_sec / 60.0, 2)
 
     @property
     def in_deadband_hold(self) -> bool:
@@ -71,6 +80,7 @@ class AntiShortCycleGuard:
             "ignition_timestamps": [ts.isoformat() for ts in self._ignition_timestamps],
             "hw_last_start_count": self._hw_last_start_count,
             "hw_ignition_events": [[ts.isoformat(), int(cnt)] for ts, cnt in self._hw_ignition_events],
+            "burn_history": [[ts.isoformat(), round(float(sec), 2)] for ts, sec in self._burn_history],
             "deficit_since": _dt(self._deficit_since),
             "last_burning_delta_t": self._last_burning_delta_t,
         }
@@ -130,6 +140,18 @@ class AntiShortCycleGuard:
                     cnt = 0
                 if dt is not None and dt >= one_hour_ago and cnt > 0:
                     self._hw_ignition_events.append((dt, cnt))
+
+        burn_cutoff = now_utc - timedelta(minutes=35)
+        self._burn_history.clear()
+        for entry in data.get("burn_history") or []:
+            if isinstance(entry, (list, tuple)) and len(entry) == 2:
+                dt = _parse_dt(entry[0])
+                try:
+                    sec = float(entry[1])
+                except (TypeError, ValueError):
+                    sec = 0.0
+                if dt is not None and dt >= burn_cutoff and sec > 0.0:
+                    self._burn_history.append((dt, min(120.0, sec)))
 
         self._deficit_since = _parse_dt(data.get("deficit_since"))
         dt_val = data.get("last_burning_delta_t")
@@ -219,6 +241,10 @@ class AntiShortCycleGuard:
         arrival_boost_active: bool = False,
         return_temp: Optional[float] = None,
         ch_start_count: Optional[int] = None,
+        eco_active: bool = False,
+        night_schedule_active: bool = False,
+        sensor_lag_minutes: float = 0.0,
+        dt_seconds: float = 30.0,
     ) -> Tuple[GuardStatus, bool, Dict[str, Any]]:
         """Decide whether to emit a gateway command and report safety/TRV diagnostics."""
         self.update_dhw_state(
@@ -268,6 +294,9 @@ class AntiShortCycleGuard:
 
         if ch_burning and flow_temp is not None and return_temp is not None:
             self._last_burning_delta_t = round(flow_temp - return_temp, 2)
+        if ch_burning:
+            self._burn_history.append((now, max(0.0, min(120.0, float(dt_seconds)))))
+        recent_burn_min = self.get_recent_burn_minutes(now, window_minutes=35)
 
         # Prune ignition counts older than 1h.
         # Note: Vaillant eBUS CH_startTimes (d.82) increments in x100 units (once every 100 starts),
@@ -329,17 +358,44 @@ class AntiShortCycleGuard:
         # Desired heating demand with stateful hysteresis (unaffected by transient Vaillant S.08 pauses)
         t_in = weighted_temp if weighted_temp is not None else target_temp
         floor_t = coast_floor_temp if coast_floor_temp is not None else target_temp
+        if eco_active:
+            upper_deadband = min(params.hysteresis_c, 0.05)
+        elif night_schedule_active:
+            upper_deadband = min(params.hysteresis_c, 0.10)
+        else:
+            upper_deadband = params.hysteresis_c
+        wake_margin = min(0.15, params.hysteresis_c)
+
+        sensor_lag_guard = bool(
+            not arrival_boost_active
+            and schedule_phase not in ("early_coast", "ramp_down")
+            and sensor_lag_minutes >= 12.0
+            and recent_burn_min >= 4.0
+            and weighted_temp is not None
+            and weighted_temp >= target_temp - 0.35
+        )
+        est_unreported_rise = min(0.22, recent_burn_min * 0.018) if sensor_lag_guard else 0.0
+        lag_triggered_hold = False
+
         if schedule_phase in ("early_coast", "ramp_down"):
             if t_in >= target_temp + 0.1 or (t_in >= floor_t + 0.15 and t_in >= target_temp - 0.5):
                 self._in_deadband_hold = True
             elif t_in <= floor_t - 0.1 or t_in <= target_temp - 0.55:
                 self._in_deadband_hold = False
         else:
-            wake_margin = min(0.15, params.hysteresis_c)
             if arrival_boost_active and t_in < target_temp - 0.1:
                 self._in_deadband_hold = False
-            elif t_in >= target_temp + params.hysteresis_c:
+            elif eco_active and t_in >= target_temp and not ch_burning:
                 self._in_deadband_hold = True
+            elif t_in >= target_temp + upper_deadband:
+                self._in_deadband_hold = True
+            elif (
+                sensor_lag_guard
+                and not ch_burning
+                and (t_in + est_unreported_rise) >= target_temp + upper_deadband
+            ):
+                self._in_deadband_hold = True
+                lag_triggered_hold = True
             elif t_in <= target_temp - wake_margin:
                 self._in_deadband_hold = False
             elif self._last_command_at is None and not self._in_deadband_hold:
@@ -388,6 +444,16 @@ class AntiShortCycleGuard:
                     reason = (
                         f"低温滑行降温中（当前 {t_in:.1f}°C，保底目标 {floor_t:.1f}°C），"
                         f"下发待机水温 {standby_val:.1f}°C 静默省气"
+                    )
+                elif lag_triggered_hold:
+                    reason = (
+                        f"主力温度传感器已 {int(round(sensor_lag_minutes))} 分钟未刷新且近期已供热，"
+                        f"预估余热已达标，提前下发待机水温 {standby_val:.1f}°C 防过冲"
+                    )
+                elif eco_active:
+                    reason = (
+                        f"离家节能已达标（当前 {t_in:.1f}°C / 目标 {target_temp:.1f}°C），"
+                        f"下发待机水温 {standby_val:.1f}°C 静默滑行省气"
                     )
                 else:
                     reason = (
@@ -523,6 +589,19 @@ class AntiShortCycleGuard:
             ):
                 reason = f"室温持续偏低满 {deficit_duration_min} 分钟，已放宽节流微调水温至 {new_val:.1f}°C"
 
+        if (
+            not self._in_deadband_hold
+            and sensor_lag_guard
+            and should_send
+            and new_val > ref_val + 0.01
+        ):
+            throttled = True
+            should_send = False
+            reason = (
+                f"主力温度传感器已 {int(round(sensor_lag_minutes))} 分钟未刷新且近期已供热，"
+                "暂缓上调水温防过冲"
+            )
+
         post_dhw_rem_sec = 0
         if self.is_post_dhw_recovery(now) and self._post_dhw_recovery_until is not None:
             post_dhw_rem_sec = max(0, int((self._post_dhw_recovery_until - now).total_seconds()))
@@ -547,6 +626,8 @@ class AntiShortCycleGuard:
             post_dhw_recovery_remaining_sec=post_dhw_rem_sec,
             deficit_relaxed=deficit_relaxed,
             deficit_duration_min=deficit_duration_min,
+            sensor_lag_guard_active=sensor_lag_guard,
+            sensor_lag_minutes=max(0, int(round(sensor_lag_minutes))),
             trv_choking_alert=trv_alert,
             trv_alert_message=trv_msg,
             reason=reason,
