@@ -7,7 +7,7 @@ import statistics
 from datetime import datetime, timedelta, timezone
 import math
 import re
-from typing import Any, Deque, Dict, List, Literal, Optional, Tuple
+from typing import Any, Deque, Dict, List, Literal, Optional, Set, Tuple
 
 import numpy as np
 
@@ -376,6 +376,7 @@ class SensorFusion:
         self._weighted_history: Deque[Tuple[datetime, float]] = deque(maxlen=120)
         self._slope_weighted_history: Deque[Tuple[datetime, float]] = deque(maxlen=120)
         self._room_offsets: Dict[str, float] = {}
+        self._pair_offsets: Dict[Tuple[str, str], float] = {}
         self._last_room_temp: Dict[str, float] = {}
         self._sim_room_temp: Dict[str, float] = {}
         self._recovery_streak: Dict[str, int] = {}
@@ -384,6 +385,9 @@ class SensorFusion:
         self._spike_confirm: Dict[str, Tuple[int, float]] = {}
         self._last_temp_changed_at: Dict[str, datetime] = {}
         self._last_observed_raw_temp: Dict[str, float] = {}
+        self._last_observed_humidity: Dict[str, float] = {}
+        self._last_activity_at: Dict[str, datetime] = {}
+        self._active_source: Dict[str, str] = {}
 
     def clear_room_cache(self, room_id: str) -> None:
         """Clear transient history/offset/despike caches when a room sensor is deleted or rebound."""
@@ -399,8 +403,13 @@ class SensorFusion:
             self._spike_confirm,
             self._last_temp_changed_at,
             self._last_observed_raw_temp,
+            self._last_observed_humidity,
+            self._last_activity_at,
+            self._active_source,
         ):
             store.pop(room_id, None)
+        for pair_key in [k for k in self._pair_offsets if room_id in k]:
+            self._pair_offsets.pop(pair_key, None)
 
     def get_weighted_sensor_lag_minutes(
         self,
@@ -475,6 +484,55 @@ class SensorFusion:
         peak = max(recent[:-1])
         return (peak - temp) >= params.open_window_drop_c
 
+    def get_primary_cohort_status(
+        self,
+        now: datetime,
+        readings: List[RoomReading],
+    ) -> Tuple[int, bool, bool, List[str]]:
+        """Return (min_silence_min, all_primary_unavail, all_primary_simulated, primary_temp_entities)."""
+        primary = [rd for rd in readings if rd.raw_weight > 0.0]
+        if not primary:
+            return 0, False, False, []
+        entities = [rd.temp_entity for rd in primary if rd.temp_entity]
+        all_unavail = all(rd.stale and rd.active_source in ("simulated", "unavailable") for rd in primary)
+        all_sim = all(rd.simulated for rd in primary)
+        ages: List[float] = []
+        for rd in primary:
+            if rd.active_source == "backup":
+                # Backup sensor is actively providing fresh readings; cohort is not blind
+                return 0, False, False, entities
+            act_ts = self._last_activity_at.get(rd.id) or self._last_temp_changed_at.get(rd.id)
+            if act_ts is not None:
+                ages.append(max(0.0, (now - act_ts).total_seconds() / 60.0))
+        cohort_silence = int(min(ages)) if len(ages) == len(primary) and ages else 0
+        return cohort_silence, all_unavail, all_sim, entities
+
+    def _is_entity_stale(
+        self,
+        now: datetime,
+        state: Optional[Dict[str, Any]],
+        extra_states: Tuple[Optional[Dict[str, Any]], ...],
+        prefix_latest_ts: Dict[str, datetime],
+        entity_id: Optional[str],
+        stale_minutes: int,
+    ) -> Tuple[bool, Optional[datetime]]:
+        if state is None:
+            return True, None
+        ts_candidates: List[datetime] = []
+        for cand_state in (state,) + extra_states:
+            cand_dt = _valid_entity_ts(cand_state)
+            if cand_dt is not None:
+                ts_candidates.append(cand_dt)
+        if entity_id:
+            dev_prefix = _extract_device_prefix(entity_id)
+            if dev_prefix and dev_prefix in prefix_latest_ts:
+                ts_candidates.append(prefix_latest_ts[dev_prefix])
+        if not ts_candidates:
+            return False, None
+        latest_upd = max(ts_candidates)
+        is_stale = (now - latest_upd).total_seconds() > stale_minutes * 60
+        return is_stale, latest_upd
+
     def compute(
         self,
         now: datetime,
@@ -488,11 +546,38 @@ class SensorFusion:
         heat_gain: float = 0.042,
         loss_u: float = 0.028,
         dt_seconds: float = 30.0,
+        frozen_room_ids: Optional[Set[str]] = None,
     ) -> Tuple[Optional[float], float, List[RoomReading]]:
-        """Fuse multi-room sensors with despiking, jump isolation, and offline curve simulation."""
+        """Fuse multi-room sensors with backup failover, pairwise baseline, and bounded RC fallback."""
         readings: List[RoomReading] = []
         valid_candidates: List[Tuple[RoomReading, float]] = []
         raw_items: List[Tuple[RoomSensorConfig, RoomReading, bool, bool, bool]] = []
+        frozen_set = frozen_room_ids or set()
+
+        # Pre-index sibling timestamps once per cycle in O(N) instead of O(R*N)
+        watched_prefixes: Set[str] = set()
+        for r in rooms_cfg:
+            if not r.enabled:
+                continue
+            p1 = _extract_device_prefix(r.temp_entity)
+            if p1:
+                watched_prefixes.add(p1)
+            if r.backup_temp_entity:
+                p2 = _extract_device_prefix(r.backup_temp_entity)
+                if p2:
+                    watched_prefixes.add(p2)
+        prefix_latest_ts: Dict[str, datetime] = {}
+        if watched_prefixes:
+            for eid, sib_state in states_map.items():
+                obj_low = eid.split(".", 1)[-1].lower()
+                for pref in watched_prefixes:
+                    if obj_low.startswith(f"{pref}_"):
+                        sib_dt = _valid_entity_ts(sib_state)
+                        if sib_dt is not None:
+                            prev_dt = prefix_latest_ts.get(pref)
+                            if prev_dt is None or sib_dt > prev_dt:
+                                prefix_latest_ts[pref] = sib_dt
+                        break
 
         for r in rooms_cfg:
             if not r.enabled:
@@ -510,28 +595,82 @@ class SensorFusion:
                 battery_pct = _safe_float(t_attrs.get("battery") if "battery" in t_attrs else t_attrs.get("battery_level"))
             raw_w = float(schedule_weights.get(r.id, r.default_weight))
 
-            is_stale = temp is None
-            if not is_stale and t_state is not None:
-                ts_candidates: List[datetime] = []
-                for cand_state in (t_state, h_state, b_state):
-                    cand_dt = _valid_entity_ts(cand_state)
-                    if cand_dt is not None:
-                        ts_candidates.append(cand_dt)
-                dev_prefix = _extract_device_prefix(r.temp_entity)
-                if dev_prefix:
-                    match_prefix = f"{dev_prefix}_"
-                    for eid, sib_state in states_map.items():
-                        if eid.split(".", 1)[-1].lower().startswith(match_prefix):
-                            sib_dt = _valid_entity_ts(sib_state)
-                            if sib_dt is not None:
-                                ts_candidates.append(sib_dt)
-                if ts_candidates:
-                    latest_upd = max(ts_candidates)
-                    if (now - latest_upd).total_seconds() > params.sensor_stale_minutes * 60:
-                        is_stale = True
+            is_frozen = r.id in frozen_set
+            primary_stale = temp is None or is_frozen
+            latest_upd: Optional[datetime] = None
+            if not primary_stale and t_state is not None:
+                primary_stale, latest_upd = self._is_entity_stale(
+                    now,
+                    t_state,
+                    (h_state, b_state),
+                    prefix_latest_ts,
+                    r.temp_entity,
+                    params.sensor_stale_minutes,
+                )
 
-            # 2-sample reconnect debounce + smooth 3-minute re-entry blend
-            if r.id in self._sim_room_temp:
+            # Track humidity / sibling activity for cohort-silence detection (independent of temp change)
+            if not primary_stale:
+                if hum is not None:
+                    prev_h = self._last_observed_humidity.get(r.id)
+                    if prev_h is None or abs(hum - prev_h) >= 0.1:
+                        self._last_observed_humidity[r.id] = hum
+                        self._last_activity_at[r.id] = now
+                if latest_upd is not None:
+                    prev_act = self._last_activity_at.get(r.id)
+                    if prev_act is None or latest_upd > prev_act:
+                        self._last_activity_at[r.id] = latest_upd
+
+            # Seamless failover to room backup_temp_entity when primary is stale/unavailable/frozen
+            active_source: Literal["primary", "backup", "simulated", "unavailable"] = "primary"
+            is_stale = primary_stale
+            if primary_stale and r.backup_temp_entity:
+                bk_state = states_map.get(r.backup_temp_entity)
+                bk_temp = _safe_float(bk_state.get("state")) if bk_state else None
+                if bk_temp is not None and (bk_temp < 5.0 or bk_temp > 40.0):
+                    bk_temp = None
+                if bk_temp is not None:
+                    bk_stale, bk_upd = self._is_entity_stale(
+                        now,
+                        bk_state,
+                        (),
+                        prefix_latest_ts,
+                        r.backup_temp_entity,
+                        params.sensor_stale_minutes,
+                    )
+                    if not bk_stale:
+                        prev_src = self._active_source.get(r.id, "primary")
+                        if prev_src != "backup":
+                            anchor_t = self._sim_room_temp.pop(r.id, self._last_room_temp.get(r.id))
+                            if anchor_t is not None and abs(bk_temp - anchor_t) >= 0.15:
+                                self._reentry_blend[r.id] = (now, anchor_t)
+                            self._room_history.pop(r.id, None)
+                            self._raw_samples.pop(r.id, None)
+                        temp = bk_temp
+                        is_stale = False
+                        active_source = "backup"
+                        if bk_upd is not None:
+                            latest_upd = bk_upd
+            elif not primary_stale and self._active_source.get(r.id) == "backup":
+                # 2-sample debounce before switching back from backup to primary
+                streak = self._recovery_streak.get(r.id, 0) + 1
+                self._recovery_streak[r.id] = streak
+                if streak < 2 and r.backup_temp_entity:
+                    bk_state = states_map.get(r.backup_temp_entity)
+                    bk_temp = _safe_float(bk_state.get("state")) if bk_state else None
+                    if bk_temp is not None and 5.0 <= bk_temp <= 40.0:
+                        temp = bk_temp
+                        active_source = "backup"
+                else:
+                    self._recovery_streak.pop(r.id, None)
+                    anchor_t = self._last_room_temp.get(r.id)
+                    if anchor_t is not None and temp is not None and abs(temp - anchor_t) >= 0.15:
+                        self._reentry_blend[r.id] = (now, anchor_t)
+                    self._room_history.pop(r.id, None)
+                    self._raw_samples.pop(r.id, None)
+                    active_source = "primary"
+
+            # 2-sample reconnect debounce + smooth 3-minute re-entry blend (from simulated -> online)
+            if active_source == "primary" and r.id in self._sim_room_temp:
                 if not is_stale:
                     streak = self._recovery_streak.get(r.id, 0) + 1
                     self._recovery_streak[r.id] = streak
@@ -585,10 +724,17 @@ class SensorFusion:
             if temp is not None and not is_stale and not spike_rej:
                 open_win = self._detect_open_window(r.id, temp, now, params)
 
+            if not is_stale:
+                self._active_source[r.id] = active_source
+
+            act_ref = self._last_activity_at.get(r.id) or self._last_temp_changed_at.get(r.id) or latest_upd
+            age_min = max(0, int((now - act_ref).total_seconds() // 60)) if act_ref is not None else None
+
             reading = RoomReading(
                 id=r.id,
                 name=r.name,
                 temp_entity=r.temp_entity,
+                backup_temp_entity=r.backup_temp_entity,
                 humidity_entity=r.humidity_entity,
                 temperature=temp if not is_stale else None,
                 humidity=hum,
@@ -599,16 +745,40 @@ class SensorFusion:
                 stale=is_stale,
                 simulated=False,
                 spike_rejected=spike_rej,
+                active_source="unavailable" if is_stale else active_source,
+                frozen=is_frozen and active_source != "backup",
+                last_update_age_min=age_min,
             )
             readings.append(reading)
             raw_items.append((r, reading, is_stale, open_win, spike_rej))
 
-        online_vals = [
-            float(rd.temperature)
-            for _, rd, stale_flag, open_win, spike_flag in raw_items
-            if not stale_flag and not open_win and not spike_flag and rd.temperature is not None
-        ]
-        online_avg = (sum(online_vals) / len(online_vals)) if online_vals else None
+        # Isolate weighted primary rooms from 0-weight observation devices (fresh air / purifier / dehumidifier)
+        has_weighted_rooms = any(rd.raw_weight > 0.0 for _, rd, _, _, _ in raw_items)
+        primary_online_by_id: Dict[str, float] = {}
+        all_online_vals: List[float] = []
+        for _, rd, stale_flag, open_win, spike_flag in raw_items:
+            if not stale_flag and not open_win and not spike_flag and rd.temperature is not None:
+                val_f = float(rd.temperature)
+                all_online_vals.append(val_f)
+                if rd.raw_weight > 0.0 or not has_weighted_rooms:
+                    primary_online_by_id[rd.id] = val_f
+
+        primary_online_vals = list(primary_online_by_id.values())
+        primary_online_avg = (
+            (sum(primary_online_vals) / len(primary_online_vals)) if primary_online_vals else None
+        )
+
+        # Learn pairwise temperature offsets strictly among online primary rooms
+        if len(primary_online_by_id) >= 2:
+            pids = list(primary_online_by_id.keys())
+            for i in range(len(pids)):
+                for j in range(i + 1, len(pids)):
+                    a, b = pids[i], pids[j]
+                    diff_ab = primary_online_by_id[a] - primary_online_by_id[b]
+                    prev_ab = self._pair_offsets.get((a, b))
+                    ema_ab = (0.92 * prev_ab + 0.08 * diff_ab) if prev_ab is not None else diff_ab
+                    self._pair_offsets[(a, b)] = ema_ab
+                    self._pair_offsets[(b, a)] = -ema_ab
 
         dt_h = max(0.001, min(0.25, dt_seconds / 3600.0))
         eff_flow = flow_temp if flow_temp is not None else 40.0
@@ -625,11 +795,17 @@ class SensorFusion:
                 if prev_obs is None or abs(val - prev_obs) >= 0.01:
                     self._last_observed_raw_temp[r.id] = val
                     self._last_temp_changed_at[r.id] = now
+                    self._last_activity_at[r.id] = now
                 if not open_win:
                     self._last_room_temp[r.id] = val
                 self._sim_room_temp.pop(r.id, None)
-                if not open_win and online_avg is not None and len(online_vals) >= 2:
-                    off = val - online_avg
+                if (
+                    not open_win
+                    and (rd.raw_weight > 0.0 or not has_weighted_rooms)
+                    and primary_online_avg is not None
+                    and len(primary_online_vals) >= 2
+                ):
+                    off = val - primary_online_avg
                     if r.id in self._room_offsets:
                         self._room_offsets[r.id] = 0.92 * self._room_offsets[r.id] + 0.08 * off
                     else:
@@ -637,30 +813,53 @@ class SensorFusion:
                 if not open_win and rd.raw_weight > 0:
                     valid_candidates.append((rd, rd.raw_weight))
             else:
-                # Curve-based virtual simulation for offline/stale room sensor
+                # Bounded curve-based virtual simulation for offline/stale/frozen room sensor.
+                # NEVER borrow 0-weight cold/hot observation devices to inflate weighted primary rooms.
+                peer_estimates: List[float] = []
+                if rd.raw_weight > 0.0 or not has_weighted_rooms:
+                    for peer_id, peer_t in primary_online_by_id.items():
+                        if peer_id == r.id:
+                            continue
+                        pair_off = self._pair_offsets.get((r.id, peer_id))
+                        if pair_off is not None:
+                            peer_estimates.append(peer_t + pair_off)
+
                 fallback_base = 20.0
-                if online_avg is not None:
-                    fallback_base = online_avg + self._room_offsets.get(r.id, 0.0)
+                if peer_estimates:
+                    fallback_base = sum(peer_estimates) / len(peer_estimates)
+                elif primary_online_avg is not None and r.id in self._room_offsets:
+                    fallback_base = primary_online_avg + self._room_offsets[r.id]
                 prev_sim = self._sim_room_temp.get(r.id, self._last_room_temp.get(r.id, fallback_base))
                 rc_slope = heat_gain * b_eff * max(0.0, eff_flow - prev_sim) - loss_u * (prev_sim - t_out)
                 rc_slope = max(-2.5, min(2.5, rc_slope))
                 t_rc = max(12.0, min(28.0, prev_sim + rc_slope * dt_h))
 
-                if online_avg is not None:
+                if peer_estimates:
+                    peer_ref = sum(peer_estimates) / len(peer_estimates)
+                    t_sim = 0.6 * peer_ref + 0.4 * t_rc
+                    conf_w = rd.raw_weight * 0.5
+                elif primary_online_avg is not None and (rd.raw_weight > 0.0 or not has_weighted_rooms):
                     if r.id in self._room_offsets:
-                        t_sim = 0.6 * (online_avg + self._room_offsets[r.id]) + 0.4 * t_rc
+                        t_sim = 0.6 * (primary_online_avg + self._room_offsets[r.id]) + 0.4 * t_rc
                     else:
                         t_sim = t_rc
                     conf_w = rd.raw_weight * 0.5
                 else:
+                    # All weighted primary rooms are offline: strictly use RC thermodynamic model
                     t_sim = t_rc
                     conf_w = rd.raw_weight
 
+                # Physical rate clamp: prevent sudden upward phantom jumps (e.g. +0.64°C) on sensor drop
+                max_step_up = 0.25 if boiler_burning else 0.05
+                max_step_down = 0.25
+                t_sim = max(prev_sim - max_step_down, min(prev_sim + max_step_up, t_sim))
                 t_sim = max(12.0, min(28.0, t_sim))
                 self._sim_room_temp[r.id] = t_sim
+                self._active_source[r.id] = "simulated"
                 rd.temperature = round(t_sim, 2)
                 rd.stale = True
                 rd.simulated = True
+                rd.active_source = "simulated"
                 if conf_w > 0:
                     valid_candidates.append((rd, conf_w))
 

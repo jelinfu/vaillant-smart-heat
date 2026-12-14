@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { AdvancedParamsSection } from '../components/setup/AdvancedParamsSection';
+import { ReliabilitySection } from '../components/setup/ReliabilitySection';
 import { analyzeRoomEntityImpact, RoomSensorsSection } from '../components/setup/RoomSensorsSection';
 import type {
   AppConfig,
@@ -20,6 +21,7 @@ import type {
   DriverModeChoice,
   EntityBinding,
   HAConfig,
+  ReliabilityConfig,
 } from '../types';
 
 interface SetupWizardProps {
@@ -47,6 +49,20 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
   const prevConfigJsonRef = useRef<string>(JSON.stringify(config));
 
   const showToast = (text: string, ok = true) => setToast({ ok, text });
+
+  const handleSaveReliability = async (next: ReliabilityConfig) => {
+    setBusy(true);
+    setToast(null);
+    try {
+      await api.saveReliabilityConfig(next);
+      await onRefresh();
+      showToast('高可靠与自愈中心配置已保存并生效');
+    } catch (e: unknown) {
+      showToast(e instanceof Error ? e.message : '保存可靠性配置失败', false);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     const incoming = JSON.stringify(config);
@@ -669,6 +685,30 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           onChangeRooms={(nextRooms) => setEntities((prev) => ({ ...prev, rooms: nextRooms }))}
         />
       </div>
+
+      {snapshot && (
+        <ReliabilitySection
+          config={
+            config.reliability ?? {
+              auto_reload_sensors: true,
+              auto_reload_boiler: true,
+              sensor_freeze_minutes: 45,
+              boiler_offline_reload_minutes: 10,
+              reload_cooldown_minutes: 30,
+              reload_max_per_24h: 3,
+              failsafe_max_flow_temp: 55.0,
+              failsafe_standby_temp: 50.0,
+              command_reconcile_enabled: true,
+              heartbeat_enabled: true,
+            }
+          }
+          snapshot={snapshot}
+          busy={busy}
+          onSave={handleSaveReliability}
+          onToast={(type, text) => showToast(text, type === 'ok')}
+          onRefresh={onRefresh}
+        />
+      )}
 
       <AdvancedParamsSection
         params={params}

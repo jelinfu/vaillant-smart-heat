@@ -75,6 +75,8 @@ class DualLoopController:
         allow_integral: bool = True,
         schedule_phase: str = "steady",
         post_dhw_recovery: bool = False,
+        open_loop_failsafe: bool = False,
+        failsafe_max_flow_temp: float = 55.0,
     ) -> Tuple[ControllerBreakdown, Dict[str, Any]]:
         """Compute desired flow temperature and driver-specific HA service payload."""
         t_out = outdoor_temp if outdoor_temp is not None else 5.0
@@ -89,72 +91,80 @@ class DualLoopController:
         error = target_temp - t_in
         is_coasting = schedule_phase in ("early_coast", "ramp_down")
 
-        # Anti-windup integral update with equilibrium bleed near target
-        dt_h = dt_seconds / 3600.0
-        if is_coasting and self._integral > 0.0:
-            self._integral = 0.0
-        if allow_integral:
-            if error > 1.0 and not is_coasting:
-                # Freeze integral accumulation during large-deficit cold start (handled by boost_term >= 3°C)
-                pass
-            elif error > 0.6 and not is_coasting:
-                # Attenuated integral accumulation for moderate deficits (0.6..1.0°C) where boost_term is still small
-                self._integral += 0.5 * error * dt_h
-            elif self._integral > 0.0 and error <= 0.12 and indoor_slope_c_per_h > 0.05 and not is_coasting:
-                # Room reached target and is still warming: smoothly bleed excess integral
-                bleed = min(self._integral, (0.6 + indoor_slope_c_per_h * 1.5) * dt_h)
-                self._integral -= bleed
-            else:
-                self._integral += error * dt_h
-            self._integral = max(-3.5, min(4.2, self._integral))
-
-        # Large-deficit radiator boost: accelerate warm-up when room is far below target (>0.6°C)
-        boost_term = (
-            min(14.0, (error - 0.6) * 7.5)
-            if (error > 0.6 and not is_coasting and not post_dhw_recovery)
-            else 0.0
-        )
-        p_term = params.kp * error + boost_term
-        i_term = params.ki * self._integral * 6.0
-        # Ignore apparent negative slope during bedtime weight transitions or post-DHW recovery
-        eff_slope = max(0.0, indoor_slope_c_per_h) if (is_coasting or post_dhw_recovery) else indoor_slope_c_per_h
-        # Derivative damping opposes rapid temperature rise when approaching target;
-        # attenuate positive-slope braking during large-deficit warm-up so boiler won't cut out early
-        if eff_slope > 0.0 and error > 0.5:
-            d_scale = max(0.2, 1.0 - ((error - 0.5) / 0.7) * 0.8)
+        if open_loop_failsafe:
+            # Open-loop weather compensation fail-safe: zero indoor PID terms, bounded conservative curve
+            p_term = 0.0
+            i_term = 0.0
+            d_term = 0.0
+            safe_cap = max(params.min_flow_temp, min(params.max_flow_temp, float(failsafe_max_flow_temp)))
+            desired_flow = max(params.min_flow_temp, min(safe_cap, feedforward - 1.5))
         else:
-            d_scale = 1.0
-        d_term = params.kd * eff_slope * d_scale
-        if d_term < 0.0:
-            # Natural cooling (e.g. standby / dead-band coast) must not "charge up" the next ignition:
-            # cap the reverse-D flow boost so the re-start water temperature stays near feedforward.
-            # Cap grows only when the room is genuinely below target (error > 0.5°C) and fades to zero
-            # when the room is still at/above target.
-            gate = max(0.0, min(1.0, (error + 0.1) / 0.4))
-            boost_cap = (1.0 + max(0.0, error - 0.5) * 6.0) * gate
-            d_term = -min(-d_term, boost_cap)
+            # Anti-windup integral update with equilibrium bleed near target
+            dt_h = dt_seconds / 3600.0
+            if is_coasting and self._integral > 0.0:
+                self._integral = 0.0
+            if allow_integral:
+                if error > 1.0 and not is_coasting:
+                    # Freeze integral accumulation during large-deficit cold start (handled by boost_term >= 3°C)
+                    pass
+                elif error > 0.6 and not is_coasting:
+                    # Attenuated integral accumulation for moderate deficits (0.6..1.0°C) where boost_term is still small
+                    self._integral += 0.5 * error * dt_h
+                elif self._integral > 0.0 and error <= 0.12 and indoor_slope_c_per_h > 0.05 and not is_coasting:
+                    # Room reached target and is still warming: smoothly bleed excess integral
+                    bleed = min(self._integral, (0.6 + indoor_slope_c_per_h * 1.5) * dt_h)
+                    self._integral -= bleed
+                else:
+                    self._integral += error * dt_h
+                self._integral = max(-3.5, min(4.2, self._integral))
 
-        raw_flow = feedforward + p_term + i_term - d_term
-        desired_flow = max(params.min_flow_temp, min(params.max_flow_temp, raw_flow))
-        if schedule_phase == "preheat" and error >= 0.30:
-            taper = min(1.0, (error - 0.30) / 0.20)
-            low_floor = max(params.min_flow_temp, min(params.max_flow_temp, max(params.min_flow_temp + 2.0, 46.0)))
-            high_floor = max(params.min_flow_temp, min(params.max_flow_temp, max(params.min_flow_temp + 6.0, 50.0)))
-            preheat_floor = low_floor + taper * (high_floor - low_floor)
-            desired_flow = max(desired_flow, preheat_floor)
-        elif not is_coasting and error >= 0.45:
-            taper = min(1.0, (error - 0.45) / 0.25)
-            low_floor = max(params.min_flow_temp, min(params.max_flow_temp, max(params.min_flow_temp + 2.0, 46.0)))
-            high_floor = max(params.min_flow_temp, min(params.max_flow_temp, max(params.min_flow_temp + 4.5, 48.5)))
-            steady_floor = low_floor + taper * (high_floor - low_floor)
-            desired_flow = max(desired_flow, steady_floor)
-
-        if post_dhw_recovery:
-            if schedule_phase != "preheat" and error <= 0.6:
-                recovery_cap = max(params.min_flow_temp, feedforward - 2.0)
+            # Large-deficit radiator boost: accelerate warm-up when room is far below target (>0.6°C)
+            boost_term = (
+                min(14.0, (error - 0.6) * 7.5)
+                if (error > 0.6 and not is_coasting and not post_dhw_recovery)
+                else 0.0
+            )
+            p_term = params.kp * error + boost_term
+            i_term = params.ki * self._integral * 6.0
+            # Ignore apparent negative slope during bedtime weight transitions or post-DHW recovery
+            eff_slope = max(0.0, indoor_slope_c_per_h) if (is_coasting or post_dhw_recovery) else indoor_slope_c_per_h
+            # Derivative damping opposes rapid temperature rise when approaching target;
+            # attenuate positive-slope braking during large-deficit warm-up so boiler won't cut out early
+            if eff_slope > 0.0 and error > 0.5:
+                d_scale = max(0.2, 1.0 - ((error - 0.5) / 0.7) * 0.8)
             else:
-                recovery_cap = max(params.min_flow_temp, feedforward + 1.0)
-            desired_flow = max(params.min_flow_temp, min(params.max_flow_temp, min(desired_flow, recovery_cap)))
+                d_scale = 1.0
+            d_term = params.kd * eff_slope * d_scale
+            if d_term < 0.0:
+                # Natural cooling (e.g. standby / dead-band coast) must not "charge up" the next ignition:
+                # cap the reverse-D flow boost so the re-start water temperature stays near feedforward.
+                # Cap grows only when the room is genuinely below target (error > 0.5°C) and fades to zero
+                # when the room is still at/above target.
+                gate = max(0.0, min(1.0, (error + 0.1) / 0.4))
+                boost_cap = (1.0 + max(0.0, error - 0.5) * 6.0) * gate
+                d_term = -min(-d_term, boost_cap)
+
+            raw_flow = feedforward + p_term + i_term - d_term
+            desired_flow = max(params.min_flow_temp, min(params.max_flow_temp, raw_flow))
+            if schedule_phase == "preheat" and error >= 0.30:
+                taper = min(1.0, (error - 0.30) / 0.20)
+                low_floor = max(params.min_flow_temp, min(params.max_flow_temp, max(params.min_flow_temp + 2.0, 46.0)))
+                high_floor = max(params.min_flow_temp, min(params.max_flow_temp, max(params.min_flow_temp + 6.0, 50.0)))
+                preheat_floor = low_floor + taper * (high_floor - low_floor)
+                desired_flow = max(desired_flow, preheat_floor)
+            elif not is_coasting and error >= 0.45:
+                taper = min(1.0, (error - 0.45) / 0.25)
+                low_floor = max(params.min_flow_temp, min(params.max_flow_temp, max(params.min_flow_temp + 2.0, 46.0)))
+                high_floor = max(params.min_flow_temp, min(params.max_flow_temp, max(params.min_flow_temp + 4.5, 48.5)))
+                steady_floor = low_floor + taper * (high_floor - low_floor)
+                desired_flow = max(desired_flow, steady_floor)
+
+            if post_dhw_recovery:
+                if schedule_phase != "preheat" and error <= 0.6:
+                    recovery_cap = max(params.min_flow_temp, feedforward - 2.0)
+                else:
+                    recovery_cap = max(params.min_flow_temp, feedforward + 1.0)
+                desired_flow = max(params.min_flow_temp, min(params.max_flow_temp, min(desired_flow, recovery_cap)))
 
         # Thermodynamic 30-minute forward prediction combining measured slope + RC expectation
         if error > -params.hysteresis_c:

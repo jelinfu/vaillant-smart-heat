@@ -23,6 +23,7 @@ from ..models import (
     HydronicBalanceReport,
     LearningSnapshot,
     OverrideRequest,
+    ReliabilityConfig,
     ScheduleBlock,
     WeatherForecastResponse,
     WorkCalendarConfig,
@@ -162,6 +163,23 @@ async def post_cancel_arrival_boost(engine: Any = Depends(get_engine)) -> Contro
 @router.put("/config/gas-billing", response_model=AppConfig)
 async def put_gas_billing(body: GasBillingConfig, engine: Any = Depends(get_engine)) -> AppConfig:
     return await engine.update_gas_billing(body)
+
+
+@router.put("/config/reliability", response_model=AppConfig)
+async def put_reliability(body: ReliabilityConfig, engine: Any = Depends(get_engine)) -> AppConfig:
+    return await engine.update_reliability_config(body)
+
+
+@router.post("/reliability/reload")
+async def post_reliability_reload(target: str = "sensors", engine: Any = Depends(get_engine)) -> Dict[str, Any]:
+    if target not in ("sensors", "boiler"):
+        raise HTTPException(status_code=400, detail="target 仅支持 sensors 或 boiler")
+    return await engine.trigger_manual_reload(target)
+
+
+@router.get("/reliability/blueprint")
+async def get_reliability_blueprint(engine: Any = Depends(get_engine)) -> Dict[str, Any]:
+    return engine.get_ha_watchdog_blueprint()
 
 
 @router.get("/analytics/hydronic-balance", response_model=HydronicBalanceReport)

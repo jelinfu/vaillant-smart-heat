@@ -575,6 +575,50 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                       />
                     </div>
 
+                    <div>
+                      <label className="mb-1 block text-slate-400">
+                        备用温度传感器 (可选，主探头离线/冻结时自动无感接管)
+                      </label>
+                      {tempOptions.length > 0 ? (
+                        <select
+                          value={
+                            !r.backup_temp_entity
+                              ? ''
+                              : tempOptions.some((c) => c.entity_id === r.backup_temp_entity)
+                              ? r.backup_temp_entity
+                              : '__custom__'
+                          }
+                          onChange={(e) => {
+                            if (e.target.value !== '__custom__') {
+                              updateRoomField(r.id, { backup_temp_entity: e.target.value || null });
+                            }
+                          }}
+                          className="mb-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white"
+                        >
+                          <option value="">-- 不配置备用传感器 --</option>
+                          {tempOptions
+                            .filter((c) => c.entity_id !== r.temp_entity)
+                            .map((c) => (
+                              <option key={c.entity_id} value={c.entity_id}>
+                                {c.friendly_name} ({c.entity_id} = {c.state})
+                              </option>
+                            ))}
+                          {r.backup_temp_entity &&
+                            !tempOptions.some((c) => c.entity_id === r.backup_temp_entity) && (
+                              <option value="__custom__">自定义：{r.backup_temp_entity}</option>
+                            )}
+                        </select>
+                      ) : null}
+                      <input
+                        value={r.backup_temp_entity ?? ''}
+                        onChange={(e) =>
+                          updateRoomField(r.id, { backup_temp_entity: e.target.value.trim() || null })
+                        }
+                        placeholder="sensor.backup_room_temperature (可选)"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-white"
+                      />
+                    </div>
+
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <div>
                         <label className="mb-1 block text-slate-400">湿度实体 (可选)</label>

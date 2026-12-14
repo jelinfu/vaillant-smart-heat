@@ -24,11 +24,12 @@ class HAConfig(BaseModel):
 
 
 class RoomSensorConfig(BaseModel):
-    """Room temperature/humidity sensor binding and default weighting."""
+    """Room temperature/humidity sensor binding, optional backup sensor, and default weighting."""
 
     id: str
     name: str
     temp_entity: str
+    backup_temp_entity: Optional[str] = None
     humidity_entity: Optional[str] = None
     battery_entity: Optional[str] = None
     default_weight: float = Field(default=1.0, ge=0.0, le=10.0)
@@ -275,6 +276,63 @@ class HydronicBalanceReport(BaseModel):
     rooms: List[HydronicRoomMetric] = Field(default_factory=list)
 
 
+class ReliabilityConfig(BaseModel):
+    """Self-healing watchdog, fail-safe open-loop, reconciliation, and heartbeat settings."""
+
+    auto_reload_sensors: bool = True
+    auto_reload_boiler: bool = True
+    sensor_freeze_minutes: int = Field(default=45, ge=15, le=180)
+    boiler_offline_reload_minutes: int = Field(default=10, ge=3, le=60)
+    reload_cooldown_minutes: int = Field(default=30, ge=10, le=240)
+    reload_max_per_24h: int = Field(default=3, ge=1, le=10)
+    failsafe_max_flow_temp: float = Field(default=55.0, ge=40.0, le=65.0)
+    failsafe_standby_temp: float = Field(default=50.0, ge=40.0, le=58.0)
+    command_reconcile_enabled: bool = True
+    heartbeat_enabled: bool = True
+
+
+class ReliabilityEvent(BaseModel):
+    """Single self-healing, failover, or command reconciliation audit record."""
+
+    ts: str
+    kind: Literal[
+        "sensor_reload",
+        "boiler_reload",
+        "reload_verified",
+        "reload_failed",
+        "circuit_breaker",
+        "backup_failover",
+        "open_loop_failsafe",
+        "reconcile_retry",
+        "reconcile_external",
+        "reconcile_failed",
+    ]
+    target: str = ""
+    ok: bool = True
+    message: str = ""
+
+
+class ReliabilityStatus(BaseModel):
+    """Live reliability, self-healing, and fail-safe telemetry."""
+
+    degraded_mode: Literal[
+        "normal",
+        "backup_sensor",
+        "sensor_reloading",
+        "open_loop_failsafe",
+        "gateway_offline",
+    ] = "normal"
+    headline: str = ""
+    cohort_silence_min: int = 0
+    sensor_reloads_24h: int = 0
+    boiler_reloads_24h: int = 0
+    circuit_breaker_open: bool = False
+    reconcile_pending: bool = False
+    reconcile_retries_today: int = 0
+    heartbeat_last_sent_at: Optional[str] = None
+    recent_events: List[ReliabilityEvent] = Field(default_factory=list)
+
+
 class AppConfig(BaseModel):
     """Full persisted application configuration."""
 
@@ -285,6 +343,7 @@ class AppConfig(BaseModel):
     override: ManualOverride = Field(default_factory=ManualOverride)
     work_calendar: WorkCalendarConfig = Field(default_factory=WorkCalendarConfig)
     gas_billing: GasBillingConfig = Field(default_factory=GasBillingConfig)
+    reliability: ReliabilityConfig = Field(default_factory=ReliabilityConfig)
 
 
 class RoomReading(BaseModel):
@@ -293,6 +352,7 @@ class RoomReading(BaseModel):
     id: str
     name: str
     temp_entity: str
+    backup_temp_entity: Optional[str] = None
     humidity_entity: Optional[str] = None
     temperature: Optional[float] = None
     humidity: Optional[float] = None
@@ -303,6 +363,9 @@ class RoomReading(BaseModel):
     stale: bool = False
     simulated: bool = False
     spike_rejected: bool = False
+    active_source: Literal["primary", "backup", "simulated", "unavailable"] = "primary"
+    frozen: bool = False
+    last_update_age_min: Optional[int] = None
 
 
 class GuardStatus(BaseModel):
@@ -419,6 +482,7 @@ class ControlSnapshot(BaseModel):
     sensor_fallback_message: str = ""
     commute_status: CommuteEcoStatus = Field(default_factory=CommuteEcoStatus)
     gas_billing_summary: GasBillingSummary = Field(default_factory=GasBillingSummary)
+    reliability: ReliabilityStatus = Field(default_factory=ReliabilityStatus)
     thermal_model: Dict[str, float] = Field(default_factory=lambda: {"heat_gain": 0.042, "loss_u": 0.028})
 
 

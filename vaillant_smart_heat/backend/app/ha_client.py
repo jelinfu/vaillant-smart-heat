@@ -575,6 +575,24 @@ class HAClient:
                 raise
         return []
 
+    async def get_states_map(self, force_refresh: bool = False) -> Dict[str, Dict[str, Any]]:
+        """Return {entity_id: state} with zero-copy cache hit while WebSocket is live."""
+        now_utc = datetime.now(timezone.utc)
+        if (
+            self.config.connection_mode == "ha"
+            and not force_refresh
+            and self._ws_connected
+            and self._state_cache
+            and self._last_full_sync_at is not None
+            and (now_utc - self._last_full_sync_at).total_seconds() < 300.0
+        ):
+            return self._state_cache
+
+        states = await self.get_states()
+        if isinstance(states, list):
+            self._state_cache = {s["entity_id"]: s for s in states if "entity_id" in s}
+        return self._state_cache
+
     def get_cached_states_map(self) -> Dict[str, Dict[str, Any]]:
         return dict(self._state_cache)
 
@@ -699,6 +717,42 @@ class HAClient:
             )
         )
         return services
+
+    async def reload_config_entry(self, entity_id: str) -> bool:
+        """Reload the Home Assistant config entry owning entity_id via native HA service."""
+        eid = (entity_id or "").strip()
+        if not eid:
+            return False
+        if self.config.connection_mode == "demo":
+            return True
+        return await self.call_service("homeassistant", "reload_config_entry", {"entity_id": eid})
+
+    async def publish_sensor_state(
+        self,
+        entity_id: str,
+        state: str,
+        attributes: Dict[str, Any],
+    ) -> bool:
+        """Lightweight POST /api/states/{entity_id} for external HA watchdog heartbeat."""
+        if self.config.connection_mode == "demo":
+            return True
+        creds = self._effective_base_and_token()
+        if not creds["url"] or not creds["token"]:
+            return False
+        timeout = aiohttp.ClientTimeout(total=5)
+        url = f"{creds['url']}/api/states/{entity_id}"
+        try:
+            session = await self._get_session(creds["url"])
+            async with session.post(
+                url,
+                headers=self._headers(creds["token"]),
+                json={"state": state, "attributes": attributes},
+                timeout=timeout,
+            ) as resp:
+                return resp.status < 400
+        except Exception as exc:
+            logger.debug("Heartbeat publish failed for %s: %s", entity_id, exc)
+            return False
 
     async def send_notification(self, notify_service: str, title: str, message: str) -> bool:
         """Send a push notification via the configured Home Assistant notify service."""

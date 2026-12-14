@@ -10,6 +10,7 @@ import type {
   HAConfig,
   HydronicBalanceReport,
   LearningSnapshot,
+  ReliabilityConfig,
   ScheduleBlock,
   TelemetryPoint,
   WeatherForecastResponse,
@@ -87,6 +88,17 @@ export const api = {
   cancelArrivalBoost: () => request<ControlSnapshot>('./api/commute/cancel-boost', { method: 'POST' }),
   saveGasBilling: (body: GasBillingConfig) =>
     request<AppConfig>('./api/config/gas-billing', { method: 'PUT', body: JSON.stringify(body) }),
+  saveReliabilityConfig: (body: ReliabilityConfig) =>
+    request<AppConfig>('./api/config/reliability', { method: 'PUT', body: JSON.stringify(body) }),
+  triggerReliabilityReload: (target: 'sensors' | 'boiler') =>
+    request<{ ok: boolean; entity_id?: string; message: string }>(
+      `./api/reliability/reload?target=${target}`,
+      { method: 'POST' }
+    ),
+  getReliabilityBlueprint: () =>
+    request<{ entity_id: string; control_entity?: string | null; safe_flow_temp: number; yaml: string }>(
+      './api/reliability/blueprint'
+    ),
   getHydronicBalance: (hours = 72) =>
     request<HydronicBalanceReport>(`./api/analytics/hydronic-balance?hours=${hours}`),
   getTelemetry: (hours = 24, scope: 'today' | 'rolling' = 'rolling') =>

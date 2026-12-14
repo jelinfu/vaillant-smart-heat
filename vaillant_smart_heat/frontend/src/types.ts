@@ -16,6 +16,7 @@ export interface RoomSensorConfig {
   id: string;
   name: string;
   temp_entity: string;
+  backup_temp_entity?: string | null;
   humidity_entity?: string | null;
   battery_entity?: string | null;
   default_weight: number;
@@ -207,6 +208,50 @@ export interface HydronicBalanceReport {
   rooms: HydronicRoomMetric[];
 }
 
+export interface ReliabilityConfig {
+  auto_reload_sensors: boolean;
+  auto_reload_boiler: boolean;
+  sensor_freeze_minutes: number;
+  boiler_offline_reload_minutes: number;
+  reload_cooldown_minutes: number;
+  reload_max_per_24h: number;
+  failsafe_max_flow_temp: number;
+  failsafe_standby_temp: number;
+  command_reconcile_enabled: boolean;
+  heartbeat_enabled: boolean;
+}
+
+export interface ReliabilityEvent {
+  ts: string;
+  kind:
+    | 'sensor_reload'
+    | 'boiler_reload'
+    | 'reload_verified'
+    | 'reload_failed'
+    | 'circuit_breaker'
+    | 'backup_failover'
+    | 'open_loop_failsafe'
+    | 'reconcile_retry'
+    | 'reconcile_external'
+    | 'reconcile_failed';
+  target: string;
+  ok: boolean;
+  message: string;
+}
+
+export interface ReliabilityStatus {
+  degraded_mode: 'normal' | 'backup_sensor' | 'sensor_reloading' | 'open_loop_failsafe' | 'gateway_offline';
+  headline: string;
+  cohort_silence_min: number;
+  sensor_reloads_24h: number;
+  boiler_reloads_24h: number;
+  circuit_breaker_open: boolean;
+  reconcile_pending: boolean;
+  reconcile_retries_today: number;
+  heartbeat_last_sent_at?: string | null;
+  recent_events: ReliabilityEvent[];
+}
+
 export interface AppConfig {
   ha: HAConfig;
   entities: EntityBinding;
@@ -215,12 +260,14 @@ export interface AppConfig {
   override: ManualOverride;
   work_calendar?: WorkCalendarConfig;
   gas_billing?: GasBillingConfig;
+  reliability?: ReliabilityConfig;
 }
 
 export interface RoomReading {
   id: string;
   name: string;
   temp_entity: string;
+  backup_temp_entity?: string | null;
   humidity_entity?: string | null;
   temperature?: number | null;
   humidity?: number | null;
@@ -231,6 +278,9 @@ export interface RoomReading {
   stale: boolean;
   simulated?: boolean;
   spike_rejected?: boolean;
+  active_source?: 'primary' | 'backup' | 'simulated' | 'unavailable';
+  frozen?: boolean;
+  last_update_age_min?: number | null;
 }
 
 export interface GuardStatus {
@@ -337,6 +387,7 @@ export interface ControlSnapshot {
   sensor_fallback_message?: string;
   commute_status?: CommuteEcoStatus;
   gas_billing_summary?: GasBillingSummary;
+  reliability?: ReliabilityStatus;
   thermal_model?: { heat_gain: number; loss_u: number };
 }
 

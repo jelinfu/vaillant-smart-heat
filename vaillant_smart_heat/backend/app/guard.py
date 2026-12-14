@@ -245,6 +245,8 @@ class AntiShortCycleGuard:
         night_schedule_active: bool = False,
         sensor_lag_minutes: float = 0.0,
         dt_seconds: float = 30.0,
+        open_loop_failsafe: bool = False,
+        weighted_from_simulation: bool = False,
     ) -> Tuple[GuardStatus, bool, Dict[str, Any]]:
         """Decide whether to emit a gateway command and report safety/TRV diagnostics."""
         self.update_dhw_state(
@@ -377,20 +379,26 @@ class AntiShortCycleGuard:
         est_unreported_rise = min(0.22, recent_burn_min * 0.018) if sensor_lag_guard else 0.0
         lag_triggered_hold = False
 
-        if schedule_phase in ("early_coast", "ramp_down"):
-            if t_in >= target_temp + 0.1 or (t_in >= floor_t + 0.15 and t_in >= target_temp - 0.5):
+        if open_loop_failsafe:
+            # Force-release 30°C deadband lock when all primary sensors are frozen/blind
+            self._in_deadband_hold = False
+        elif schedule_phase in ("early_coast", "ramp_down"):
+            if not weighted_from_simulation and (
+                t_in >= target_temp + 0.1 or (t_in >= floor_t + 0.15 and t_in >= target_temp - 0.5)
+            ):
                 self._in_deadband_hold = True
             elif t_in <= floor_t - 0.1 or t_in <= target_temp - 0.55:
                 self._in_deadband_hold = False
         else:
             if arrival_boost_active and t_in < target_temp - 0.1:
                 self._in_deadband_hold = False
-            elif eco_active and t_in >= target_temp and not ch_burning:
+            elif eco_active and not weighted_from_simulation and t_in >= target_temp and not ch_burning:
                 self._in_deadband_hold = True
-            elif t_in >= target_temp + upper_deadband:
+            elif not weighted_from_simulation and t_in >= target_temp + upper_deadband:
                 self._in_deadband_hold = True
             elif (
                 sensor_lag_guard
+                and not weighted_from_simulation
                 and not ch_burning
                 and (t_in + est_unreported_rise) >= target_temp + upper_deadband
             ):
@@ -398,7 +406,7 @@ class AntiShortCycleGuard:
                 lag_triggered_hold = True
             elif t_in <= target_temp - wake_margin:
                 self._in_deadband_hold = False
-            elif self._last_command_at is None and not self._in_deadband_hold:
+            elif self._last_command_at is None and not self._in_deadband_hold and not weighted_from_simulation:
                 if (
                     current_gateway_target is not None
                     and current_gateway_target <= params.standby_flow_temp + 0.5
@@ -607,6 +615,14 @@ class AntiShortCycleGuard:
             post_dhw_rem_sec = max(0, int((self._post_dhw_recovery_until - now).total_seconds()))
 
         if (
+            open_loop_failsafe
+            and want_heat
+            and not ch_burning
+            and not dhw_active
+            and reason == "双闭环预测稳态运行中"
+        ):
+            reason = f"主力室温传感器异常，已切换室外气候补偿保底供暖（{float(final_command.get('value', 0.0)):.1f}°C）"
+        elif (
             want_heat
             and not ch_burning
             and not dhw_active

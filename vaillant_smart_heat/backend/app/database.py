@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import json
 import math
 import os
 from pathlib import Path
 import sqlite3
-from typing import Any, Dict, List, Optional
+import threading
+from typing import Any, Dict, Iterator, List, Optional
 
 from .models import (
     AppConfig,
@@ -144,14 +146,41 @@ class Database:
         else:
             db_path.parent.mkdir(parents=True, exist_ok=True)
         self.db_path = db_path
+        self._lock = threading.RLock()
+        self._conn: Optional[sqlite3.Connection] = None
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=15.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA synchronous=NORMAL;")
-        return conn
+    def _ensure_conn(self) -> sqlite3.Connection:
+        if self._conn is None:
+            conn = sqlite3.connect(str(self.db_path), timeout=15.0, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA temp_store=MEMORY;")
+            conn.execute("PRAGMA cache_size=-4000;")
+            conn.execute("PRAGMA busy_timeout=15000;")
+            self._conn = conn
+        return self._conn
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        with self._lock:
+            conn = self._ensure_conn()
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
+    def close(self) -> None:
+        """Close the pooled persistent SQLite connection cleanly."""
+        with self._lock:
+            if self._conn is not None:
+                try:
+                    self._conn.close()
+                finally:
+                    self._conn = None
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
@@ -331,6 +360,14 @@ class Database:
     def delete_runtime_state(self) -> None:
         """Delete persisted controller/guard warm-restart checkpoint."""
         self._delete_kv("runtime_controller_state")
+
+    def load_offline_cache(self, name: str) -> Optional[Dict[str, Any]]:
+        """Load persisted offline resilience cache (e.g. shifts, weather) from kv_config."""
+        return self._load_json_kv(f"offline_cache_{name}")
+
+    def save_offline_cache(self, name: str, payload: Dict[str, Any]) -> None:
+        """Persist offline resilience cache into kv_config."""
+        self._save_json_kv(f"offline_cache_{name}", payload)
 
     def load_params_updated_at(self) -> Optional[str]:
         """Load the UTC ISO timestamp when controller params were last modified."""

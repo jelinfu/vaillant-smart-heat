@@ -37,6 +37,7 @@ from .models import (
     HydronicBalanceReport,
     LearningSnapshot,
     ManualOverride,
+    ReliabilityConfig,
     ScheduleBlock,
     ShiftEvent,
     WeatherForecastDay,
@@ -44,6 +45,12 @@ from .models import (
     WorkCalendarConfig,
 )
 from .notifier import AlertNotifier
+from .reliability import (
+    CommandReconciler,
+    HeartbeatManager,
+    IntegrationWatchdog,
+    build_ha_watchdog_blueprint_yaml,
+)
 from .weather import (
     aggregate_forecast_to_days,
     estimate_day_gas,
@@ -91,6 +98,12 @@ class HeatingEngine:
         self.controller = DualLoopController()
         self.guard = AntiShortCycleGuard()
         self.learner = SelfLearningEngine(self.db)
+        self.watchdog = IntegrationWatchdog()
+        self.reconciler = CommandReconciler()
+        self.heartbeat = HeartbeatManager()
+        self._last_valid_outdoor_temp: Optional[float] = None
+        self._last_valid_outdoor_at: Optional[datetime] = None
+        self._sensor_cohort_frozen: bool = False
 
         self.db.prune_old_records(self.config.params.retention_days)
         latest_learn = self.db.query_learning_history(limit=1)
@@ -138,6 +151,7 @@ class HeatingEngine:
         self._ws_subscribers: List[Callable[[Dict[str, Any]], Coroutine[Any, Any, None]]] = []
 
         self._restore_runtime_state_if_valid(datetime.now(timezone.utc))
+        self._restore_offline_caches()
 
     @property
     def _gas_ledger(self) -> Optional[Dict[str, Any]]:
@@ -184,6 +198,11 @@ class HeatingEngine:
             except asyncio.CancelledError:
                 pass
         await self.ha_client.stop_ws_listener()
+        try:
+            self._persist_runtime_state(datetime.now(timezone.utc))
+        except Exception:
+            pass
+        self.db.close()
 
     async def _run_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -274,6 +293,47 @@ class HeatingEngine:
                 self._last_applied_output = None
         if saved.get("last_applied_at"):
             self._last_applied_at = str(saved["last_applied_at"])
+        if isinstance(saved.get("watchdog"), dict):
+            self.watchdog.restore_state(saved["watchdog"], now_utc)
+
+    def _restore_offline_caches(self) -> None:
+        """Restore persisted shifts and weather snapshot so restarts during internet outage keep working."""
+        shifts_cache = self.db.load_offline_cache("shifts")
+        if isinstance(shifts_cache, dict):
+            raw_shifts = shifts_cache.get("shifts") or []
+            parsed: List[ShiftEvent] = []
+            for item in raw_shifts:
+                if isinstance(item, dict):
+                    try:
+                        parsed.append(ShiftEvent.model_validate(item))
+                    except Exception:
+                        continue
+            if parsed:
+                self._cached_shifts = parsed
+            raw_sync = shifts_cache.get("synced_at")
+            if raw_sync:
+                try:
+                    dt = datetime.fromisoformat(str(raw_sync).replace("Z", "+00:00"))
+                    self._last_calendar_sync = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    pass
+
+        weather_cache = self.db.load_offline_cache("weather")
+        if isinstance(weather_cache, dict):
+            if weather_cache.get("forecast_2h") is not None:
+                try:
+                    self._cached_forecast_2h = float(weather_cache["forecast_2h"])
+                except (TypeError, ValueError):
+                    pass
+            if weather_cache.get("outdoor_temp") is not None:
+                try:
+                    self._last_valid_outdoor_temp = float(weather_cache["outdoor_temp"])
+                    raw_ot = weather_cache.get("outdoor_at")
+                    if raw_ot:
+                        dt = datetime.fromisoformat(str(raw_ot).replace("Z", "+00:00"))
+                        self._last_valid_outdoor_at = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+                except (TypeError, ValueError):
+                    pass
 
     def _persist_runtime_state(self, now_utc: datetime) -> None:
         if int(self.config.params.state_restore_window_minutes) <= 0:
@@ -282,6 +342,7 @@ class HeatingEngine:
             "saved_at": now_utc.isoformat(),
             "pid_integral": self.controller.export_integral(),
             "guard": self.guard.export_state(),
+            "watchdog": self.watchdog.export_state(),
             "last_applied_output": self._last_applied_output,
             "last_applied_at": self._last_applied_at,
         }
@@ -640,9 +701,9 @@ class HeatingEngine:
 
             states_map: Dict[str, Dict[str, Any]] = {}
             try:
-                states = await self.ha_client.get_states()
-                states_map = {s["entity_id"]: s for s in states}
-                self._auto_enrich_aux_entities(states)
+                states_map = await self.ha_client.get_states_map()
+                if not self._aux_entities_enriched:
+                    self._auto_enrich_aux_entities(list(states_map.values()))
             except Exception as exc:
                 conn_ok = False
                 conn_msg = f"读取 HA 状态失败: {exc}"
@@ -656,6 +717,14 @@ class HeatingEngine:
                     fc = await self.ha_client.get_weather_forecast(self.config.entities.weather_entity)
                     if fc is not None:
                         self._cached_forecast_2h = fc
+                        self.db.save_offline_cache(
+                            "weather",
+                            {
+                                "forecast_2h": fc,
+                                "outdoor_temp": self._last_valid_outdoor_temp,
+                                "outdoor_at": self._last_valid_outdoor_at.isoformat() if self._last_valid_outdoor_at else None,
+                            },
+                        )
                     self._last_forecast_fetch = now_utc
 
             outdoor_temp: Optional[float] = None
@@ -665,6 +734,15 @@ class HeatingEngine:
                 outdoor_temp = _safe_float(
                     (states_map[self.config.entities.weather_entity].get("attributes") or {}).get("temperature")
                 )
+            if outdoor_temp is not None:
+                self._last_valid_outdoor_temp = outdoor_temp
+                self._last_valid_outdoor_at = now_utc
+            elif (
+                self._last_valid_outdoor_temp is not None
+                and self._last_valid_outdoor_at is not None
+                and (now_utc - self._last_valid_outdoor_at) <= timedelta(hours=6)
+            ):
+                outdoor_temp = self._last_valid_outdoor_temp
 
             wcal = self.config.work_calendar
             if wcal.enabled and (wcal.ics_url.strip() or self.config.ha.connection_mode == "demo"):
@@ -710,8 +788,14 @@ class HeatingEngine:
             boiler, climate_attrs = self._parse_boiler_status(states_map, now_utc=now_utc)
             if self._was_gateway_offline and not boiler.gateway_offline:
                 self.guard.reset_command_cooldown()
+                self.reconciler.clear()
             self._was_gateway_offline = boiler.gateway_offline
 
+            frozen_ids = (
+                {r.id for r in self.config.entities.rooms if r.enabled and float(sched_weights.get(r.id, r.default_weight)) > 0.0}
+                if self._sensor_cohort_frozen
+                else set()
+            )
             weighted_temp, slope_c_per_h, rooms = self.fusion.compute(
                 now_utc,
                 states_map,
@@ -724,7 +808,51 @@ class HeatingEngine:
                 heat_gain=self._rc_heat_gain,
                 loss_u=self._rc_loss_u,
                 dt_seconds=dt_seconds,
+                frozen_room_ids=frozen_ids,
             )
+
+            cohort_silence_min, all_primary_unavail, all_primary_sim, primary_entities = (
+                self.fusion.get_primary_cohort_status(now_utc, rooms)
+            )
+            backup_room_names = [r.name for r in rooms if r.active_source == "backup"]
+            recent_burn_min_wd = self.guard.get_recent_burn_minutes(now_utc, window_minutes=30)
+            boiler_reload_eid = (
+                self.config.entities.climate_entity
+                or self.config.entities.flow_temp_number
+                or self.config.entities.flow_temp_sensor
+            )
+            wd_decision = self.watchdog.evaluate(
+                now=now_utc,
+                cfg=self.config.reliability,
+                cohort_silence_min=cohort_silence_min,
+                all_primary_unavail=all_primary_unavail,
+                all_primary_simulated=all_primary_sim,
+                primary_entities=primary_entities,
+                backup_room_names=backup_room_names,
+                in_deadband_hold=self.guard.in_deadband_hold,
+                flow_temp=boiler.flow_temp,
+                recent_burn_min=recent_burn_min_wd,
+                gateway_offline=boiler.gateway_offline,
+                boiler_entity=boiler_reload_eid,
+            )
+            self._sensor_cohort_frozen = wd_decision.sensor_cohort_frozen
+            if wd_decision.sensor_cohort_frozen:
+                for rd in rooms:
+                    if rd.raw_weight > 0.0 and rd.active_source != "backup":
+                        rd.frozen = True
+
+            # Execute scheduled HA integration self-healing reloads
+            for r_kind, r_eid in wd_decision.reload_targets:
+                try:
+                    ok_reload = await self.ha_client.reload_config_entry(r_eid)
+                    self.watchdog.mark_reload_executed(now_utc, r_kind, r_eid, ok=ok_reload)
+                except Exception as exc:
+                    self.watchdog.mark_reload_executed(now_utc, r_kind, r_eid, ok=False, detail=str(exc))
+
+            for a_key, a_title, a_msg, a_cd in wd_decision.alerts:
+                await self.notifier.send_rate_limited_alert(
+                    self.config.ha, a_key, a_title, a_msg, now_utc, cooldown_minutes=a_cd
+                )
 
             active_shift = (
                 find_active_shift(now_utc, self._cached_shifts, wcal.leave_early_minutes)
@@ -884,9 +1012,12 @@ class HeatingEngine:
                     and (not boiler.dhw_active)
                     and (not post_dhw_recovery)
                     and (not lag_freeze_integral)
+                    and (not wd_decision.open_loop_failsafe)
                 ),
                 schedule_phase=sched_phase,
                 post_dhw_recovery=post_dhw_recovery,
+                open_loop_failsafe=wd_decision.open_loop_failsafe,
+                failsafe_max_flow_temp=self.config.reliability.failsafe_max_flow_temp,
             )
             if commute_status.arrival_boost_active and breakdown.active_driver_mode == "flow_temp":
                 boosted_flow = min(
@@ -901,6 +1032,11 @@ class HeatingEngine:
                 if command_spec.get("entity_id"):
                     self.guard._set_flow_payload(command_spec, clamped_flow)
 
+            current_gw_target = (
+                boiler.flow_setpoint
+                if breakdown.active_driver_mode == "flow_temp"
+                else boiler.climate_target_temp
+            )
             guard_status, should_send, final_cmd = self.guard.evaluate(
                 now=now_utc,
                 weighted_temp=weighted_temp,
@@ -914,11 +1050,7 @@ class HeatingEngine:
                 boiler_min_flow_temp=_safe_float((climate_attrs or {}).get("min_temp")),
                 coast_floor_temp=coast_floor,
                 dhw_active=boiler.dhw_active,
-                current_gateway_target=(
-                    boiler.flow_setpoint
-                    if breakdown.active_driver_mode == "flow_temp"
-                    else boiler.climate_target_temp
-                ),
+                current_gateway_target=current_gw_target,
                 boiler_in_s08=boiler.s08_lockout,
                 boiler_burn_status_code=boiler.burn_status_code,
                 arrival_boost_active=commute_status.arrival_boost_active or commute_status.coming_home_active,
@@ -928,11 +1060,55 @@ class HeatingEngine:
                 night_schedule_active=(night_sched_active and sched_phase == "steady"),
                 sensor_lag_minutes=sensor_lag_min,
                 dt_seconds=dt_seconds,
+                open_loop_failsafe=wd_decision.open_loop_failsafe,
+                weighted_from_simulation=all_primary_sim,
             )
             if boiler.gateway_offline:
                 should_send = False
                 guard_status.command_throttled = True
                 guard_status.reason = "威能云端已断线或主控实体不可用，已暂缓下发等待重连"
+
+            # Command read-back reconciliation (detect cloud drops while respecting external manual edits)
+            if self.config.ha.control_mode == "active" and not should_send:
+                rec_res = self.reconciler.check(
+                    now=now_utc,
+                    actual_val=current_gw_target,
+                    enabled=self.config.reliability.command_reconcile_enabled,
+                    boiler_burning=boiler.burning,
+                    dhw_active=boiler.dhw_active,
+                    gateway_offline=boiler.gateway_offline,
+                    hw_anti_cycle=bool(boiler.s08_lockout or boiler.burn_status_code in (7, 8)),
+                )
+                if rec_res.action == "retry" and rec_res.command and rec_res.command.get("entity_id"):
+                    try:
+                        await self.ha_client.call_service(
+                            rec_res.command["domain"], rec_res.command["service"], rec_res.command["payload"]
+                        )
+                        self.watchdog.record_event(now_utc, "reconcile_retry", rec_res.command["entity_id"], rec_res.message, ok=True)
+                        self.db.insert_action(
+                            ts=now_utc.isoformat(),
+                            mode="active",
+                            driver_mode=breakdown.active_driver_mode,
+                            entity_id=rec_res.command["entity_id"],
+                            service=f"{rec_res.command['domain']}.{rec_res.command['service']}",
+                            payload=rec_res.command["payload"],
+                            applied=True,
+                            reason=rec_res.message,
+                        )
+                    except Exception as exc:
+                        self.watchdog.record_event(now_utc, "reconcile_failed", rec_res.command["entity_id"], f"补发失败: {exc}", ok=False)
+                elif rec_res.action == "external_override":
+                    self.watchdog.record_event(now_utc, "reconcile_external", final_cmd.get("entity_id") or "", rec_res.message, ok=True)
+                elif rec_res.action == "failed":
+                    self.watchdog.record_event(now_utc, "reconcile_failed", final_cmd.get("entity_id") or "", rec_res.message, ok=False)
+                    await self.notifier.send_rate_limited_alert(
+                        self.config.ha,
+                        "command_reconcile_failed",
+                        "威能智能供暖：水温指令下发未生效告警",
+                        rec_res.message,
+                        now_utc,
+                        cooldown_minutes=60,
+                    )
 
             cmd_sent = False
             if should_send and final_cmd.get("entity_id"):
@@ -943,6 +1119,8 @@ class HeatingEngine:
                             final_cmd["domain"], final_cmd["service"], final_cmd["payload"]
                         )
                         self.guard.mark_command_sent(now_utc, val)
+                        if self.config.reliability.command_reconcile_enabled:
+                            self.reconciler.record_dispatch(now_utc, current_gw_target, val, final_cmd)
                         self._last_applied_output = val
                         self._last_applied_at = now_utc.isoformat()
                         cmd_sent = True
@@ -1054,6 +1232,39 @@ class HeatingEngine:
                 self.config.ha, now_utc, rooms, guard_status, boiler, commute_status.calendar_warning
             )
 
+            # Rate-limited external HA heartbeat for Add-on crash watchdog Blueprint
+            if self.heartbeat.should_publish(
+                now_utc,
+                enabled=self.config.reliability.heartbeat_enabled,
+                guard_state=guard_status.state,
+                degraded_mode=wd_decision.degraded_mode,
+                applied_output=self._last_applied_output,
+            ):
+                hb_ok = await self.ha_client.publish_sensor_state(
+                    self.heartbeat.ENTITY_ID,
+                    now_utc.isoformat(),
+                    {
+                        "friendly_name": "SmartHeat 运行心跳",
+                        "device_class": "timestamp",
+                        "control_mode": self.config.ha.control_mode,
+                        "guard_state": guard_status.state,
+                        "degraded_mode": wd_decision.degraded_mode,
+                        "applied_output": self._last_applied_output,
+                        "weighted_temp": weighted_temp,
+                    },
+                )
+                if hb_ok:
+                    self.heartbeat.mark_sent(now_utc, guard_status.state, wd_decision.degraded_mode, self._last_applied_output)
+
+            reliability_status = self.watchdog.build_status(
+                now=now_utc,
+                decision=wd_decision,
+                cohort_silence_min=cohort_silence_min,
+                reconcile_pending=self.reconciler.is_pending,
+                reconcile_retries_today=self.reconciler.retries_today,
+                heartbeat_last_sent_at=self.heartbeat.last_sent_iso,
+            )
+
             billing_summary = build_gas_billing_summary(
                 self.config.gas_billing,
                 boiler,
@@ -1086,6 +1297,7 @@ class HeatingEngine:
                 sensor_fallback_message=sensor_fallback_message,
                 commute_status=commute_status,
                 gas_billing_summary=billing_summary,
+                reliability=reliability_status,
                 thermal_model={
                     "heat_gain": round(self._rc_heat_gain, 5),
                     "loss_u": round(self._rc_loss_u, 5),
@@ -1412,6 +1624,13 @@ class HeatingEngine:
                 leave_early_minutes=wcal.leave_early_minutes,
             )
             self._calendar_sync_error = None
+            self.db.save_offline_cache(
+                "shifts",
+                {
+                    "synced_at": now_utc.isoformat(),
+                    "shifts": [s.model_dump() for s in self._cached_shifts],
+                },
+            )
         except Exception as exc:
             self._calendar_sync_error = str(exc)
         self._last_calendar_sync = now_utc
@@ -1459,6 +1678,74 @@ class HeatingEngine:
         self.db.save_config(self.config)
         await self.step_once(force_telemetry=False)
         return self.config
+
+    async def update_reliability_config(self, reliability: ReliabilityConfig) -> AppConfig:
+        self.config.reliability = reliability
+        self.db.save_config(self.config)
+        await self.step_once(force_telemetry=False)
+        return self.config
+
+    async def trigger_manual_reload(self, target: str) -> Dict[str, Any]:
+        """Manually trigger HA config_entry reload for primary sensor or boiler integration."""
+        now_utc = datetime.now(timezone.utc)
+        if target == "boiler":
+            eid = (
+                self.config.entities.climate_entity
+                or self.config.entities.flow_temp_number
+                or self.config.entities.flow_temp_sensor
+            )
+            kind = "boiler"
+        else:
+            primary_rooms = [r for r in self.config.entities.rooms if r.enabled and r.default_weight > 0]
+            fallback_rooms = [r for r in self.config.entities.rooms if r.enabled]
+            chosen = primary_rooms[0] if primary_rooms else (fallback_rooms[0] if fallback_rooms else None)
+            eid = chosen.temp_entity if chosen else None
+            kind = "sensors"
+        if not eid:
+            return {"ok": False, "message": "未找到可重载的目标实体，请先完成实体绑定"}
+        try:
+            ok = await self.ha_client.reload_config_entry(eid)
+            self.watchdog.mark_reload_executed(
+                now_utc,
+                kind,  # type: ignore[arg-type]
+                eid,
+                ok=ok,
+                detail=f"手动触发重载所属集成（{eid}）",
+            )
+            self._persist_runtime_state(now_utc)
+            return {
+                "ok": ok,
+                "entity_id": eid,
+                "message": f"已向 Home Assistant 发送重载指令（目标实体 {eid}），将在 3 分钟内核验恢复状态",
+            }
+        except Exception as exc:
+            self.watchdog.mark_reload_executed(now_utc, kind, eid, ok=False, detail=f"手动重载失败: {exc}")  # type: ignore[arg-type]
+            return {"ok": False, "entity_id": eid, "message": f"重载调用失败: {exc}"}
+
+    def get_ha_watchdog_blueprint(self) -> Dict[str, Any]:
+        """Return dynamically generated HA native automation YAML for Add-on crash fail-safe."""
+        driver_mode = (
+            self._latest_snapshot.controller.active_driver_mode
+            if self._latest_snapshot is not None
+            else "flow_temp"
+        )
+        control_entity = (
+            self.config.entities.flow_temp_number
+            if (driver_mode == "flow_temp" and self.config.entities.flow_temp_number)
+            else self.config.entities.climate_entity
+        )
+        yaml_text = build_ha_watchdog_blueprint_yaml(
+            control_entity=control_entity,
+            driver_mode=driver_mode,
+            notify_service=self.config.ha.notify_service,
+            safe_flow_temp=self.config.reliability.failsafe_standby_temp,
+        )
+        return {
+            "entity_id": self.heartbeat.ENTITY_ID,
+            "control_entity": control_entity,
+            "safe_flow_temp": self.config.reliability.failsafe_standby_temp,
+            "yaml": yaml_text,
+        }
 
     def get_hydronic_balance(self, hours: int = 72) -> HydronicBalanceReport:
         rows = self.db.query_telemetry(hours=max(6, min(168, hours)))

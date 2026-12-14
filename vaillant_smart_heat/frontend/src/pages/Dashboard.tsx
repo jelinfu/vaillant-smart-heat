@@ -108,28 +108,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   }, []);
 
   useEffect(() => {
-    const el = heroClockRef.current;
-    if (!el || !onHeroClockVisibilityChange) return;
-    if (typeof IntersectionObserver === 'undefined') {
-      onHeroClockVisibilityChange(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]) {
-          onHeroClockVisibilityChange(entries[0].isIntersecting);
-        }
-      },
-      { rootMargin: '-60px 0px 0px 0px', threshold: 0.1 }
-    );
-    observer.observe(el);
-    return () => {
-      observer.disconnect();
-      onHeroClockVisibilityChange(false);
-    };
-  }, [onHeroClockVisibilityChange]);
-
-  useEffect(() => {
     if (
       syncingDhwTemp !== null &&
       boiler.dhw_setpoint != null &&
@@ -142,28 +120,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
       }
     }
   }, [boiler.dhw_setpoint, syncingDhwTemp]);
-
-  useEffect(() => {
-    const el = heroClockRef.current;
-    if (!el || !onHeroClockVisibilityChange) return;
-    if (typeof IntersectionObserver === 'undefined') {
-      onHeroClockVisibilityChange(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]) {
-          onHeroClockVisibilityChange(entries[0].isIntersecting);
-        }
-      },
-      { rootMargin: '-60px 0px 0px 0px', threshold: 0.1 }
-    );
-    observer.observe(el);
-    return () => {
-      observer.disconnect();
-      onHeroClockVisibilityChange(false);
-    };
-  }, [onHeroClockVisibilityChange]);
 
   useEffect(() => {
     if (syncingDhwMode !== null && boiler.dhw_mode === syncingDhwMode) {
@@ -306,6 +262,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         </div>
       )}
+
+      {/* Reliability Self-Healing / Fail-Safe Compact Banner (hidden when normal) */}
+      {snapshot.reliability &&
+        snapshot.reliability.degraded_mode !== 'normal' &&
+        snapshot.reliability.degraded_mode !== 'gateway_offline' &&
+        snapshot.reliability.headline && (
+          <div
+            className={`flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs ${
+              snapshot.reliability.degraded_mode === 'open_loop_failsafe'
+                ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                : 'border-sky-500/40 bg-sky-500/10 text-sky-200'
+            }`}
+          >
+            <ShieldCheck className="h-4 w-4 shrink-0" />
+            <span className="font-medium">{snapshot.reliability.headline}</span>
+          </div>
+        )}
 
       {/* Sensor Offline Curve Simulation Banner */}
       {snapshot.sensor_fallback_active && (
@@ -586,6 +559,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     ) : room.spike_rejected ? (
                       <span className="rounded-full bg-orange-500/20 px-2 py-0.5 text-[11px] font-medium text-orange-300">
                         突变已隔离
+                      </span>
+                    ) : room.frozen ? (
+                      <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+                        数据冻结
+                      </span>
+                    ) : room.active_source === 'backup' ? (
+                      <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[11px] font-medium text-sky-300">
+                        备路 · 权重 {pct}%
                       </span>
                     ) : room.simulated ? (
                       <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
