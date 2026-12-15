@@ -99,25 +99,6 @@ class DualLoopController:
             safe_cap = max(params.min_flow_temp, min(params.max_flow_temp, float(failsafe_max_flow_temp)))
             desired_flow = max(params.min_flow_temp, min(safe_cap, feedforward - 1.5))
         else:
-            # Anti-windup integral update with equilibrium bleed near target
-            dt_h = dt_seconds / 3600.0
-            if is_coasting and self._integral > 0.0:
-                self._integral = 0.0
-            if allow_integral:
-                if error > 1.0 and not is_coasting:
-                    # Freeze integral accumulation during large-deficit cold start (handled by boost_term >= 3°C)
-                    pass
-                elif error > 0.6 and not is_coasting:
-                    # Attenuated integral accumulation for moderate deficits (0.6..1.0°C) where boost_term is still small
-                    self._integral += 0.5 * error * dt_h
-                elif self._integral > 0.0 and error <= 0.12 and indoor_slope_c_per_h > 0.05 and not is_coasting:
-                    # Room reached target and is still warming: smoothly bleed excess integral
-                    bleed = min(self._integral, (0.6 + indoor_slope_c_per_h * 1.5) * dt_h)
-                    self._integral -= bleed
-                else:
-                    self._integral += error * dt_h
-                self._integral = max(-3.5, min(4.2, self._integral))
-
             # Large-deficit radiator boost: accelerate warm-up when room is far below target (>0.6°C)
             boost_term = (
                 min(14.0, (error - 0.6) * 7.5)
@@ -125,7 +106,6 @@ class DualLoopController:
                 else 0.0
             )
             p_term = params.kp * error + boost_term
-            i_term = params.ki * self._integral * 6.0
             # Ignore apparent negative slope during bedtime weight transitions or post-DHW recovery
             eff_slope = max(0.0, indoor_slope_c_per_h) if (is_coasting or post_dhw_recovery) else indoor_slope_c_per_h
             # Derivative damping opposes rapid temperature rise when approaching target;
@@ -144,6 +124,36 @@ class DualLoopController:
                 boost_cap = (1.0 + max(0.0, error - 0.5) * 6.0) * gate
                 d_term = -min(-d_term, boost_cap)
 
+            # Anti-windup conditional integral update with output-saturation clamping & equilibrium bleed
+            dt_h = dt_seconds / 3600.0
+            if is_coasting and self._integral > 0.0:
+                self._integral = 0.0
+            pre_i_term = params.ki * self._integral * 6.0
+            pre_raw_flow = feedforward + p_term + pre_i_term - d_term
+            saturated_high = pre_raw_flow >= params.max_flow_temp - 0.05
+            saturated_low = pre_raw_flow <= params.min_flow_temp + 0.05
+            if allow_integral:
+                if saturated_high and error > 0.0:
+                    # Output already pegged at max_flow_temp: freeze positive integral to prevent windup
+                    pass
+                elif saturated_low and error < 0.0:
+                    # Output already pegged at min_flow_temp: freeze negative integral to prevent windup
+                    pass
+                elif error > 1.0 and not is_coasting:
+                    # Freeze integral accumulation during large-deficit cold start (handled by boost_term >= 3°C)
+                    pass
+                elif error > 0.6 and not is_coasting:
+                    # Attenuated integral accumulation for moderate deficits (0.6..1.0°C) where boost_term is still small
+                    self._integral += 0.5 * error * dt_h
+                elif self._integral > 0.0 and error <= 0.12 and indoor_slope_c_per_h > 0.05 and not is_coasting:
+                    # Room reached target and is still warming: smoothly bleed excess integral
+                    bleed = min(self._integral, (0.6 + indoor_slope_c_per_h * 1.5) * dt_h)
+                    self._integral -= bleed
+                else:
+                    self._integral += error * dt_h
+                self._integral = max(-3.5, min(4.2, self._integral))
+
+            i_term = params.ki * self._integral * 6.0
             raw_flow = feedforward + p_term + i_term - d_term
             desired_flow = max(params.min_flow_temp, min(params.max_flow_temp, raw_flow))
             if schedule_phase == "preheat" and error >= 0.30:

@@ -1051,6 +1051,67 @@ def test_guard_dhw_blocks_dispatch_and_triggers_post_shower_recovery():
     assert g.is_post_dhw_recovery(t_off + timedelta(minutes=11)) is False
 
 
+def test_guard_deduplicates_inflight_standby_during_s08_cloud_lag():
+    """Repeated WS wakeups within 60s of dispatching 30°C standby during S.08 must not re-send while cloud lags."""
+    params = ControllerParams(min_flow_temp=44.0, standby_flow_temp=30.0, hysteresis_c=0.2)
+    bd = ControllerBreakdown(active_driver_mode="flow_temp", desired_flow_temp=65.0, recommended_command_value=65.0)
+    cmd = {
+        "domain": "climate",
+        "service": "set_temperature",
+        "entity_id": "climate.zhi_neng_wang_guan",
+        "payload": {"entity_id": "climate.zhi_neng_wang_guan", "temperature": 65.0},
+        "value": 65.0,
+    }
+    t0 = datetime(2026, 12, 14, 16, 36, 51, tzinfo=timezone.utc)
+    g = AntiShortCycleGuard()
+
+    # First dispatch: enters night deadband hold (19.9 >= 19.7 + 0.1) during S.08 lockout -> sends 30.0°C
+    st1, send1, final1 = g.evaluate(
+        t0, 19.9, 19.7, False, 48.0, bd, cmd, params,
+        current_gateway_target=65.0,
+        boiler_in_s08=True,
+        boiler_burn_status_code=8,
+        night_schedule_active=True,
+    )
+    assert send1 is True
+    assert final1["value"] == 30.0
+    g.mark_command_sent(t0, 30.0)
+
+    # 10s & 14s later: WS triggers again before Vaillant cloud updates current_gateway_target (still 65.0)
+    st2, send2, _ = g.evaluate(
+        t0 + timedelta(seconds=10), 19.9, 19.7, False, 47.5, bd, cmd, params,
+        current_gateway_target=65.0,
+        boiler_in_s08=True,
+        boiler_burn_status_code=8,
+        night_schedule_active=True,
+    )
+    assert send2 is False
+    assert st2.command_throttled is True
+    assert st2.command_cooldown_sec == 50
+
+    st3, send3, _ = g.evaluate(
+        t0 + timedelta(seconds=14), 19.9, 19.7, False, 47.2, bd, cmd, params,
+        current_gateway_target=65.0,
+        boiler_in_s08=True,
+        boiler_burn_status_code=8,
+        night_schedule_active=True,
+    )
+    assert send3 is False
+    assert st3.command_throttled is True
+
+    # After 60s if cloud still never reflected 30.0°C, allow resend
+    st4, send4, final4 = g.evaluate(
+        t0 + timedelta(seconds=61), 19.9, 19.7, False, 46.0, bd, cmd, params,
+        current_gateway_target=65.0,
+        boiler_in_s08=True,
+        boiler_burn_status_code=8,
+        night_schedule_active=True,
+    )
+    assert send4 is True
+    assert final4["value"] == 30.0
+
+
+
 
 
 

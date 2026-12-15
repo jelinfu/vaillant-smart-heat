@@ -803,3 +803,73 @@ def test_controller_post_dhw_soft_recovery_caps_flow_and_ignores_negative_slope(
         post_dhw_recovery=True,
     )
     assert bd_large.desired_flow_temp <= round(bd_large.feedforward_flow_temp + 1.0, 1) + 0.05
+
+
+def test_controller_conditional_integration_prevents_windup_at_flow_limits():
+    """When desired_flow is already pegged at max_flow_temp / min_flow_temp, freeze integral windup."""
+    entities = EntityBinding(climate_entity="climate.zhi_neng_wang_guan", driver_mode="flow_temp")
+    params = ControllerParams(
+        kp=3.2,
+        ki=0.45,
+        kd=2.92,
+        curve_intercept=37.95,
+        curve_slope=1.196,
+        min_flow_temp=44.0,
+        max_flow_temp=65.0,
+    )
+    boiler = BoilerStatus(burning=False, flow_temp=50.0)
+    climate_attrs = {"min_temp": 30.0, "max_temp": 75.0, "target_temp_step": 0.5}
+
+    # Cold snap: outdoor=4.0°C, target=20.5°C -> feedforward alone is ~66.5°C >= max_flow_temp (65.0°C)
+    ctrl = DualLoopController()
+    for _ in range(20):
+        bd, _ = ctrl.compute(
+            weighted_temp=20.0,
+            target_temp=20.5,
+            indoor_slope_c_per_h=0.0,
+            outdoor_temp=4.0,
+            forecast_temp_2h=4.0,
+            params=params,
+            entities=entities,
+            boiler=boiler,
+            climate_attrs=climate_attrs,
+            dt_seconds=300.0,
+        )
+    assert bd.desired_flow_temp == 65.0
+    assert ctrl._integral == 0.0
+    assert bd.i_term == 0.0
+
+    # When room overshoots (error < 0), integral is still allowed to unwind normally
+    ctrl.restore_integral(2.0)
+    bd_unwind, _ = ctrl.compute(
+        weighted_temp=20.8,
+        target_temp=20.5,
+        indoor_slope_c_per_h=0.0,
+        outdoor_temp=4.0,
+        forecast_temp_2h=4.0,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        dt_seconds=300.0,
+    )
+    assert ctrl._integral < 2.0
+
+    # Mild weather pegged at min_flow_temp (44.0°C) with negative error must not wind up negative integral
+    ctrl_low = DualLoopController()
+    for _ in range(20):
+        bd_low, _ = ctrl_low.compute(
+            weighted_temp=20.8,
+            target_temp=20.5,
+            indoor_slope_c_per_h=0.0,
+            outdoor_temp=19.0,
+            forecast_temp_2h=19.0,
+            params=params,
+            entities=entities,
+            boiler=boiler,
+            climate_attrs=climate_attrs,
+            dt_seconds=300.0,
+        )
+    assert bd_low.desired_flow_temp == 44.0
+    assert ctrl_low._integral == 0.0
+

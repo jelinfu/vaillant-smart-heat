@@ -521,9 +521,20 @@ class AntiShortCycleGuard:
             )
             is_hw_anti_cycle = (boiler_burn_status_code in (7, 8)) or boiler_in_s08
             is_hw_idle_no_demand = boiler_burn_status_code == 0
+            same_as_last_sent = (
+                self._last_command_value is not None
+                and abs(new_val - self._last_command_value) < 0.05
+                and not mode_switch
+            )
 
+            # 1B) Deduplicate identical in-flight commands while cloud gateway readback catches up
+            # (CommandReconciler handles true cloud packet loss after >=60s)
+            if same_as_last_sent and since_cmd < 60:
+                throttled = True
+                cooldown = max(0, 60 - since_cmd)
+                should_send = False
             # 2) Within ±2.0°C (or ±1.0°C when persistent deficit relaxes throttle) -> no adjustment
-            if not mode_switch and effective_delta < min_effective_delta:
+            elif not mode_switch and effective_delta < min_effective_delta:
                 throttled = True
                 cooldown = 0
                 should_send = False
