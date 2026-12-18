@@ -131,7 +131,7 @@ class WorkCalendarConfig(BaseModel):
     illuminance_sensor_entity: Optional[str] = None
     light_on_lux_threshold: float = Field(default=25.0, ge=1.0, le=5000.0)
     light_off_lux_threshold: float = Field(default=15.0, ge=0.0, le=2000.0)
-    shift_departure_coast_enabled: bool = True
+    shift_departure_coast_enabled: bool = False
     shift_away_check_before_min: int = Field(default=30, ge=0, le=120)
     sync_homekit_occupancy_switch: bool = True
     any_away_require_dark: bool = True

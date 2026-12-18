@@ -8,6 +8,43 @@ from typing import Any, Deque, Dict, Optional, Tuple
 
 from .models import ControllerBreakdown, ControllerParams, GuardStatus
 
+SENSOR_LAG_MIN_MINUTES: float = 12.0
+SENSOR_LAG_MAX_DEFICIT_HOLD_MINUTES: float = 35.0
+SENSOR_LAG_NEAR_TARGET_MARGIN_C: float = 0.15
+
+
+def is_sensor_lag_guard_active(
+    *,
+    arrival_boost_active: bool,
+    schedule_phase: str,
+    sensor_lag_minutes: float,
+    recent_burn_min: float,
+    weighted_temp: Optional[float],
+    target_temp: float,
+) -> bool:
+    """Return True when BLE step-reporting lag should pause upward flow bumps / positive I accumulation.
+
+    For genuine deficits (> 0.15°C below target), cap the hold at 35 minutes: if room readings still have
+    not budged after 35 minutes of recent heating, the system is in thermal equilibrium rather than waiting
+    on a delayed BLE packet, so integral/flow advancement is released. Near target (within 0.15°C), keep lag
+    protection active to prevent overshoot.
+    """
+    if (
+        arrival_boost_active
+        or schedule_phase in ("early_coast", "ramp_down")
+        or sensor_lag_minutes < SENSOR_LAG_MIN_MINUTES
+        or recent_burn_min < 4.0
+        or weighted_temp is None
+        or weighted_temp < target_temp - 0.35
+    ):
+        return False
+    if (
+        weighted_temp < target_temp - SENSOR_LAG_NEAR_TARGET_MARGIN_C
+        and sensor_lag_minutes > SENSOR_LAG_MAX_DEFICIT_HOLD_MINUTES
+    ):
+        return False
+    return True
+
 
 class AntiShortCycleGuard:
     """Protects radiator boilers against frequent ignition cycles and API flooding."""
@@ -368,13 +405,13 @@ class AntiShortCycleGuard:
             upper_deadband = params.hysteresis_c
         wake_margin = min(0.15, params.hysteresis_c)
 
-        sensor_lag_guard = bool(
-            not arrival_boost_active
-            and schedule_phase not in ("early_coast", "ramp_down")
-            and sensor_lag_minutes >= 12.0
-            and recent_burn_min >= 4.0
-            and weighted_temp is not None
-            and weighted_temp >= target_temp - 0.35
+        sensor_lag_guard = is_sensor_lag_guard_active(
+            arrival_boost_active=arrival_boost_active,
+            schedule_phase=schedule_phase,
+            sensor_lag_minutes=sensor_lag_minutes,
+            recent_burn_min=recent_burn_min,
+            weighted_temp=weighted_temp,
+            target_temp=target_temp,
         )
         est_unreported_rise = min(0.22, recent_burn_min * 0.018) if sensor_lag_guard else 0.0
         lag_triggered_hold = False

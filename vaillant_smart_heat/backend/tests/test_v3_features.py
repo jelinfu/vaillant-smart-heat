@@ -36,7 +36,7 @@ def test_version_consistency_across_all_files():
     repo_root = Path(__file__).resolve().parents[3]
     addon_root = repo_root / "vaillant_smart_heat"
 
-    assert APP_VERSION == "4.0.1"
+    assert APP_VERSION == "4.0.2"
 
     config_text = (addon_root / "config.yaml").read_text(encoding="utf-8")
     assert f'version: "{APP_VERSION}"' in config_text
@@ -1210,4 +1210,130 @@ def test_v306_commute_preheat_cap_near_bedtime_and_early_morning_cap() -> None:
     )
     assert ph_normal == "preheat"
     assert tgt_normal > 20.3
+
+
+def test_v402_sensor_lag_guard_releases_thermal_equilibrium_stall_and_departure_coast_default() -> None:
+    """Release BLE lag integral/upward freeze after >35m stall when deficit >0.15°C; default departure coast off."""
+    from app.guard import is_sensor_lag_guard_active
+
+    assert WorkCalendarConfig().shift_departure_coast_enabled is False
+
+    params = ControllerParams()
+    t0 = datetime(2026, 12, 18, 4, 0, tzinfo=timezone.utc)
+    guard = AntiShortCycleGuard()
+    bd = ControllerBreakdown(
+        active_driver_mode="flow_temp",
+        desired_flow_temp=68.0,
+        recommended_command_value=68.0,
+        recommended_service="climate.set_temperature",
+        recommended_entity="climate.vaillant",
+    )
+    cmd = {
+        "domain": "climate",
+        "service": "set_temperature",
+        "entity_id": "climate.vaillant",
+        "payload": {"entity_id": "climate.vaillant", "temperature": 68.0},
+        "value": 68.0,
+    }
+    for step in range(12):
+        guard.evaluate(
+            now=t0 + timedelta(seconds=30 * step),
+            weighted_temp=19.94,
+            target_temp=20.2,
+            boiler_burning=True,
+            flow_temp=65.0,
+            breakdown=bd,
+            command_spec=cmd,
+            params=params,
+            dt_seconds=30.0,
+        )
+    guard.mark_command_sent(t0, 65.5)
+
+    # 1) At 20 min lag with 0.26°C deficit (19.94 vs 20.2), BLE lag guard temporarily pauses upward bump
+    t20 = t0 + timedelta(minutes=20)
+    st_hold, send_hold, _ = guard.evaluate(
+        now=t20,
+        weighted_temp=19.94,
+        target_temp=20.2,
+        boiler_burning=False,
+        flow_temp=40.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=65.5,
+        sensor_lag_minutes=20.0,
+        dt_seconds=30.0,
+    )
+    assert st_hold.sensor_lag_guard_active is True
+    assert send_hold is False
+
+    # 2) Another intermittent burn around t+22m..t+27m keeps recent_burn_min >= 5m, yet at t+38m (>35m)
+    #    with unchanged 0.26°C deficit -> thermal equilibrium stall, release freeze & allow upward bump
+    for step in range(10):
+        guard.evaluate(
+            now=t0 + timedelta(minutes=22, seconds=30 * step),
+            weighted_temp=19.94,
+            target_temp=20.2,
+            boiler_burning=True,
+            flow_temp=65.0,
+            breakdown=bd,
+            command_spec=cmd,
+            params=params,
+            dt_seconds=30.0,
+        )
+    guard.evaluate(
+        now=t0 + timedelta(minutes=27),
+        weighted_temp=19.94,
+        target_temp=20.2,
+        boiler_burning=False,
+        flow_temp=45.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=65.5,
+        sensor_lag_minutes=27.0,
+        dt_seconds=30.0,
+    )
+    t43 = t0 + timedelta(minutes=43)
+    assert guard.get_recent_burn_minutes(t43) >= 5.0
+    assert (
+        is_sensor_lag_guard_active(
+            arrival_boost_active=False,
+            schedule_phase="steady",
+            sensor_lag_minutes=43.0,
+            recent_burn_min=guard.get_recent_burn_minutes(t43),
+            weighted_temp=19.94,
+            target_temp=20.2,
+        )
+        is False
+    )
+    st_rel, send_rel, _ = guard.evaluate(
+        now=t43,
+        weighted_temp=19.94,
+        target_temp=20.2,
+        boiler_burning=False,
+        flow_temp=40.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=65.5,
+        sensor_lag_minutes=43.0,
+        dt_seconds=30.0,
+    )
+    assert st_rel.sensor_lag_guard_active is False
+    assert send_rel is True
+
+    # 3) Near target (within 0.15°C, e.g. 20.10 vs 20.2) keeps overshoot protection even past 35 min
+    assert (
+        is_sensor_lag_guard_active(
+            arrival_boost_active=False,
+            schedule_phase="steady",
+            sensor_lag_minutes=45.0,
+            recent_burn_min=6.0,
+            weighted_temp=20.10,
+            target_temp=20.2,
+        )
+        is True
+    )
+
 

@@ -176,7 +176,7 @@ const DEFAULT_WORK_CALENDAR: WorkCalendarConfig = {
   illuminance_sensor_entity: null,
   light_on_lux_threshold: 25,
   light_off_lux_threshold: 15,
-  shift_departure_coast_enabled: true,
+  shift_departure_coast_enabled: false,
   shift_away_check_before_min: 30,
   sync_homekit_occupancy_switch: true,
   any_away_require_dark: true,

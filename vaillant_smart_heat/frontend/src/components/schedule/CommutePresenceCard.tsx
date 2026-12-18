@@ -423,7 +423,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
               <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
                 <input
                   type="checkbox"
-                  checked={calCfg.shift_departure_coast_enabled ?? true}
+                  checked={calCfg.shift_departure_coast_enabled ?? false}
                   onChange={(e) =>
                     onChange({ ...calCfg, shift_departure_coast_enabled: e.target.checked })
                   }

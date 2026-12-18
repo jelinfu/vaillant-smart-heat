@@ -21,7 +21,7 @@ from .fusion import (
     resolve_schedule_with_ramps,
 )
 from .gas_ledger import BeijingGasLedgerService, _safe_float
-from .guard import AntiShortCycleGuard
+from .guard import AntiShortCycleGuard, is_sensor_lag_guard_active
 from .ha_client import HAClient, is_supervisor_env
 from .hydronic import analyze_hydronic_balance
 from .learner import SelfLearningEngine
@@ -987,13 +987,16 @@ class HeatingEngine:
             sensor_lag_min = self.fusion.get_weighted_sensor_lag_minutes(now_utc, rooms)
             recent_burn_min = self.guard.get_recent_burn_minutes(now_utc, window_minutes=35)
             lag_freeze_integral = bool(
-                not (commute_status.arrival_boost_active or commute_status.coming_home_active)
-                and sched_phase not in ("early_coast", "ramp_down")
-                and sensor_lag_min >= 12.0
-                and recent_burn_min >= 4.0
-                and weighted_temp is not None
-                and weighted_temp >= target_temp - 0.35
+                weighted_temp is not None
                 and weighted_temp < target_temp
+                and is_sensor_lag_guard_active(
+                    arrival_boost_active=(commute_status.arrival_boost_active or commute_status.coming_home_active),
+                    schedule_phase=sched_phase,
+                    sensor_lag_minutes=sensor_lag_min,
+                    recent_burn_min=recent_burn_min,
+                    weighted_temp=weighted_temp,
+                    target_temp=target_temp,
+                )
             )
 
             breakdown, command_spec = self.controller.compute(
