@@ -167,6 +167,7 @@ const DEFAULT_WORK_CALENDAR: WorkCalendarConfig = {
   work_keywords: '班,值班',
   leave_early_minutes: 60,
   commute_minutes: 35,
+  preheat_grace_minutes: 45,
   eco_target_temp: 20.0,
   away_mode_scope: 'shift_only',
   away_debounce_minutes: 15,
@@ -370,9 +371,9 @@ export const Schedule: React.FC<ScheduleProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/90 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 glass-surface rounded-[24px] p-4">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-400/15 text-amber-400">
             <CalendarClock className="h-5 w-5" />
           </div>
           <div>
@@ -386,14 +387,14 @@ export const Schedule: React.FC<ScheduleProps> = ({
         <div className="flex items-center gap-2">
           <button
             onClick={addBlock}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.13] bg-white/[0.09] px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-white/[0.14]"
           >
             <Plus className="h-4 w-4" /> 添加时段
           </button>
           <button
             disabled={saving}
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl glass-button-primary px-4 py-2 text-xs font-semibold disabled:opacity-50"
           >
             <Save className="h-4 w-4" /> {saving ? '保存中...' : isDirty ? '保存全部排程 (未保存)' : '保存全部排程'}
           </button>
@@ -404,8 +405,8 @@ export const Schedule: React.FC<ScheduleProps> = ({
         <div
           className={`rounded-xl border px-4 py-2.5 text-xs ${
             message.ok
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-              : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+              ? 'border-emerald-300/30 bg-emerald-400/12 text-emerald-300'
+              : 'border-rose-400/35 bg-rose-500/12 text-rose-300'
           }`}
         >
           {message.text}
@@ -414,14 +415,14 @@ export const Schedule: React.FC<ScheduleProps> = ({
 
       {/* 24h Target Schedule Preview Curve */}
       {previewData.length > 0 && (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+        <div className="glass-surface rounded-[24px] p-4">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-slate-200">
               24小时目标室温排程曲线（明日预报 {Math.round(outLow)}~{Math.round(outHigh)}°C）
             </span>
             <div className="flex flex-wrap items-center gap-2">
               {estTomorrowGas && (
-                <span className="rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
+                <span className="rounded-full border border-amber-300/30 bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
                   按当前排程明日预计采暖 ≈ {estTomorrowGas.m3.toFixed(1)} m³（≈ ¥{estTomorrowGas.yuan}）
                 </span>
               )}
@@ -437,15 +438,18 @@ export const Schedule: React.FC<ScheduleProps> = ({
                     <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="time" stroke="#64748b" fontSize={11} minTickGap={28} />
-                <YAxis width={40} domain={['dataMin - 0.5', 'dataMax + 0.5']} stroke="#94a3b8" fontSize={11} unit="°C" />
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.07)" />
+                <XAxis dataKey="time" stroke="rgba(226,232,240,0.45)" fontSize={11} minTickGap={28} />
+                <YAxis width={40} domain={['dataMin - 0.5', 'dataMax + 0.5']} stroke="rgba(226,232,240,0.55)" fontSize={11} unit="°C" />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: '#0f172a',
-                    borderColor: '#334155',
-                    borderRadius: '10px',
+                    backgroundColor: 'rgba(10, 15, 28, 0.84)',
+                    borderColor: 'rgba(255, 255, 255, 0.16)',
+                    borderRadius: '14px',
                     fontSize: '12px',
+                    backdropFilter: 'blur(20px)',
+                    WebkitBackdropFilter: 'blur(20px)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18), 0 12px 32px -12px rgba(0,0,0,0.75)',
                   }}
                 />
                 <Legend wrapperStyle={{ fontSize: '11px' }} />
@@ -467,12 +471,12 @@ export const Schedule: React.FC<ScheduleProps> = ({
         {items.map((blk) => {
           const roomShares = computeRoomShares(blk, activeRooms);
           return (
-            <div key={blk.id} className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5">
+            <div key={blk.id} className="glass-surface rounded-[24px] p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <input
                   value={blk.name}
                   onChange={(e) => updateBlock(blk.id, { name: e.target.value })}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm font-semibold text-white focus:border-amber-500 focus:outline-none sm:w-auto sm:min-w-[220px]"
+                  className="w-full rounded-xl glass-input px-3 py-1.5 text-sm font-semibold sm:w-auto sm:min-w-[220px]"
                 />
 
                 <div className="flex flex-wrap items-center gap-3">
@@ -482,18 +486,18 @@ export const Schedule: React.FC<ScheduleProps> = ({
                       type="time"
                       value={blk.start_time}
                       onChange={(e) => updateBlock(blk.id, { start_time: e.target.value })}
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+                      className="rounded-lg glass-input px-2 py-1"
                     />
                     <span>结束</span>
                     <input
                       type="time"
                       value={blk.end_time}
                       onChange={(e) => updateBlock(blk.id, { end_time: e.target.value })}
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+                      className="rounded-lg glass-input px-2 py-1"
                     />
                   </div>
 
-                  <div className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1">
+                  <div className="flex items-center gap-1.5 rounded-xl glass-input px-2.5 py-1">
                     <span className="text-xs text-slate-400">目标室温</span>
                     <button
                       type="button"
@@ -503,7 +507,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                           target_temp: Math.max(12, Number((blk.target_temp - 0.1).toFixed(1))),
                         })
                       }
-                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200 hover:border-amber-500/50 disabled:opacity-40"
+                      className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-slate-100 hover:border-amber-300/45 disabled:opacity-40"
                       title="降温 0.1°C"
                     >
                       <Minus className="h-3 w-3" />
@@ -530,7 +534,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                           target_temp: Math.min(28, Number((blk.target_temp + 0.1).toFixed(1))),
                         })
                       }
-                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200 hover:border-amber-500/50 disabled:opacity-40"
+                      className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-slate-100 hover:border-amber-300/45 disabled:opacity-40"
                       title="升温 0.1°C"
                     >
                       <Plus className="h-3 w-3" />
@@ -560,8 +564,8 @@ export const Schedule: React.FC<ScheduleProps> = ({
                       onClick={() => toggleDay(blk, idx)}
                       className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                         active
-                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                          : 'bg-slate-950 text-slate-500 border border-slate-800 hover:text-slate-300'
+                          ? 'bg-amber-400/18 text-amber-300 border border-amber-300/35'
+                          : 'bg-black/30 text-slate-500 border border-white/[0.10] hover:text-slate-300'
                       }`}
                     >
                       {dn}
@@ -571,7 +575,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
               </div>
 
               {/* Smart Pre-Heat & Smooth Ramp-Down Controls */}
-              <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 text-xs sm:grid-cols-3">
+              <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl glass-well p-3 text-xs sm:grid-cols-3">
                 <div className="flex items-center justify-between gap-2">
                   <label className="flex cursor-pointer items-center gap-2 text-slate-200">
                     <input
@@ -595,7 +599,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                       disabled={!blk.preheat_enabled}
                       value={blk.max_preheat_minutes ?? 120}
                       onChange={(e) => updateBlock(blk.id, { max_preheat_minutes: Number(e.target.value) })}
-                      className="w-14 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-right text-amber-300 disabled:opacity-40"
+                      className="w-14 rounded glass-input px-1.5 py-0.5 text-right tabular-nums text-amber-300 disabled:opacity-40"
                     />
                     <span className="text-[11px] text-slate-400">分</span>
                   </div>
@@ -614,7 +618,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                       step="15"
                       value={blk.ramp_down_minutes ?? 0}
                       onChange={(e) => updateBlock(blk.id, { ramp_down_minutes: Number(e.target.value) })}
-                      className="w-14 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-right text-sky-300"
+                      className="w-14 rounded glass-input px-1.5 py-0.5 text-right tabular-nums text-sky-300"
                     />
                     <span className="text-[11px] text-slate-400">分</span>
                   </div>
@@ -630,7 +634,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                       step="5"
                       value={blk.early_coast_minutes ?? 25}
                       onChange={(e) => updateBlock(blk.id, { early_coast_minutes: Number(e.target.value) })}
-                      className="w-14 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-right text-emerald-300"
+                      className="w-14 rounded glass-input px-1.5 py-0.5 text-right tabular-nums text-emerald-300"
                     />
                     <span className="text-[11px] text-slate-400">分</span>
                   </div>
@@ -638,7 +642,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
               </div>
 
               {/* Room weights (100% linked) */}
-              <div className="mt-4 border-t border-slate-800 pt-4">
+              <div className="mt-4 border-t border-white/[0.10] pt-4">
                 <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                   <span>各房间测温权重（联动调节 · 总和恒为 100%）</span>
                   <span>设为 0% 时仅作面板参考展示，不参与控温</span>
@@ -650,7 +654,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                       <div
                         key={r.id}
                         className={`rounded-xl p-3 transition ${
-                          share === 0 ? 'bg-slate-950/40 opacity-75' : 'bg-slate-950/70'
+                          share === 0 ? 'bg-black/20 opacity-75' : 'bg-black/30'
                         }`}
                       >
                         <div className="flex items-center justify-between text-xs">

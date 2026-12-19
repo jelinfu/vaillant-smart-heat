@@ -256,10 +256,12 @@ def find_active_shift(
     now_utc: datetime,
     shifts: List[ShiftEvent],
     leave_early_minutes: int,
+    preheat_grace_minutes: int = 0,
 ) -> Optional[ShiftEvent]:
-    """Return the first shift whose [depart_home, arrival_home] window spans now_utc."""
+    """Return the first shift whose [depart_home, arrival_home + grace] window spans now_utc."""
     if now_utc.tzinfo is None:
         now_utc = now_utc.replace(tzinfo=timezone.utc)
+    grace_td = timedelta(minutes=max(0, int(preheat_grace_minutes)))
     for ev in shifts:
         ev_start = parse_iso_utc(ev.start_iso)
         ev_depart = (
@@ -268,7 +270,7 @@ def find_active_shift(
             else (ev_start - timedelta(minutes=max(0, int(leave_early_minutes))))
         )
         ev_arrival = parse_iso_utc(ev.arrival_home_iso)
-        if ev_depart <= now_utc <= ev_arrival:
+        if ev_depart <= now_utc <= ev_arrival + grace_td:
             return ev
     return None
 
@@ -326,9 +328,11 @@ def evaluate_commute_eco(
         now_utc = now_utc.replace(tzinfo=timezone.utc)
 
     horizon_7d = now_utc + timedelta(days=7)
+    grace_td = timedelta(minutes=max(0, int(cfg.preheat_grace_minutes)))
     upcoming_list: List[ShiftEvent] = []
     within_7d = 0
     active_shift: Optional[ShiftEvent] = None
+    grace_shift: Optional[ShiftEvent] = None
     next_shift: Optional[ShiftEvent] = None
 
     for ev in shifts:
@@ -345,6 +349,12 @@ def evaluate_commute_eco(
             within_7d += 1
         if ev_depart <= now_utc <= ev_arrival and active_shift is None:
             active_shift = ev
+        elif (
+            grace_td.total_seconds() > 0
+            and ev_arrival < now_utc <= ev_arrival + grace_td
+            and grace_shift is None
+        ):
+            grace_shift = ev
         elif ev_depart > now_utc and next_shift is None:
             next_shift = ev
 
@@ -505,6 +515,29 @@ def evaluate_commute_eco(
             msg,
             CommuteEcoStatus(state="eco_active", detail=msg, **base_status),
         )
+
+    if (
+        grace_shift is not None
+        and home_occupied is not True
+        and base_phase not in ("early_coast", "ramp_down")
+    ):
+        arrival_dt = _parse_iso_utc(grace_shift.arrival_home_iso)
+        grace_end_dt = arrival_dt + grace_td
+        near_bedtime = (
+            bedtime_coast_start_utc is not None
+            and (bedtime_coast_start_utc - arrival_dt).total_seconds() < 3600.0
+        )
+        if not near_bedtime:
+            arrival_hhmm = arrival_dt.astimezone(BEIJING_TZ).strftime("%H:%M")
+            grace_end_hhmm = grace_end_dt.astimezone(BEIJING_TZ).strftime("%H:%M")
+            msg = f"📅 已过预计到家时间（{arrival_hhmm}），保温等待归家至 {grace_end_hhmm} → {base_target:.1f}°C"
+            grace_status = dict(base_status, active_shift=grace_shift)
+            return (
+                base_target,
+                "preheat",
+                msg,
+                CommuteEcoStatus(state="preheating_home", detail=msg, **grace_status),
+            )
 
     if cfg.away_mode_scope == "any_away" and home_occupied is False:
         eco_t = round(min(base_target, cfg.eco_target_temp), 1)

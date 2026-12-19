@@ -855,7 +855,12 @@ class HeatingEngine:
                 )
 
             active_shift = (
-                find_active_shift(now_utc, self._cached_shifts, wcal.leave_early_minutes)
+                find_active_shift(
+                    now_utc,
+                    self._cached_shifts,
+                    wcal.leave_early_minutes,
+                    wcal.preheat_grace_minutes,
+                )
                 if wcal.enabled
                 else None
             )

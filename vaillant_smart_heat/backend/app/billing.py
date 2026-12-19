@@ -31,12 +31,15 @@ def anchor_gas_billing_config(
     if updated.cycle_used_manual_m3 is not None:
         if (
             updated.cycle_used_manual_m3 != prev_cfg.cycle_used_manual_m3
+            or prev_cfg.cycle_anchor_year != now_bj.year
             or not prev_cfg.cycle_anchor_updated_at
         ):
             updated.cycle_anchor_boiler_yearly_m3 = yearly_m3
+            updated.cycle_anchor_year = now_bj.year
             updated.cycle_anchor_updated_at = now_bj.isoformat()
     else:
         updated.cycle_anchor_boiler_yearly_m3 = 0.0
+        updated.cycle_anchor_year = None
         updated.cycle_anchor_updated_at = None
 
     if updated.month_total_manual_m3 is not None:
@@ -75,6 +78,17 @@ def _resolve_tier_and_price(cycle_used_m3: float, cfg: GasBillingConfig) -> tupl
     return 3, float(cfg.tier3_price), None
 
 
+def _resolve_cycle_anchor_year(cfg: GasBillingConfig, fallback_year: int) -> int:
+    if cfg.cycle_anchor_year is not None:
+        return int(cfg.cycle_anchor_year)
+    if cfg.cycle_anchor_updated_at and len(cfg.cycle_anchor_updated_at) >= 4:
+        try:
+            return int(cfg.cycle_anchor_updated_at[:4])
+        except ValueError:
+            pass
+    return fallback_year
+
+
 def build_gas_billing_summary(
     cfg: GasBillingConfig,
     boiler: BoilerStatus,
@@ -86,7 +100,7 @@ def build_gas_billing_summary(
     monthly_m3 = _boiler_monthly_total_m3(boiler)
 
     manual_calibrated = False
-    if cfg.cycle_used_manual_m3 is not None:
+    if cfg.cycle_used_manual_m3 is not None and _resolve_cycle_anchor_year(cfg, now_bj.year) == now_bj.year:
         delta_cycle = max(0.0, yearly_m3 - float(cfg.cycle_anchor_boiler_yearly_m3 or 0.0))
         cycle_used_m3 = round(float(cfg.cycle_used_manual_m3) + delta_cycle, 2)
         manual_calibrated = True

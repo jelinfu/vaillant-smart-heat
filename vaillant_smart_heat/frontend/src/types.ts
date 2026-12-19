@@ -99,6 +99,7 @@ export interface WorkCalendarConfig {
   work_keywords: string;
   leave_early_minutes?: number;
   commute_minutes: number;
+  preheat_grace_minutes?: number;
   eco_target_temp: number;
   away_mode_scope: 'shift_only' | 'any_away';
   away_debounce_minutes?: number;
@@ -164,6 +165,7 @@ export interface GasBillingConfig {
   tier2_limit_m3: number;
   cycle_used_manual_m3?: number | null;
   cycle_anchor_boiler_yearly_m3?: number;
+  cycle_anchor_year?: number | null;
   cycle_anchor_updated_at?: string | null;
   month_total_manual_m3?: number | null;
   month_anchor_boiler_monthly_m3?: number;

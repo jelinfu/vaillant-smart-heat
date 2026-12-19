@@ -122,6 +122,7 @@ class WorkCalendarConfig(BaseModel):
     work_keywords: str = "班,值班"
     leave_early_minutes: int = Field(default=60, ge=0, le=180)
     commute_minutes: int = Field(default=35, ge=0, le=180)
+    preheat_grace_minutes: int = Field(default=45, ge=0, le=180)
     eco_target_temp: float = Field(default=20.0, ge=15.0, le=25.0)
     away_mode_scope: Literal["shift_only", "any_away"] = "shift_only"
     away_debounce_minutes: int = Field(default=15, ge=0, le=60)
@@ -226,6 +227,7 @@ class GasBillingConfig(BaseModel):
     tier2_limit_m3: float = Field(default=1000.0, ge=20.0, le=100000.0)
     cycle_used_manual_m3: Optional[float] = Field(default=None, ge=0.0)
     cycle_anchor_boiler_yearly_m3: float = 0.0
+    cycle_anchor_year: Optional[int] = None
     cycle_anchor_updated_at: Optional[str] = None
     month_total_manual_m3: Optional[float] = Field(default=None, ge=0.0)
     month_anchor_boiler_monthly_m3: float = 0.0

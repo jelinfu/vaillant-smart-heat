@@ -36,7 +36,7 @@ def test_version_consistency_across_all_files():
     repo_root = Path(__file__).resolve().parents[3]
     addon_root = repo_root / "vaillant_smart_heat"
 
-    assert APP_VERSION == "4.0.2"
+    assert APP_VERSION == "4.1.0"
 
     config_text = (addon_root / "config.yaml").read_text(encoding="utf-8")
     assert f'version: "{APP_VERSION}"' in config_text
@@ -397,9 +397,10 @@ def test_ha_client_uses_ws_cache_before_rest_and_db_migrates_legacy_telemetry(tm
     """Connected WS client returns live cached states without hitting REST within 300s; legacy DB gains V3 cols."""
     # 1) Legacy DB migration test
     legacy_db_path = tmp_path / "legacy_v2.db"
+    recent_ts = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
     with sqlite3.connect(str(legacy_db_path)) as conn:
         conn.executescript(
-            """
+            f"""
             CREATE TABLE kv_config (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at TEXT NOT NULL);
             CREATE TABLE telemetry (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, outdoor_temp REAL,
@@ -411,7 +412,7 @@ def test_ha_client_uses_ws_cache_before_rest_and_db_migrates_legacy_telemetry(tm
             CREATE TABLE control_actions (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, mode TEXT NOT NULL, driver_mode TEXT NOT NULL, entity_id TEXT, service TEXT, payload_json TEXT, applied INTEGER DEFAULT 0, reason TEXT);
             CREATE TABLE learning_history (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, rmse REAL, max_overshoot REAL, cycles_per_hour REAL, comfort_score REAL, efficiency_score REAL, estimated_loss_u REAL, estimated_heat_gain REAL, old_params_json TEXT NOT NULL, new_params_json TEXT NOT NULL, summary TEXT NOT NULL, applied INTEGER DEFAULT 1);
             INSERT INTO telemetry (ts, weighted_temp, target_temp, boiler_burning, room_temps_json, guard_reason)
-            VALUES ('2026-12-09T01:00:00+00:00', 20.1, 20.5, 1, '{}', 'ok');
+            VALUES ('{recent_ts}', 20.1, 20.5, 1, '{{}}', 'ok');
             """
         )
 
@@ -1323,7 +1324,19 @@ def test_v402_sensor_lag_guard_releases_thermal_equilibrium_stall_and_departure_
     assert st_rel.sensor_lag_guard_active is False
     assert send_rel is True
 
-    # 3) Near target (within 0.15°C, e.g. 20.10 vs 20.2) keeps overshoot protection even past 35 min
+    # 3) Unified 12..35 min window (v4.1.0): 14 min protects against BLE lag near target,
+    #    while >35 min stall (even near target 20.10 vs 20.2) releases synthetic unreported-rise hold.
+    assert (
+        is_sensor_lag_guard_active(
+            arrival_boost_active=False,
+            schedule_phase="steady",
+            sensor_lag_minutes=14.0,
+            recent_burn_min=6.0,
+            weighted_temp=20.10,
+            target_temp=20.2,
+        )
+        is True
+    )
     assert (
         is_sensor_lag_guard_active(
             arrival_boost_active=False,
@@ -1333,7 +1346,291 @@ def test_v402_sensor_lag_guard_releases_thermal_equilibrium_stall_and_departure_
             weighted_temp=20.10,
             target_temp=20.2,
         )
-        is True
+        is False
     )
+
+
+def test_v410_preheat_grace_window_and_fallback() -> None:
+    """Late arrival within 45 min grace keeps preheating_home; past grace falls back to eco_active; home resets normal."""
+    from app.models import ShiftEvent
+    from app.work_calendar import evaluate_commute_eco, find_active_shift
+
+    params = ControllerParams(estimated_warmup_rate_c_per_h=0.45)
+    wcal = WorkCalendarConfig(
+        enabled=True,
+        eco_target_temp=19.5,
+        leave_early_minutes=60,
+        commute_minutes=30,
+        preheat_grace_minutes=45,
+    )
+    shift = ShiftEvent(
+        summary="R580",
+        depart_home_iso="2026-12-19T09:00:00+08:00",
+        start_iso="2026-12-19T10:00:00+08:00",
+        end_iso="2026-12-19T19:00:00+08:00",
+        arrival_home_iso="2026-12-19T19:30:00+08:00",
+    )
+    bedtime_coast = datetime(2026, 12, 19, 22, 0, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+
+    # 1) 25 min late (19:55) with nobody home yet -> still inside 45 min grace, keep preheating
+    t_grace = datetime(2026, 12, 19, 19, 55, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+    assert find_active_shift(t_grace, [shift], 60, 45) is not None
+    tgt_g, ph_g, _, cs_g = evaluate_commute_eco(
+        now_utc=t_grace,
+        base_target=20.3,
+        base_phase="steady",
+        base_detail="",
+        current_temp=19.7,
+        outdoor_temp=4.0,
+        params=params,
+        cfg=wcal,
+        shifts=[shift],
+        home_occupied=False,
+        coming_home_until=None,
+        arrival_boost_until=None,
+        last_sync_at=None,
+        sync_error=None,
+        override_active=False,
+        bedtime_coast_start_utc=bedtime_coast,
+    )
+    assert tgt_g == 20.3
+    assert ph_g == "preheat"
+    assert cs_g.state == "preheating_home"
+    assert "保温等待归家" in cs_g.detail
+
+    # 2) User arrives during grace (home_occupied=True) -> normal comfort
+    tgt_h, ph_h, _, cs_h = evaluate_commute_eco(
+        now_utc=t_grace,
+        base_target=20.3,
+        base_phase="steady",
+        base_detail="",
+        current_temp=19.7,
+        outdoor_temp=4.0,
+        params=params,
+        cfg=wcal,
+        shifts=[shift],
+        home_occupied=True,
+        coming_home_until=None,
+        arrival_boost_until=None,
+        last_sync_at=None,
+        sync_error=None,
+        override_active=False,
+        bedtime_coast_start_utc=bedtime_coast,
+    )
+    assert tgt_h == 20.3
+    assert ph_h == "steady"
+    assert cs_h.state == "normal"
+
+    # 3) 50 min late (20:20) still away -> grace expired, fall back to eco_active
+    t_after = datetime(2026, 12, 19, 20, 20, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+    assert find_active_shift(t_after, [shift], 60, 45) is None
+    wcal_any = wcal.model_copy(update={"away_mode_scope": "any_away"})
+    tgt_a, ph_a, _, cs_a = evaluate_commute_eco(
+        now_utc=t_after,
+        base_target=20.3,
+        base_phase="steady",
+        base_detail="",
+        current_temp=19.7,
+        outdoor_temp=4.0,
+        params=params,
+        cfg=wcal_any,
+        shifts=[shift],
+        home_occupied=False,
+        coming_home_until=None,
+        arrival_boost_until=None,
+        last_sync_at=None,
+        sync_error=None,
+        override_active=False,
+        bedtime_coast_start_utc=bedtime_coast,
+    )
+    assert tgt_a == 19.5
+    assert ph_a == "steady"
+    assert cs_a.state == "eco_active"
+
+    # 4) Late shift arriving <60 min before bedtime coast skips grace preheat
+    shift_late = ShiftEvent(
+        summary="R580",
+        depart_home_iso="2026-12-19T11:00:00+08:00",
+        start_iso="2026-12-19T12:00:00+08:00",
+        end_iso="2026-12-19T21:00:00+08:00",
+        arrival_home_iso="2026-12-19T21:30:00+08:00",
+    )
+    t_late = datetime(2026, 12, 19, 21, 40, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+    tgt_l, _, _, cs_l = evaluate_commute_eco(
+        now_utc=t_late,
+        base_target=20.3,
+        base_phase="steady",
+        base_detail="",
+        current_temp=19.7,
+        outdoor_temp=4.0,
+        params=params,
+        cfg=wcal_any,
+        shifts=[shift_late],
+        home_occupied=False,
+        coming_home_until=None,
+        arrival_boost_until=None,
+        last_sync_at=None,
+        sync_error=None,
+        override_active=False,
+        bedtime_coast_start_utc=bedtime_coast,
+    )
+    assert tgt_l == 19.5
+    assert cs_l.state == "eco_active"
+
+
+def test_v410_guard_same_target_idempotency_and_ki_integral_cap() -> None:
+    """After reset_command_cooldown(), skip resending identical gateway target; cap i_term to <= +11.5°C at ki=0.85."""
+    from app.controller import DualLoopController
+    from app.models import BoilerStatus, EntityBinding
+
+    params = ControllerParams(ki=0.85, max_flow_temp=70.0, min_flow_temp=44.0)
+    guard = AntiShortCycleGuard()
+    guard.reset_command_cooldown()
+    bd = ControllerBreakdown(
+        active_driver_mode="flow_temp",
+        desired_flow_temp=70.0,
+        recommended_command_value=70.0,
+        recommended_service="climate.set_temperature",
+        recommended_entity="climate.vaillant",
+    )
+    cmd = {
+        "domain": "climate",
+        "service": "set_temperature",
+        "entity_id": "climate.vaillant",
+        "payload": {"entity_id": "climate.vaillant", "temperature": 70.0},
+        "value": 70.0,
+    }
+    st, should_send, _ = guard.evaluate(
+        now=datetime(2026, 12, 19, 13, 0, tzinfo=timezone.utc),
+        weighted_temp=19.9,
+        target_temp=20.3,
+        boiler_burning=False,
+        flow_temp=48.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=70.0,
+    )
+    assert should_send is False
+    assert st.command_throttled is True
+
+    # High ki=0.85 with sustained deficit caps i_term at +11.5°C (not +21.4°C)
+    ctrl = DualLoopController()
+    ent = EntityBinding(climate_entity="climate.vaillant", driver_mode="flow_temp")
+    boiler = BoilerStatus(burning=False, flow_temp=45.0)
+    last_bd = None
+    for _ in range(40):
+        last_bd, _ = ctrl.compute(
+            weighted_temp=19.7,
+            target_temp=20.2,
+            indoor_slope_c_per_h=0.0,
+            outdoor_temp=18.0,  # mild outdoor so output stays below max_flow_temp saturation
+            forecast_temp_2h=18.0,
+            params=ControllerParams(ki=0.85, curve_intercept=30.0, max_flow_temp=75.0, min_flow_temp=40.0),
+            entities=ent,
+            boiler=boiler,
+            dt_seconds=1800.0,
+            allow_integral=True,
+        )
+    assert last_bd is not None
+    assert last_bd.i_term <= 11.51
+
+
+def test_v410_gas_ledger_realtime_yearly_and_jan1_reset(tmp_path) -> None:
+    """Live yearly ledger tracks increments while cloud yearly is frozen; Beijing Jan 1 00:00 resets cleanly."""
+    from app.billing import anchor_gas_billing_config, build_gas_billing_summary
+    from app.gas_ledger import BeijingGasLedgerService
+    from app.models import BoilerStatus, GasBillingConfig
+
+    db = Database(db_path=tmp_path / "gas_v410.db")
+    svc = BeijingGasLedgerService(db)
+
+    # Dec 30 2026: initial snapshot with frozen cloud yearly=2428.5 (factor=0.077 -> raw=31539.0)
+    t_dec30 = datetime(2026, 12, 30, 10, 0, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+    svc.update_ch_ledger(t_dec30, raw_today=100.0, raw_yesterday=90.0, raw_monthly=1500.0, factor=0.077, raw_yearly=31539.0)
+    svc.update_dhw_ledger(t_dec30, raw_today=1.0, raw_yesterday=2.0, raw_monthly=120.0, raw_yearly=1020.0)
+
+    boiler0 = BoilerStatus(
+        gas_yearly_kwh=round(svc.get_ch_yearly_raw(t_dec30, 31539.0) * 0.077, 1),
+        dhw_gas_yearly_kwh=round(svc.get_dhw_yearly_raw(t_dec30, 1020.0) * 1.0, 1),
+    )
+    cfg = anchor_gas_billing_config(
+        GasBillingConfig(tier1_limit_m3=400.0, tier1_price=2.13, tier2_price=2.95, cycle_used_manual_m3=345.0),
+        GasBillingConfig(),
+        boiler0,
+        t_dec30.astimezone(BEIJING_TZ),
+    )
+    assert cfg.cycle_anchor_year == 2026
+
+    # Later on Dec 30: +1000 raw CH kWh burned (= +77 cal kWh = +7.7 m³), while cloud yearly stays frozen!
+    t_dec30_b = datetime(2026, 12, 30, 22, 0, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+    svc.update_ch_ledger(t_dec30_b, raw_today=1100.0, raw_yesterday=90.0, raw_monthly=1500.0, factor=0.077, raw_yearly=31539.0)
+    boiler1 = BoilerStatus(
+        gas_yearly_kwh=round(svc.get_ch_yearly_raw(t_dec30_b, 31539.0) * 0.077, 1),
+        dhw_gas_yearly_kwh=round(svc.get_dhw_yearly_raw(t_dec30_b, 1020.0) * 1.0, 1),
+    )
+    sum1 = build_gas_billing_summary(cfg, boiler1, t_dec30_b.astimezone(BEIJING_TZ))
+    assert sum1.manual_calibrated is True
+    assert abs(sum1.cycle_used_m3 - 352.7) < 0.2
+
+    # Beijing 2027-01-01 00:05: EU cloud yearly STILL reports stale 31539.0 / 1020.0!
+    t_jan1 = datetime(2027, 1, 1, 0, 5, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+    svc.update_ch_ledger(t_jan1, raw_today=1120.0, raw_yesterday=90.0, raw_monthly=1500.0, factor=0.077, raw_yearly=31539.0)
+    svc.update_dhw_ledger(t_jan1, raw_today=1.5, raw_yesterday=2.0, raw_monthly=120.0, raw_yearly=1020.0)
+    ch_y_2027 = svc.get_ch_yearly_raw(t_jan1, 31539.0)
+    dhw_y_2027 = svc.get_dhw_yearly_raw(t_jan1, 1020.0)
+    assert ch_y_2027 is not None and abs(ch_y_2027 - 20.0) < 0.1
+    assert dhw_y_2027 is not None and abs(dhw_y_2027 - 0.5) < 0.1
+
+    boiler_2027 = BoilerStatus(
+        gas_yearly_kwh=round(ch_y_2027 * 0.077, 1),
+        dhw_gas_yearly_kwh=round(dhw_y_2027 * 1.0, 1),
+    )
+    sum_2027 = build_gas_billing_summary(cfg, boiler_2027, t_jan1.astimezone(BEIJING_TZ))
+    assert sum_2027.manual_calibrated is False
+    assert sum_2027.active_tier == 1
+    assert sum_2027.cycle_used_m3 < 1.0
+
+
+def test_v410_learner_radiator_cycle_threshold_and_eco_isolation(tmp_path) -> None:
+    """Radiator cycles_per_hour=2.5 does not widen hysteresis; eco_active under-temp does not bias home curve."""
+    from app.learner import SelfLearningEngine
+
+    db = Database(db_path=tmp_path / "learn_v410.db")
+    t0 = datetime.now(timezone.utc) - timedelta(hours=10)
+    for i in range(120):
+        ts = t0 + timedelta(minutes=5 * i)
+        # Alternate burning to yield ~2.5 ignitions/h in a 10h window (25 rising edges)
+        burning = (i % 5) in (0, 1)
+        # First 60 samples are eco_active with big cold deficit; last 60 are normal steady on target
+        is_eco = i < 60
+        db.insert_telemetry(
+            ts=ts.isoformat(),
+            outdoor_temp=5.0,
+            forecast_temp_2h=5.0,
+            weighted_temp=18.8 if is_eco else 20.2,
+            target_temp=19.9 if is_eco else 20.2,
+            indoor_slope_c_per_h=0.0,
+            flow_temp=65.0,
+            return_temp=59.0,
+            boiler_burning=burning,
+            active_driver_mode="flow_temp",
+            recommended_output=65.0,
+            applied_output=65.0,
+            control_mode="active",
+            room_temps={"living": 18.8 if is_eco else 20.2},
+            guard_reason="双闭环预测稳态运行中",
+            data_quality="clean",
+            commute_state="eco_active" if is_eco else "normal",
+        )
+
+    params = ControllerParams(curve_slope=1.196, curve_intercept=37.95, hysteresis_c=0.2, ki=0.85, max_flow_temp=70.0)
+    snap, _ = SelfLearningEngine(db).run_review(params, hours=24, apply_changes=False)
+    assert snap.cycles_per_hour > 2.2 and snap.cycles_per_hour <= 3.8
+    assert snap.new_params["hysteresis_c"] == 0.2
+    assert snap.new_params["curve_intercept"] == 37.95
+    assert snap.old_params["ki"] == 0.85
+    assert snap.old_params["max_flow_temp"] == 70.0
+
 
 

@@ -31,6 +31,9 @@ def is_flow_temp_climate_attrs(climate_attrs: Optional[Dict[str, Any]]) -> bool:
 class DualLoopController:
     """Outdoor climate feedforward + weighted indoor PID + thermal slope damping."""
 
+    MAX_I_TERM_C: float = 11.5
+    MIN_I_TERM_C: float = -9.5
+
     def __init__(self) -> None:
         self._integral: float = 0.0
 
@@ -151,7 +154,13 @@ class DualLoopController:
                     self._integral -= bleed
                 else:
                     self._integral += error * dt_h
-                self._integral = max(-3.5, min(4.2, self._integral))
+
+            if params.ki > 0.0:
+                max_int = min(4.2, self.MAX_I_TERM_C / (params.ki * 6.0))
+                min_int = max(-3.5, self.MIN_I_TERM_C / (params.ki * 6.0))
+            else:
+                max_int, min_int = 4.2, -3.5
+            self._integral = max(min_int, min(max_int, self._integral))
 
             i_term = params.ki * self._integral * 6.0
             raw_flow = feedforward + p_term + i_term - d_term

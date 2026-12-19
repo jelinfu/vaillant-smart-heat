@@ -110,8 +110,9 @@ class BeijingGasLedgerService:
         raw_monthly: Optional[float],
         reset_drop_threshold: float,
         bootstrap_fn: Optional[Callable[[], Optional[Dict[str, Any]]]] = None,
+        raw_yearly: Optional[float] = None,
     ) -> Tuple[Optional[Dict[str, Any]], Optional[float], Optional[float], Optional[float], Optional[float]]:
-        """Advance a Beijing-time daily/monthly gas ledger regardless of gateway clock."""
+        """Advance a Beijing-time daily/monthly/yearly gas ledger regardless of gateway clock."""
         if raw_today is None or raw_today < 0:
             return ledger, raw_today, raw_yesterday, raw_monthly, raw_yesterday
 
@@ -121,6 +122,7 @@ class BeijingGasLedgerService:
         today_bj = now_bj.strftime("%Y-%m-%d")
         yesterday_bj = (now_bj - timedelta(days=1)).strftime("%Y-%m-%d")
         month_bj = now_bj.strftime("%Y-%m")
+        year_bj = now_bj.strftime("%Y")
 
         if ledger is None:
             boot = bootstrap_fn() if bootstrap_fn is not None else None
@@ -128,13 +130,20 @@ class BeijingGasLedgerService:
                 ledger = boot
             else:
                 monthly_init = {month_bj: round(raw_monthly, 4)} if raw_monthly is not None else {}
+                yearly_init: Dict[str, float] = {}
+                if raw_yearly is not None or raw_monthly is not None:
+                    yearly_init[year_bj] = round(max(raw_yearly or 0.0, raw_monthly or 0.0), 4)
                 new_ledger: Dict[str, Any] = {
                     "last_raw_today": round(raw_today, 4),
                     "last_day_bj": today_bj,
                     "last_month_bj": month_bj,
+                    "last_year_bj": year_bj,
                     "daily_raw": {today_bj: round(raw_today, 4)},
                     "day_started_at": {today_bj: now_bj.isoformat()},
                     "monthly_raw": monthly_init,
+                    "yearly_raw": yearly_init,
+                    "yearly_cloud_synced": True,
+                    "prev_year_cloud_ref": round(raw_yearly, 4) if raw_yearly is not None else None,
                 }
                 save_fn(new_ledger)
                 return new_ledger, raw_today, raw_yesterday, raw_monthly, raw_yesterday
@@ -142,6 +151,7 @@ class BeijingGasLedgerService:
         daily_raw: Dict[str, float] = dict(ledger.get("daily_raw") or {})
         day_started_at: Dict[str, str] = dict(ledger.get("day_started_at") or {})
         monthly_raw: Dict[str, float] = dict(ledger.get("monthly_raw") or {})
+        yearly_raw: Dict[str, float] = dict(ledger.get("yearly_raw") or {})
 
         prev = _safe_float(ledger.get("last_raw_today"))
         if prev is None:
@@ -156,7 +166,12 @@ class BeijingGasLedgerService:
 
         day_rolled = today_bj != ledger.get("last_day_bj")
         month_rolled = month_bj != ledger.get("last_month_bj")
+        prev_year_bj = ledger.get("last_year_bj")
+        year_rolled = prev_year_bj is not None and year_bj != prev_year_bj
         seeded_month = False
+        seeded_year = False
+        yearly_cloud_synced = bool(ledger.get("yearly_cloud_synced", True))
+        prev_year_cloud_ref = _safe_float(ledger.get("prev_year_cloud_ref"))
 
         if day_rolled:
             daily_raw[today_bj] = round(delta, 4)
@@ -175,6 +190,33 @@ class BeijingGasLedgerService:
         else:
             monthly_raw[month_bj] = round(float(monthly_raw.get(month_bj, 0.0)) + delta, 4)
 
+        if year_rolled:
+            # Beijing Jan 1 00:00 reset: ignore stale European-timezone cloud yearly counter until it drops
+            yearly_raw[year_bj] = round(delta, 4)
+            prev_year_cloud_ref = raw_yearly
+            yearly_cloud_synced = not (raw_yearly is not None and raw_yearly > max(delta + 20.0, 50.0))
+        elif year_bj not in yearly_raw:
+            if raw_yearly is not None or month_bj in monthly_raw or raw_monthly is not None:
+                month_base = float(monthly_raw.get(month_bj, raw_monthly or 0.0))
+                yearly_raw[year_bj] = round(max(raw_yearly or 0.0, month_base), 4)
+                yearly_cloud_synced = True
+                prev_year_cloud_ref = raw_yearly
+                seeded_year = True
+        else:
+            cur_y = round(float(yearly_raw[year_bj]) + delta, 4)
+            if not yearly_cloud_synced and raw_yearly is not None:
+                cloud_dropped = (
+                    raw_yearly <= max(cur_y + 20.0, 50.0)
+                    or (prev_year_cloud_ref is not None and prev_year_cloud_ref > 0 and raw_yearly < prev_year_cloud_ref * 0.5)
+                )
+                if cloud_dropped:
+                    yearly_cloud_synced = True
+                    seeded_year = True
+            if yearly_cloud_synced and raw_yearly is not None and raw_yearly > cur_y:
+                cur_y = round(raw_yearly, 4)
+                seeded_year = True
+            yearly_raw[year_bj] = cur_y
+
         if len(daily_raw) > 40:
             keep_days = sorted(daily_raw.keys())[-40:]
             daily_raw = {k: daily_raw[k] for k in keep_days}
@@ -182,15 +224,22 @@ class BeijingGasLedgerService:
         if len(monthly_raw) > 13:
             keep_months = sorted(monthly_raw.keys())[-13:]
             monthly_raw = {k: monthly_raw[k] for k in keep_months}
+        if len(yearly_raw) > 3:
+            keep_years = sorted(yearly_raw.keys())[-3:]
+            yearly_raw = {k: yearly_raw[k] for k in keep_years}
 
         ledger["last_raw_today"] = round(raw_today, 4)
         ledger["last_day_bj"] = today_bj
         ledger["last_month_bj"] = month_bj
+        ledger["last_year_bj"] = year_bj
         ledger["daily_raw"] = daily_raw
         ledger["day_started_at"] = day_started_at
         ledger["monthly_raw"] = monthly_raw
+        ledger["yearly_raw"] = yearly_raw
+        ledger["yearly_cloud_synced"] = yearly_cloud_synced
+        ledger["prev_year_cloud_ref"] = round(prev_year_cloud_ref, 4) if prev_year_cloud_ref is not None else None
 
-        if delta > 0 or day_rolled or month_rolled or seeded_month:
+        if delta > 0 or day_rolled or month_rolled or year_rolled or seeded_month or seeded_year:
             save_fn(ledger)
 
         today_out = float(daily_raw.get(today_bj, 0.0))
@@ -204,6 +253,37 @@ class BeijingGasLedgerService:
         )
         return ledger, today_out, yesterday_out, monthly_out, yesterday_out
 
+    def _read_yearly_raw(
+        self,
+        ledger: Optional[Dict[str, Any]],
+        now_utc: datetime,
+        fallback_raw_yearly: Optional[float] = None,
+    ) -> Optional[float]:
+        if now_utc.tzinfo is None:
+            now_utc = now_utc.replace(tzinfo=timezone.utc)
+        year_bj = now_utc.astimezone(BEIJING_TZ).strftime("%Y")
+        if ledger:
+            yearly_raw = ledger.get("yearly_raw") or {}
+            if year_bj in yearly_raw:
+                return float(yearly_raw[year_bj])
+        return fallback_raw_yearly
+
+    def get_ch_yearly_raw(
+        self,
+        now_utc: datetime,
+        fallback_raw_yearly: Optional[float] = None,
+    ) -> Optional[float]:
+        """Return live Beijing-time CH yearly raw gas consumption (kWh) with Jan 1 auto-reset."""
+        return self._read_yearly_raw(self.ch_ledger, now_utc, fallback_raw_yearly)
+
+    def get_dhw_yearly_raw(
+        self,
+        now_utc: datetime,
+        fallback_raw_yearly: Optional[float] = None,
+    ) -> Optional[float]:
+        """Return live Beijing-time DHW yearly raw gas consumption (kWh) with Jan 1 auto-reset."""
+        return self._read_yearly_raw(self.dhw_ledger, now_utc, fallback_raw_yearly)
+
     def update_ch_ledger(
         self,
         now_utc: datetime,
@@ -211,8 +291,9 @@ class BeijingGasLedgerService:
         raw_yesterday: Optional[float],
         raw_monthly: Optional[float],
         factor: float,
+        raw_yearly: Optional[float] = None,
     ) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float]]:
-        """Track CH gas totals with exact Beijing 00:00 daily/monthly resets."""
+        """Track CH gas totals with exact Beijing 00:00 daily/monthly/yearly resets."""
         ledger, today_out, yest_out, mon_out, cal_yest = self.step_ledger(
             self.ch_ledger,
             self.db.save_gas_ledger,
@@ -222,6 +303,7 @@ class BeijingGasLedgerService:
             raw_monthly,
             reset_drop_threshold=0.5,
             bootstrap_fn=lambda: self.bootstrap_ch_ledger_from_telemetry(factor),
+            raw_yearly=raw_yearly,
         )
         self.ch_ledger = ledger
         return today_out, yest_out, mon_out, cal_yest
@@ -232,8 +314,9 @@ class BeijingGasLedgerService:
         raw_today: Optional[float],
         raw_yesterday: Optional[float],
         raw_monthly: Optional[float],
+        raw_yearly: Optional[float] = None,
     ) -> Tuple[Optional[float], Optional[float], Optional[float]]:
-        """Track DHW gas totals with exact Beijing 00:00 daily/monthly resets."""
+        """Track DHW gas totals with exact Beijing 00:00 daily/monthly/yearly resets."""
         ledger, today_out, yest_out, mon_out, _ = self.step_ledger(
             self.dhw_ledger,
             self.db.save_dhw_gas_ledger,
@@ -243,6 +326,7 @@ class BeijingGasLedgerService:
             raw_monthly,
             reset_drop_threshold=0.2,
             bootstrap_fn=None,
+            raw_yearly=raw_yearly,
         )
         self.dhw_ledger = ledger
         return today_out, yest_out, mon_out

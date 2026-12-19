@@ -26,6 +26,8 @@ class SelfLearningEngine:
             "kp": round(params.kp, 3),
             "hysteresis_c": round(params.hysteresis_c, 3),
             "estimated_warmup_rate_c_per_h": round(params.estimated_warmup_rate_c_per_h, 2),
+            "ki": round(params.ki, 2),
+            "max_flow_temp": round(params.max_flow_temp, 1),
         }
 
     @staticmethod
@@ -142,9 +144,11 @@ class SelfLearningEngine:
                 else:
                     in_step_cooldown = True
 
+            is_eco_away = str(r.get("commute_state") or "") == "eco_active"
             is_cooldown_coast = (
                 "滑行降温" in guard_txt
                 or in_step_cooldown
+                or is_eco_away
                 or (prev_target is not None and tg is not None and float(tg) < prev_target - 0.01)
             )
             if wt is not None and tg is not None and not is_cooldown_coast:
@@ -314,8 +318,8 @@ class SelfLearningEngine:
                 new_params.kd = max(0.5, round(params.kd * 0.96, 2))
                 notes.append("控温很稳且几乎没有冲过头，建议稍微放松一点收火刹车力度，让升温更干脆。")
 
-            # 3. Frequent short-cycling -> soften Kp and widen hysteresis slightly
-            if cycles_per_hour > 2.2:
+            # 3. Frequent short-cycling -> soften Kp and widen hysteresis slightly (radiator healthy <= 3.8/h)
+            if cycles_per_hour > 3.8:
                 new_params.kp = max(1.0, round(params.kp * 0.95, 2))
                 new_params.hysteresis_c = min(0.8, round(params.hysteresis_c + 0.05, 2))
                 notes.append(

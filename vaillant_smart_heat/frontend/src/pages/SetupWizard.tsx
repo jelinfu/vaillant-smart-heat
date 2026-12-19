@@ -220,8 +220,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
         <div
           className={`flex items-center gap-2 rounded-2xl border px-4 py-3 text-xs ${
             toast.ok
-              ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
-              : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+              ? 'border-amber-300/30 bg-amber-500/10 text-amber-200'
+              : 'border-rose-400/35 bg-rose-500/12 text-rose-300'
           }`}
         >
           {toast.ok ? (
@@ -234,9 +234,9 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
       )}
 
       {/* Step 1: HA Connection */}
-      <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
+      <div className="glass-surface rounded-[28px] p-4 sm:p-5">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400/15 text-amber-400">
             <Link2 className="h-5 w-5" />
           </div>
           <div>
@@ -255,8 +255,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 onClick={() => setHa({ ...ha, connection_mode: 'demo' })}
                 className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
                   ha.connection_mode === 'demo'
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-300'
-                    : 'border-slate-800 bg-slate-950 text-slate-400'
+                    ? 'border-amber-500 bg-amber-400/15 text-amber-300'
+                    : 'border-white/[0.10] bg-black/30 text-slate-400'
                 }`}
               >
                 本地演示沙盒 (Demo)
@@ -265,8 +265,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 onClick={() => setHa({ ...ha, connection_mode: 'ha' })}
                 className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
                   ha.connection_mode === 'ha'
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-300'
-                    : 'border-slate-800 bg-slate-950 text-slate-400'
+                    ? 'border-amber-500 bg-amber-400/15 text-amber-300'
+                    : 'border-white/[0.10] bg-black/30 text-slate-400'
                 }`}
               >
                 连接真实 HA (HAOS / 局域网)
@@ -281,8 +281,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 onClick={() => setHa({ ...ha, control_mode: 'shadow' })}
                 className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
                   ha.control_mode === 'shadow'
-                    ? 'border-sky-500 bg-sky-500/15 text-sky-300'
-                    : 'border-slate-800 bg-slate-950 text-slate-400'
+                    ? 'border-sky-500 bg-sky-400/15 text-sky-300'
+                    : 'border-white/[0.10] bg-black/30 text-slate-400'
                 }`}
               >
                 观察模式 (只算不下发)
@@ -291,8 +291,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 onClick={() => setHa({ ...ha, control_mode: 'active' })}
                 className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
                   ha.control_mode === 'active'
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-300'
-                    : 'border-slate-800 bg-slate-950 text-slate-400'
+                    ? 'border-amber-500 bg-amber-400/15 text-amber-300'
+                    : 'border-white/[0.10] bg-black/30 text-slate-400'
                 }`}
               >
                 自动接管模式 (下发锅炉)
@@ -308,7 +308,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                   value={ha.ha_url}
                   onChange={(e) => setHa({ ...ha, ha_url: e.target.value })}
                   placeholder="例如 http://homeassistant.local:8123 或 http://192.168.1.100:8123"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                  className="w-full rounded-xl glass-input px-3 py-2 text-xs"
                 />
               </div>
               <div>
@@ -318,14 +318,14 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                   value={ha.ha_token}
                   onChange={(e) => setHa({ ...ha, ha_token: e.target.value })}
                   placeholder="eyJhbGciOi..."
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                  className="w-full rounded-xl glass-input px-3 py-2 text-xs"
                 />
               </div>
             </>
           )}
 
           {/* Mobile Push Notification Settings */}
-          <div className="md:col-span-2 rounded-2xl border border-slate-800 bg-slate-950/60 p-3.5">
+          <div className="md:col-span-2 rounded-2xl glass-well p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-200">
                 <input
@@ -340,7 +340,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <button
                 disabled={busy || !ha.notify_service}
                 onClick={handleTestNotify}
-                className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 transition hover:bg-slate-700 disabled:opacity-40"
+                className="rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-xs text-slate-200 transition hover:bg-white/[0.14] disabled:opacity-40"
               >
                 发送测试通知
               </button>
@@ -351,7 +351,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 <select
                   value={ha.notify_service ?? ''}
                   onChange={(e) => setHa({ ...ha, notify_service: e.target.value })}
-                  className="w-full flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white sm:min-w-[260px]"
+                  className="w-full flex-1 rounded-xl glass-input px-3 py-1.5 text-xs text-white sm:min-w-[260px]"
                 >
                   <option value="">-- 不推送通知 --</option>
                   {notifyServices.map((svc) => (
@@ -368,7 +368,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                   value={ha.notify_service ?? ''}
                   onChange={(e) => setHa({ ...ha, notify_service: e.target.value })}
                   placeholder="例如 notify.mobile_app_j_s_iphone"
-                  className="w-full flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white sm:min-w-[260px]"
+                  className="w-full flex-1 rounded-xl glass-input px-3 py-1.5 text-xs text-white sm:min-w-[260px]"
                 />
               )}
             </div>
@@ -379,14 +379,14 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           <button
             disabled={busy}
             onClick={handleTest}
-            className="rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+            className="rounded-xl border border-white/[0.13] bg-white/[0.09] px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-white/[0.14]"
           >
             测试连通性
           </button>
           <button
             disabled={busy}
             onClick={handleSaveHAAndScan}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400"
+            className="inline-flex items-center gap-1.5 rounded-xl glass-button-primary px-4 py-2 text-xs font-semibold"
           >
             <Radar className="h-4 w-4" /> 保存配置并一键扫描 HA 实体
           </button>
@@ -399,10 +399,10 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
       </div>
 
       {/* Step 2: Entity Binding */}
-      <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
+      <div className="glass-surface rounded-[28px] p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400/15 text-amber-400">
               <Cpu className="h-5 w-5" />
             </div>
             <div>
@@ -417,7 +417,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
             {scanResult && (
               <button
                 onClick={applySuggestedBinding}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs font-medium text-amber-300 hover:bg-amber-500/20"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/35 bg-amber-500/10 px-3.5 py-2 text-xs font-medium text-amber-300 hover:bg-amber-400/18"
               >
                 <Sparkles className="h-3.5 w-3.5" /> 一键采用自动推荐绑定
               </button>
@@ -425,7 +425,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
             <button
               disabled={busy}
               onClick={handleSaveEntities}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+              className="inline-flex items-center gap-1.5 rounded-xl glass-button-primary px-4 py-2 text-xs font-semibold"
             >
               <Save className="h-4 w-4" /> 保存实体绑定
             </button>
@@ -438,7 +438,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
             <select
               value={entities.driver_mode}
               onChange={(e) => setEntities({ ...entities, driver_mode: e.target.value as DriverModeChoice })}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              className="w-full rounded-xl glass-input px-3 py-2 text-xs"
             >
               <option value="auto">自动选择最优模式 (推荐)</option>
               <option value="flow_temp">Mode A：出水温度直控 (number.* 或 30~75°C climate.*)</option>
@@ -453,7 +453,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <select
                 value={entities.climate_entity ?? ''}
                 onChange={(e) => setEntities({ ...entities, climate_entity: e.target.value || null })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               >
                 <option value="">-- 未选择 --</option>
                 {candidateOptions(scanResult.climates)}
@@ -463,7 +463,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 value={entities.climate_entity ?? ''}
                 onChange={(e) => setEntities({ ...entities, climate_entity: e.target.value || null })}
                 placeholder="climate.vaillant_..."
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               />
             )}
           </div>
@@ -474,7 +474,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <select
                 value={entities.flow_temp_number ?? ''}
                 onChange={(e) => setEntities({ ...entities, flow_temp_number: e.target.value || null })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               >
                 <option value="">-- 无 / 不使用 --</option>
                 {candidateOptions(scanResult.flow_temp_numbers)}
@@ -484,7 +484,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 value={entities.flow_temp_number ?? ''}
                 onChange={(e) => setEntities({ ...entities, flow_temp_number: e.target.value || null })}
                 placeholder="number.vaillant_flow_..."
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               />
             )}
           </div>
@@ -495,7 +495,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <select
                 value={entities.flow_temp_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, flow_temp_sensor: e.target.value || null })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               >
                 <option value="">-- 未选择 --</option>
                 {candidateOptions(scanResult.flow_temp_sensors)}
@@ -504,7 +504,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <input
                 value={entities.flow_temp_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, flow_temp_sensor: e.target.value || null })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               />
             )}
           </div>
@@ -515,7 +515,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <select
                 value={entities.return_temp_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, return_temp_sensor: e.target.value || null })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               >
                 <option value="">-- 未选择 --</option>
                 {candidateOptions(scanResult.return_temp_sensors)}
@@ -525,7 +525,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 value={entities.return_temp_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, return_temp_sensor: e.target.value || null })}
                 placeholder="sensor.return_flow_temperature"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               />
             )}
           </div>
@@ -536,7 +536,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <select
                 value={entities.outdoor_temp_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, outdoor_temp_sensor: e.target.value || null })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               >
                 <option value="">-- 留空：直接使用天气预报实时室外温度 (推荐) --</option>
                 {candidateOptions(scanResult.outdoor_temp_sensors)}
@@ -546,7 +546,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 value={entities.outdoor_temp_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, outdoor_temp_sensor: e.target.value || null })}
                 placeholder="留空则自动读取天气预报实体实时室外温度"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               />
             )}
           </div>
@@ -557,7 +557,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <select
                 value={entities.flame_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, flame_sensor: e.target.value || null })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               >
                 <option value="">-- 自动从 climate.hvac_action 推断 --</option>
                 {candidateOptions(scanResult.flame_sensors)}
@@ -566,7 +566,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <input
                 value={entities.flame_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, flame_sensor: e.target.value || null })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               />
             )}
           </div>
@@ -577,7 +577,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <select
                 value={entities.weather_entity ?? ''}
                 onChange={(e) => setEntities({ ...entities, weather_entity: e.target.value || null })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               >
                 <option value="">-- 未选择 --</option>
                 {candidateOptions(scanResult.weather_entities)}
@@ -586,7 +586,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <input
                 value={entities.weather_entity ?? ''}
                 onChange={(e) => setEntities({ ...entities, weather_entity: e.target.value || null })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               />
             )}
           </div>
@@ -597,7 +597,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <select
                 value={entities.gas_today_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, gas_today_sensor: e.target.value || null })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               >
                 <option value="">-- 未选择 --</option>
                 {candidateOptions(scanResult.gas_today_sensors)}
@@ -607,7 +607,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 value={entities.gas_today_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, gas_today_sensor: e.target.value || null })}
                 placeholder="sensor.zhi_neng_wang_guan_central_heating_gas_consumption_today_raw"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               />
             )}
           </div>
@@ -618,7 +618,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <select
                 value={entities.gas_yesterday_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, gas_yesterday_sensor: e.target.value || null })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               >
                 <option value="">-- 未选择 --</option>
                 {candidateOptions(scanResult.gas_yesterday_sensors)}
@@ -628,7 +628,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 value={entities.gas_yesterday_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, gas_yesterday_sensor: e.target.value || null })}
                 placeholder="sensor.zhi_neng_wang_guan_central_heating_gas_consumption_yesterday_raw"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               />
             )}
           </div>
@@ -639,7 +639,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <select
                 value={entities.gas_monthly_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, gas_monthly_sensor: e.target.value || null })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               >
                 <option value="">-- 未选择 --</option>
                 {candidateOptions(scanResult.gas_monthly_sensors)}
@@ -649,7 +649,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 value={entities.gas_monthly_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, gas_monthly_sensor: e.target.value || null })}
                 placeholder="sensor.zhi_neng_wang_guan_central_heating_gas_consumption_monthly_raw"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               />
             )}
           </div>
@@ -660,7 +660,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <select
                 value={entities.boiler_refill_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, boiler_refill_sensor: e.target.value || null })}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               >
                 <option value="">-- 未选择 --</option>
                 {candidateOptions(scanResult.boiler_refill_sensors)}
@@ -670,7 +670,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 value={entities.boiler_refill_sensor ?? ''}
                 onChange={(e) => setEntities({ ...entities, boiler_refill_sensor: e.target.value || null })}
                 placeholder="binary_sensor.boiler_need_refill_water"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="w-full rounded-xl glass-input px-3 py-2 text-xs"
               />
             )}
           </div>
@@ -720,8 +720,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
       />
 
       {confirmModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-3xl border border-amber-500/40 bg-slate-900 p-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center glass-modal-backdrop p-4">
+          <div className="w-full max-w-lg rounded-3xl glass-surface !border-amber-300/40 p-5">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
               <div>
@@ -738,7 +738,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 type="button"
                 disabled={busy}
                 onClick={() => setConfirmModal(null)}
-                className="rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs text-slate-200 transition hover:bg-slate-700"
+                className="rounded-xl glass-button px-3.5 py-2 text-xs text-slate-100"
               >
                 取消
               </button>
@@ -746,7 +746,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 type="button"
                 disabled={busy}
                 onClick={confirmModal.onConfirm}
-                className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400"
+                className="rounded-xl glass-button-primary px-4 py-2 text-xs font-semibold"
               >
                 {confirmModal.confirmLabel}
               </button>

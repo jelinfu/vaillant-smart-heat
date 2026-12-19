@@ -200,29 +200,33 @@ export function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-950 pb-24 text-slate-100 lg:pb-6">
+    <div className="relative min-h-screen bg-[#05070d] pb-28 text-slate-100 lg:pb-8">
+      {/* Static Ambient Thermal Aurora behind Liquid Glass panes */}
+      <div className="liquid-bg-aura" aria-hidden="true" />
+
+      <div className="relative z-10">
       {/* Top Bar */}
-      <header className="safe-top sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-md">
+      <header className="glass-bar safe-top sticky top-0 z-30">
         <div className="safe-x header-safe-x mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 shadow-lg shadow-amber-500/20 sm:h-10 sm:w-10">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border border-amber-200/40 bg-gradient-to-br from-amber-400 via-amber-500 to-orange-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_24px_-6px_rgba(245,158,11,0.55)] sm:h-10 sm:w-10">
               <Flame className="h-5 w-5 text-slate-950" />
             </div>
             <div className="min-w-0">
               <h1 className="truncate text-sm font-bold tracking-wide text-white sm:text-base">
-                威能智能供暖 <span className="hidden font-normal text-amber-400 sm:inline">SmartHeat</span>
-                <span className="ml-1.5 rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
-                  V4.0.2
+                威能智能供暖 <span className="hidden font-normal text-amber-300/95 sm:inline">SmartHeat</span>
+                <span className="glass-pill ml-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium text-amber-200">
+                  V4.1.0
                 </span>
               </h1>
-              <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-300/80">
                 {snapshot?.connection_ok ? (
-                  <span className="inline-flex items-center gap-1 truncate text-emerald-400">
+                  <span className="inline-flex items-center gap-1 truncate text-emerald-300">
                     <Wifi className="h-3 w-3 shrink-0" />
                     {snapshot.connection_mode === 'demo' ? '演示沙盒模式' : '已连接 HA'}
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 truncate text-rose-400">
+                  <span className="inline-flex items-center gap-1 truncate text-rose-300">
                     <WifiOff className="h-3 w-3 shrink-0" />
                     {snapshot?.connection_message || '连接异常'}
                   </span>
@@ -233,23 +237,23 @@ export function App() {
                     showTopClock ? 'opacity-100 translate-y-0' : 'pointer-events-none opacity-0 -translate-y-0.5'
                   }`}
                 >
-                  <span className="text-slate-600">·</span>
-                  <span className={clock.isStale ? 'text-amber-300' : 'text-slate-300'}>{clock.label}</span>
+                  <span className="text-white/25">·</span>
+                  <span className={clock.isStale ? 'text-amber-300' : 'text-slate-200/90'}>{clock.label}</span>
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Desktop Navigation */}
-          <nav className="hidden items-center gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1 lg:flex">
+          {/* Desktop Navigation (Liquid Glass Segmented Capsule) */}
+          <nav className="glass-segment hidden items-center gap-1 rounded-full p-1 lg:flex">
             {navItems.map((item) => (
               <button
                 key={item.key}
                 onClick={() => setTab(item.key)}
-                className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-medium transition ${
+                className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-medium transition-all duration-200 ${
                   tab === item.key
-                    ? 'bg-amber-500 text-slate-950 font-semibold shadow'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    ? 'glass-button-primary font-semibold'
+                    : 'text-slate-200/80 hover:bg-white/[0.08] hover:text-white'
                 }`}
               >
                 {item.icon}
@@ -260,14 +264,14 @@ export function App() {
 
           {/* Shadow / Active Toggle */}
           {snapshot && (
-            <div className="flex shrink-0 items-center rounded-xl border border-slate-800 bg-slate-900 p-1 text-xs">
+            <div className="glass-segment flex shrink-0 items-center rounded-full p-1 text-xs">
               <button
                 disabled={busy}
                 onClick={() => handleToggleControlMode('shadow')}
-                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 transition ${
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 transition-all duration-200 ${
                   snapshot.control_mode === 'shadow'
-                    ? 'bg-sky-500/20 text-sky-300 font-semibold'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'border border-sky-300/35 bg-sky-400/20 text-sky-200 font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                    : 'text-slate-300/75 hover:bg-white/[0.06] hover:text-white'
                 }`}
                 title="仅计算并记录推荐曲线，不下发到锅炉"
               >
@@ -278,10 +282,10 @@ export function App() {
               <button
                 disabled={busy}
                 onClick={() => handleToggleControlMode('active')}
-                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 transition ${
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 transition-all duration-200 ${
                   snapshot.control_mode === 'active'
-                    ? 'bg-amber-500 text-slate-950 font-semibold'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'glass-button-primary font-semibold'
+                    : 'text-slate-300/75 hover:bg-white/[0.06] hover:text-white'
                 }`}
                 title="真实下发指令控制 Home Assistant 中的威能实体"
               >
@@ -297,20 +301,20 @@ export function App() {
       {/* Main Content */}
       <main className="safe-x mx-auto max-w-7xl px-3 pt-4 sm:px-4 sm:pt-5">
         {error && (
-          <div className="mb-4 flex items-center gap-2 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-300">
-            <ShieldAlert className="h-4 w-4 shrink-0" />
+          <div className="mb-4 flex items-center gap-2 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-xs text-rose-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-rose-300" />
             <span>{error}</span>
           </div>
         )}
 
         {!snapshot || !config ? (
-          <div className="flex h-64 items-center justify-center text-sm text-slate-400">
+          <div className="glass-surface mx-auto mt-10 flex h-44 max-w-md items-center justify-center rounded-3xl text-sm text-slate-300">
             正在加载威能供暖引擎状态...
           </div>
         ) : (
           <Suspense
             fallback={
-              <div className="flex h-48 items-center justify-center text-xs text-slate-400">
+              <div className="glass-surface mx-auto mt-6 flex h-36 max-w-md items-center justify-center rounded-3xl text-xs text-slate-300">
                 正在按需加载页面模块...
               </div>
             }
@@ -357,21 +361,26 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile & Foldable Bottom Navigation */}
-      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-slate-800 bg-slate-950/95 px-1 pt-1.5 backdrop-blur-md lg:hidden">
-        {navItems.map((item) => (
-          <button
-            key={item.key}
-            onClick={() => setTab(item.key)}
-            className={`flex min-h-[44px] flex-1 flex-col items-center justify-center gap-1 rounded-xl px-2 py-1 text-[11px] transition ${
-              tab === item.key ? 'text-amber-400 font-semibold' : 'text-slate-400'
-            }`}
-          >
-            {item.icon}
-            <span className="truncate">{item.shortLabel}</span>
-          </button>
-        ))}
-      </nav>
+      {/* Mobile & Foldable Floating Liquid Glass Capsule Dock (iOS 26 Style) */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-[max(0.6rem,env(safe-area-inset-bottom))] lg:hidden">
+        <nav className="glass-dock pointer-events-auto flex w-full max-w-md items-center justify-around gap-1 rounded-[28px] p-1.5">
+          {navItems.map((item) => (
+            <button
+              key={item.key}
+              onClick={() => setTab(item.key)}
+              className={`flex min-h-[46px] flex-1 flex-col items-center justify-center gap-0.5 rounded-[22px] px-2 py-1 text-[11px] transition-all duration-200 active:scale-95 ${
+                tab === item.key
+                  ? 'border border-white/[0.14] bg-white/[0.12] font-semibold text-amber-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_6px_16px_-8px_rgba(245,158,11,0.5)]'
+                  : 'border border-transparent text-slate-300/75 hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              {item.icon}
+              <span className="truncate">{item.shortLabel}</span>
+            </button>
+          ))}
+        </nav>
+      </div>
+      </div>
     </div>
   );
 }

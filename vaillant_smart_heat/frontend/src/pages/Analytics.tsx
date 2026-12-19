@@ -219,8 +219,8 @@ export const Analytics: React.FC<AnalyticsProps> = ({
         <div
           className={`rounded-xl border px-4 py-3 text-xs ${
             toast.ok
-              ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
-              : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+              ? 'border-amber-300/30 bg-amber-500/10 text-amber-200'
+              : 'border-rose-400/35 bg-rose-500/12 text-rose-300'
           }`}
         >
           {toast.text}
@@ -229,7 +229,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
 
       {/* Gas Energy & Burn Efficiency Summary */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-3.5 sm:p-4">
+        <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
           <div className="flex items-center gap-1.5 text-xs text-slate-400">
             <Flame className="h-3.5 w-3.5 text-amber-400" />
             今日采暖耗气（0点重置）
@@ -248,7 +248,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-3.5 sm:p-4">
+        <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
           <div className="text-xs text-slate-400">昨日采暖耗气</div>
           <div className="mt-1.5 text-xl font-bold text-white sm:text-2xl">
             {boiler?.gas_yesterday_kwh != null ? `${(boiler.gas_yesterday_kwh / 10).toFixed(2)} m³` : '--'}
@@ -260,7 +260,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-3.5 sm:p-4">
+        <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
           <div className="text-xs text-slate-400">本月累计耗气</div>
           <div className="mt-1.5 text-xl font-bold text-slate-100 sm:text-2xl">
             {boiler?.gas_monthly_kwh != null ? `${(boiler.gas_monthly_kwh / 10).toFixed(1)} m³` : '--'}
@@ -270,7 +270,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-3.5 sm:p-4">
+        <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
           <div className="text-xs text-slate-400">
             {range === 'today' ? '今日采暖燃烧占比（0点起）' : `近 ${range}h 锅炉燃烧占比`}
           </div>
@@ -290,7 +290,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
         boiler?.gas_yearly_kwh != null ||
         boiler?.dhw_gas_yearly_kwh != null) && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-3.5 sm:p-4">
+          <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
             <div className="text-xs text-slate-400">今日生活热水耗气</div>
             <div className="mt-1.5 text-xl font-bold text-sky-300 sm:text-2xl">
               {boiler?.dhw_gas_today_kwh != null ? `${(boiler.dhw_gas_today_kwh / 10).toFixed(2)} m³` : '--'}
@@ -302,7 +302,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-3.5 sm:p-4">
+          <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
             <div className="text-xs text-slate-400">昨日生活热水耗气</div>
             <div className="mt-1.5 text-xl font-bold text-white sm:text-2xl">
               {boiler?.dhw_gas_yesterday_kwh != null ? `${(boiler.dhw_gas_yesterday_kwh / 10).toFixed(2)} m³` : '--'}
@@ -312,7 +312,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-3.5 sm:p-4">
+          <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
             <div className="text-xs text-slate-400">本月生活热水累计</div>
             <div className="mt-1.5 text-xl font-bold text-slate-100 sm:text-2xl">
               {boiler?.dhw_gas_monthly_kwh != null ? `${(boiler.dhw_gas_monthly_kwh / 10).toFixed(1)} m³` : '--'}
@@ -322,7 +322,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-3.5 sm:p-4">
+          <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
             <div className="text-xs text-slate-400">本年累计总耗气（采暖+热水）</div>
             <div className="mt-1.5 text-xl font-bold text-amber-200 sm:text-2xl">
               {boiler?.gas_yearly_kwh != null || boiler?.dhw_gas_yearly_kwh != null
@@ -339,10 +339,10 @@ export const Analytics: React.FC<AnalyticsProps> = ({
       )}
 
       {/* Tiered Gas Billing (RMB) + Manual Meter Correction + ±Savings Simulator */}
-      <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
+      <div className="glass-surface rounded-[28px] p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400/15 text-amber-400">
               <Coins className="h-5 w-5" />
             </div>
             <div>
@@ -356,7 +356,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             <button
               type="button"
               onClick={() => setShowBillingEdit((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+              className="inline-flex items-center gap-1.5 rounded-xl glass-button px-3 py-1.5 text-xs font-medium text-slate-100"
             >
               <Sliders className="h-3.5 w-3.5" />
               {showBillingEdit ? '收起气价与修正设置' : '气价设置与实测数据修正'}
@@ -365,7 +365,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
         </div>
 
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
+          <div className="rounded-2xl glass-well p-3">
             <div className="text-[11px] text-slate-400">今日总花费（采暖+热水）</div>
             <div className="mt-1 text-lg font-bold text-amber-300 sm:text-xl">
               {billingSummary?.today_total_cost_yuan != null
@@ -379,7 +379,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
+          <div className="rounded-2xl glass-well p-3">
             <div className="text-[11px] text-slate-400">昨日总花费</div>
             <div className="mt-1 text-lg font-bold text-white sm:text-xl">
               {billingSummary?.yesterday_total_cost_yuan != null
@@ -393,11 +393,11 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
+          <div className="rounded-2xl glass-well p-3">
             <div className="flex items-center justify-between text-[11px] text-slate-400">
               <span>本月累计账单</span>
               {billingSummary?.manual_calibrated && (
-                <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] text-emerald-300">
+                <span className="rounded bg-emerald-400/15 px-1.5 py-0.5 text-[9px] text-emerald-300">
                   已修正校准
                 </span>
               )}
@@ -414,7 +414,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
+          <div className="rounded-2xl glass-well p-3">
             <div className="text-[11px] text-slate-400">当前阶梯档位</div>
             <div className="mt-1 text-lg font-bold text-sky-300 sm:text-xl">
               第 {billingSummary?.active_tier ?? 1} 档 · ¥{(billingSummary?.active_price_per_m3 ?? billCfg.tier1_price).toFixed(2)}
@@ -429,7 +429,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
         </div>
 
         {showBillingEdit && onSaveGasBilling && (
-          <div className="mt-4 rounded-2xl border border-slate-800 bg-slate-950/70 p-4 text-xs">
+          <div className="mt-4 rounded-2xl glass-well p-4 text-xs">
             <div className="mb-3 font-medium text-slate-200">当地阶梯气价标准设置</div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
               <div>
@@ -440,7 +440,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                   min="0.1"
                   value={billCfg.tier1_price}
                   onChange={(e) => setBillCfg({ ...billCfg, tier1_price: Number(e.target.value) })}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
                 />
               </div>
               <div>
@@ -451,7 +451,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                   min="10"
                   value={billCfg.tier1_limit_m3}
                   onChange={(e) => setBillCfg({ ...billCfg, tier1_limit_m3: Number(e.target.value) })}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
                 />
               </div>
               <div>
@@ -462,7 +462,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                   min="0.1"
                   value={billCfg.tier2_price}
                   onChange={(e) => setBillCfg({ ...billCfg, tier2_price: Number(e.target.value) })}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
                 />
               </div>
               <div>
@@ -473,7 +473,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                   min="20"
                   value={billCfg.tier2_limit_m3}
                   onChange={(e) => setBillCfg({ ...billCfg, tier2_limit_m3: Number(e.target.value) })}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
                 />
               </div>
               <div>
@@ -484,12 +484,12 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                   min="0.1"
                   value={billCfg.tier3_price}
                   onChange={(e) => setBillCfg({ ...billCfg, tier3_price: Number(e.target.value) })}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
+                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
                 />
               </div>
             </div>
 
-            <div className="mt-4 border-t border-slate-800 pt-3">
+            <div className="mt-4 border-t border-white/[0.10] pt-3">
               <div className="mb-1 font-medium text-slate-200">
                 实测数据手动修正（对接燃气表 / 燃气公司账单，可选）
               </div>
@@ -511,7 +511,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                       })
                     }
                     placeholder="例如 385.5（留空自动）"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-amber-300"
+                    className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-amber-300"
                   />
                 </div>
                 <div>
@@ -528,7 +528,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                       })
                     }
                     placeholder="例如 42.0（留空自动）"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-amber-300"
+                    className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-amber-300"
                   />
                 </div>
                 <div>
@@ -545,7 +545,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                       })
                     }
                     placeholder="例如 138.6（留空按单价算）"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-amber-300"
+                    className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-amber-300"
                   />
                 </div>
               </div>
@@ -560,7 +560,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                       month_bill_manual_yuan: null,
                     })
                   }
-                  className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-slate-300 hover:text-white"
+                  className="rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-slate-300 hover:text-white"
                 >
                   清空手动修正
                 </button>
@@ -578,7 +578,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
         )}
 
         {/* Temperature Delta Savings Simulator */}
-        <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between">
+        <div className="mt-4 flex flex-col gap-3 rounded-2xl glass-well p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-slate-200">
@@ -607,7 +607,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             />
           </div>
 
-          <div className="shrink-0 rounded-xl border border-slate-800 bg-slate-900/90 px-3.5 py-2 text-right">
+          <div className="shrink-0 rounded-xl border border-white/[0.10] bg-white/[0.06] px-3.5 py-2 text-right">
             {simSavings ? (
               <>
                 <div className="text-xs font-semibold text-white">
@@ -632,10 +632,10 @@ export const Analytics: React.FC<AnalyticsProps> = ({
 
       {/* Hydronic Balance Advisor */}
       {hydronic && (
-        <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
+        <div className="glass-surface rounded-[28px] p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-400/15 text-sky-400">
                 <Wrench className="h-5 w-5" />
               </div>
               <div>
@@ -646,10 +646,10 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             <span
               className={`rounded-full border px-2.5 py-1 text-[11px] font-medium ${
                 hydronic.status === 'balanced'
-                  ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                  ? 'border-emerald-300/30 bg-emerald-400/15 text-emerald-300'
                   : hydronic.status === 'tune_recommended'
-                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-                  : 'border-slate-700 bg-slate-800 text-slate-300'
+                  ? 'border-amber-300/35 bg-amber-400/15 text-amber-300'
+                  : 'border-white/[0.13] bg-white/[0.09] text-slate-300'
               }`}
             >
               {hydronic.status === 'balanced'
@@ -660,7 +660,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             </span>
           </div>
 
-          <p className="mt-3 rounded-xl border border-slate-800/80 bg-slate-950/60 px-3.5 py-2.5 text-xs leading-relaxed text-slate-300">
+          <p className="mt-3 rounded-xl glass-well px-3.5 py-2.5 text-xs leading-relaxed text-slate-300">
             {hydronic.advice}
           </p>
 
@@ -669,7 +669,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
               {hydronic.rooms.map((rm) => (
                 <div
                   key={rm.room_id}
-                  className="rounded-2xl border border-slate-800/80 bg-slate-950/60 p-3 text-xs"
+                  className="rounded-2xl glass-well p-3 text-xs"
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-white">{rm.name}</span>
@@ -688,7 +688,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                         : '数据不足'}
                     </span>
                   </div>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.09]">
                     <div
                       className={`h-full rounded-full ${
                         (rm.rate_ratio_pct ?? 100) < 75 ? 'bg-amber-500' : 'bg-sky-400'
@@ -723,7 +723,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
       />
 
       {/* Action Audit Log */}
-      <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
+      <div className="glass-surface rounded-[28px] p-4 sm:p-5">
         <div className="mb-3 flex items-center gap-2">
           <History className="h-4 w-4 text-amber-400" />
           <h3 className="text-sm font-semibold text-white">指令决策审计日志</h3>
@@ -735,12 +735,12 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             actions.map((a) => (
               <div
                 key={a.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/50 px-3 py-2"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.09] bg-black/25 px-3 py-2"
               >
                 <div className="min-w-0 break-all">
                   <span
                     className={`mr-2 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                      a.applied ? 'bg-amber-500/20 text-amber-300' : 'bg-slate-800 text-slate-400'
+                      a.applied ? 'bg-amber-400/18 text-amber-300' : 'bg-white/[0.09] text-slate-400'
                     }`}
                   >
                     {a.applied ? '已下发 HA' : '观察模拟'}

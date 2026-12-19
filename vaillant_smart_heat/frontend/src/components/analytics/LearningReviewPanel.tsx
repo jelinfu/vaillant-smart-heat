@@ -66,11 +66,11 @@ const LEARN_PARAM_LABELS: {
 ];
 
 const LEARN_STATUS_META: Record<string, { label: string; cls: string }> = {
-  pending: { label: '待你确认', cls: 'bg-amber-500/20 text-amber-300 border border-amber-500/40' },
-  applied: { label: '已生效', cls: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' },
-  no_change: { label: '无需调整', cls: 'bg-slate-800 text-slate-300 border border-slate-700' },
-  dismissed: { label: '已忽略', cls: 'bg-slate-800/70 text-slate-500 border border-slate-700/70' },
-  rolled_back: { label: '已回滚', cls: 'bg-sky-500/15 text-sky-300 border border-sky-500/30' },
+  pending: { label: '待你确认', cls: 'bg-amber-400/18 text-amber-300 border border-amber-300/35' },
+  applied: { label: '已生效', cls: 'bg-emerald-400/15 text-emerald-300 border border-emerald-300/30' },
+  no_change: { label: '无需调整', cls: 'bg-white/[0.09] text-slate-300 border border-white/[0.13]' },
+  dismissed: { label: '已忽略', cls: 'bg-white/[0.08] text-slate-500 border border-white/[0.12]' },
+  rolled_back: { label: '已回滚', cls: 'bg-sky-400/15 text-sky-300 border border-sky-300/30' },
 };
 
 const RECENT_LIMIT = 5;
@@ -89,10 +89,10 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
   const latestLearn = learning[0];
 
   return (
-    <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
+    <div className="glass-surface rounded-[28px] p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-400/15 text-amber-400">
             <BrainCircuit className="h-5 w-5" />
           </div>
           <div>
@@ -107,7 +107,7 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
         <button
           disabled={runningLearn}
           onClick={onRunLearning}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-xl glass-button-primary px-4 py-2 text-xs font-semibold disabled:opacity-50"
         >
           <Play className="h-3.5 w-3.5" />
           {runningLearn ? '分析拟合中...' : autoApplyLearning ? '立即执行学习复盘' : '立即生成学习建议'}
@@ -116,27 +116,27 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
 
       {latestLearn && (
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
-          <div className="rounded-2xl bg-slate-950/70 p-3.5">
+          <div className="rounded-2xl bg-black/30 p-3.5">
             <div className="text-xs text-slate-400">平均控温误差</div>
             <div className="mt-1 text-xl font-bold text-white">{latestLearn.rmse.toFixed(2)}°C</div>
             <div className="mt-0.5 text-[10px] text-slate-500">≤0.2°C 非常稳</div>
           </div>
-          <div className="rounded-2xl bg-slate-950/70 p-3.5">
+          <div className="rounded-2xl bg-black/30 p-3.5">
             <div className="text-xs text-slate-400">最高冲过头</div>
             <div className="mt-1 text-xl font-bold text-amber-300">+{latestLearn.max_overshoot.toFixed(2)}°C</div>
             <div className="mt-0.5 text-[10px] text-slate-500">暖气余热冲高值</div>
           </div>
-          <div className="rounded-2xl bg-slate-950/70 p-3.5">
+          <div className="rounded-2xl bg-black/30 p-3.5">
             <div className="text-xs text-slate-400">平均每小时点火</div>
             <div className="mt-1 text-xl font-bold text-sky-300">{latestLearn.cycles_per_hour.toFixed(2)} 次/h</div>
             <div className="mt-0.5 text-[10px] text-slate-500">&lt;2 次更护锅炉</div>
           </div>
-          <div className="rounded-2xl bg-slate-950/70 p-3.5">
+          <div className="rounded-2xl bg-black/30 p-3.5">
             <div className="text-xs text-slate-400">舒适度打分</div>
             <div className="mt-1 text-xl font-bold text-emerald-400">{latestLearn.comfort_score.toFixed(1)}</div>
             <div className="mt-0.5 text-[10px] text-slate-500">满分 100 分</div>
           </div>
-          <div className="rounded-2xl bg-slate-950/70 p-3.5">
+          <div className="rounded-2xl bg-black/30 p-3.5">
             <div className="text-xs text-slate-400">房屋散热快慢</div>
             <div className="mt-1 text-xl font-bold text-slate-200">{latestLearn.estimated_loss_u.toFixed(4)}</div>
             <div className="mt-0.5 text-[10px] text-slate-500">越小越保温</div>
@@ -159,13 +159,13 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
               key={snap.id}
               className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5 text-xs ${
                 effectiveStatus === 'pending'
-                  ? 'border-amber-500/40 bg-amber-500/5'
-                  : 'border-slate-800 bg-slate-950/60'
+                  ? 'border-amber-300/35 bg-amber-500/5'
+                  : 'border-white/[0.10] bg-black/25'
               }`}
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-slate-300">
+                  <span className="rounded bg-white/[0.09] px-1.5 py-0.5 font-mono text-[11px] text-slate-300">
                     #{snap.id}
                   </span>
                   <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
@@ -202,13 +202,13 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
                 <div className="flex shrink-0 items-center gap-2">
                   <button
                     onClick={() => onApplyLearning(snap.id)}
-                    className="inline-flex items-center gap-1 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-amber-400"
+                    className="inline-flex items-center gap-1 rounded-xl glass-button-primary px-3 py-1.5 text-xs font-semibold"
                   >
                     <Check className="h-3.5 w-3.5" /> 采纳并生效
                   </button>
                   <button
                     onClick={() => onDismissLearning(snap.id)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-300 transition hover:border-slate-500 hover:text-white"
+                    className="inline-flex items-center gap-1 rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-xs text-slate-300 transition hover:border-white/[0.28] hover:text-white"
                   >
                     <X className="h-3.5 w-3.5" /> 忽略
                   </button>
@@ -217,7 +217,7 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
               {effectiveStatus === 'applied' && (
                 <button
                   onClick={() => onRollback(snap.id)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 transition hover:border-amber-500/40 hover:text-amber-300"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-xs text-slate-200 transition hover:border-amber-300/35 hover:text-amber-300"
                 >
                   <RotateCcw className="h-3.5 w-3.5" /> 回滚此版本
                 </button>
@@ -229,7 +229,7 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
           <button
             type="button"
             onClick={onToggleShowAll}
-            className="w-full rounded-xl border border-slate-800 bg-slate-950/60 py-2 text-center text-xs text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
+            className="w-full rounded-xl glass-well py-2 text-center text-xs text-slate-400 transition hover:border-white/[0.13] hover:text-slate-200"
           >
             {showAllLearning
               ? `收起（仅显示最近 ${RECENT_LIMIT} 条）`

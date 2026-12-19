@@ -9,8 +9,7 @@ from typing import Any, Deque, Dict, Optional, Tuple
 from .models import ControllerBreakdown, ControllerParams, GuardStatus
 
 SENSOR_LAG_MIN_MINUTES: float = 12.0
-SENSOR_LAG_MAX_DEFICIT_HOLD_MINUTES: float = 35.0
-SENSOR_LAG_NEAR_TARGET_MARGIN_C: float = 0.15
+SENSOR_LAG_MAX_HOLD_MINUTES: float = 35.0
 
 
 def is_sensor_lag_guard_active(
@@ -22,25 +21,20 @@ def is_sensor_lag_guard_active(
     weighted_temp: Optional[float],
     target_temp: float,
 ) -> bool:
-    """Return True when BLE step-reporting lag should pause upward flow bumps / positive I accumulation.
+    """Return True when BLE step-reporting lag (12..35 min) should pause upward bumps / positive I / early hold.
 
-    For genuine deficits (> 0.15°C below target), cap the hold at 35 minutes: if room readings still have
-    not budged after 35 minutes of recent heating, the system is in thermal equilibrium rather than waiting
-    on a delayed BLE packet, so integral/flow advancement is released. Near target (within 0.15°C), keep lag
-    protection active to prevent overshoot.
+    Once primary readings remain unchanged for >35 minutes despite recent heating, the system is in true
+    thermal equilibrium (or handed over to IntegrationWatchdog at 45 min) rather than waiting on a delayed
+    BLE packet, so neither integral freezing nor synthetic unreported-rise standby triggers should fire.
     """
     if (
         arrival_boost_active
         or schedule_phase in ("early_coast", "ramp_down")
         or sensor_lag_minutes < SENSOR_LAG_MIN_MINUTES
+        or sensor_lag_minutes > SENSOR_LAG_MAX_HOLD_MINUTES
         or recent_burn_min < 4.0
         or weighted_temp is None
         or weighted_temp < target_temp - 0.35
-    ):
-        return False
-    if (
-        weighted_temp < target_temp - SENSOR_LAG_NEAR_TARGET_MARGIN_C
-        and sensor_lag_minutes > SENSOR_LAG_MAX_DEFICIT_HOLD_MINUTES
     ):
         return False
     return True
@@ -541,6 +535,14 @@ class AntiShortCycleGuard:
             cooldown = 0
             should_send = False
             reason = "生活热水运行中（三通阀优先供给生活热水），暂缓调整采暖水温"
+        elif (
+            self._last_command_at is None
+            and current_gateway_target is not None
+            and abs(new_val - current_gateway_target) < 0.05
+        ):
+            throttled = True
+            cooldown = 0
+            should_send = False
         elif self._last_command_at is not None:
             since_cmd = int((now - self._last_command_at).total_seconds())
             effective_delta = abs(new_val - ref_val)

@@ -87,7 +87,7 @@ export const WeatherWeekCard: React.FC = () => {
 
   if (loading && !data) {
     return (
-      <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 text-xs text-slate-400 sm:p-5">
+      <div className="glass-surface rounded-[28px] p-4 text-xs text-slate-300/80 sm:p-5">
         正在获取未来一周天气与预计采暖用气...
       </div>
     );
@@ -95,13 +95,13 @@ export const WeatherWeekCard: React.FC = () => {
 
   if (!data || !data.available || data.days.length === 0) {
     return (
-      <div className="flex items-center justify-between gap-2 rounded-3xl border border-slate-800 bg-slate-900/90 p-4 text-xs text-slate-400 sm:p-5">
+      <div className="glass-surface flex items-center justify-between gap-2 rounded-[28px] p-4 text-xs text-slate-300/80 sm:p-5">
         <span>{data?.message || '暂未获取到未来天气预报数据'}</span>
         <button
           type="button"
           disabled={refreshing}
           onClick={() => load(true)}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2 py-1 text-[11px] text-slate-300 transition hover:text-white disabled:opacity-50"
+          className="glass-button inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] text-slate-200 disabled:opacity-50"
           title="重新获取天气预报"
         >
           <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
@@ -112,15 +112,15 @@ export const WeatherWeekCard: React.FC = () => {
   }
 
   return (
-    <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
+    <div className="glass-surface rounded-[28px] p-4 sm:p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-          <CloudSun className="h-4 w-4 text-amber-400" />
+        <span className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+          <CloudSun className="h-4 w-4 text-amber-300" />
           未来 {data.days.length} 天天气 · 预计采暖用气
         </span>
         <div className="flex items-center gap-2">
           {data.week_total_m3 != null && (
-            <span className="rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
+            <span className="rounded-full border border-amber-300/35 bg-amber-400/16 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-amber-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
               合计 ≈ {data.week_total_m3.toFixed(1)} m³
             </span>
           )}
@@ -128,7 +128,7 @@ export const WeatherWeekCard: React.FC = () => {
             type="button"
             disabled={refreshing}
             onClick={() => load(true)}
-            className="flex h-6 w-6 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-400 transition hover:border-slate-700 hover:text-slate-200 disabled:opacity-50"
+            className="glass-button flex h-6 w-6 items-center justify-center rounded-lg text-slate-300 hover:text-white disabled:opacity-50"
             title="刷新天气预报"
           >
             <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
@@ -144,10 +144,10 @@ export const WeatherWeekCard: React.FC = () => {
             return (
               <div
                 key={d.date}
-                className={`flex flex-col items-center rounded-xl border px-2 py-2 text-center ${
+                className={`flex flex-col items-center rounded-2xl border px-2 py-2 text-center tabular-nums ${
                   d.is_today
-                    ? 'border-amber-500/35 bg-amber-500/10'
-                    : 'border-slate-800/80 bg-slate-950/60'
+                    ? 'border-amber-300/35 bg-amber-400/14 shadow-[inset_0_1px_0_rgba(255,245,220,0.22)]'
+                    : 'glass-well'
                 }`}
               >
                 <div className={`text-[11px] font-medium ${d.is_today ? 'text-amber-300' : 'text-slate-200'}`}>
@@ -185,7 +185,7 @@ export const WeatherWeekCard: React.FC = () => {
                 )}
 
                 {d.est_gas_m3 != null && (
-                  <div className="mt-1 w-full border-t border-slate-800/70 pt-1 text-[10px] leading-tight">
+                  <div className="mt-1 w-full border-t border-white/[0.08] pt-1 text-[10px] leading-tight">
                     <div className="font-medium text-amber-300">≈{d.est_gas_m3.toFixed(1)}m³</div>
                     {d.is_today && d.actual_gas_m3 != null && (
                       <div className="mt-0.5 text-[9px] text-slate-400">已用 {d.actual_gas_m3.toFixed(1)}</div>

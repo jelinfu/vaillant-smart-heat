@@ -85,7 +85,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
   };
 
   return (
-    <div className="rounded-3xl border border-slate-800 bg-slate-900/80 p-5">
+    <div className="glass-surface rounded-[28px]/80 p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -108,7 +108,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
 
       {/* Live Compact Telemetry Row */}
       {rel && (
-        <div className="mb-4 grid grid-cols-2 gap-2.5 rounded-2xl border border-slate-800 bg-slate-950/60 p-3 text-xs sm:grid-cols-4">
+        <div className="mb-4 grid grid-cols-2 gap-2.5 rounded-2xl glass-well p-3 text-xs sm:grid-cols-4">
           <div>
             <div className="text-[11px] text-slate-400">当前容错状态</div>
             <div className="mt-0.5 font-semibold text-white">
@@ -145,7 +145,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
 
       {/* Toggles */}
       <div className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-        <label className="flex items-start gap-2.5 rounded-2xl border border-slate-800 bg-slate-950/50 p-3 text-xs">
+        <label className="flex items-start gap-2.5 rounded-2xl glass-well p-3 text-xs">
           <input
             type="checkbox"
             checked={form.auto_reload_sensors}
@@ -160,7 +160,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           </div>
         </label>
 
-        <label className="flex items-start gap-2.5 rounded-2xl border border-slate-800 bg-slate-950/50 p-3 text-xs">
+        <label className="flex items-start gap-2.5 rounded-2xl glass-well p-3 text-xs">
           <input
             type="checkbox"
             checked={form.auto_reload_boiler}
@@ -175,7 +175,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           </div>
         </label>
 
-        <label className="flex items-start gap-2.5 rounded-2xl border border-slate-800 bg-slate-950/50 p-3 text-xs">
+        <label className="flex items-start gap-2.5 rounded-2xl glass-well p-3 text-xs">
           <input
             type="checkbox"
             checked={form.command_reconcile_enabled}
@@ -190,7 +190,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           </div>
         </label>
 
-        <label className="flex items-start gap-2.5 rounded-2xl border border-slate-800 bg-slate-950/50 p-3 text-xs">
+        <label className="flex items-start gap-2.5 rounded-2xl glass-well p-3 text-xs">
           <input
             type="checkbox"
             checked={form.heartbeat_enabled}
@@ -216,7 +216,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
             max={180}
             value={form.sensor_freeze_minutes}
             onChange={(e) => setForm({ ...form, sensor_freeze_minutes: Number(e.target.value) })}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
+            className="w-full rounded-xl glass-input px-3 py-2 font-mono tabular-nums"
           />
         </div>
         <div>
@@ -227,7 +227,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
             max={60}
             value={form.boiler_offline_reload_minutes}
             onChange={(e) => setForm({ ...form, boiler_offline_reload_minutes: Number(e.target.value) })}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
+            className="w-full rounded-xl glass-input px-3 py-2 font-mono tabular-nums"
           />
         </div>
         <div>
@@ -238,7 +238,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
             max={240}
             value={form.reload_cooldown_minutes}
             onChange={(e) => setForm({ ...form, reload_cooldown_minutes: Number(e.target.value) })}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
+            className="w-full rounded-xl glass-input px-3 py-2 font-mono tabular-nums"
           />
         </div>
         <div>
@@ -249,7 +249,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
             max={10}
             value={form.reload_max_per_24h}
             onChange={(e) => setForm({ ...form, reload_max_per_24h: Number(e.target.value) })}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
+            className="w-full rounded-xl glass-input px-3 py-2 font-mono tabular-nums"
           />
         </div>
         <div>
@@ -261,7 +261,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
             max={65}
             value={form.failsafe_max_flow_temp}
             onChange={(e) => setForm({ ...form, failsafe_max_flow_temp: Number(e.target.value) })}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
+            className="w-full rounded-xl glass-input px-3 py-2 font-mono tabular-nums"
           />
         </div>
         <div>
@@ -273,7 +273,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
             max={58}
             value={form.failsafe_standby_temp}
             onChange={(e) => setForm({ ...form, failsafe_standby_temp: Number(e.target.value) })}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
+            className="w-full rounded-xl glass-input px-3 py-2 font-mono tabular-nums"
           />
         </div>
       </div>
@@ -284,7 +284,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           type="button"
           disabled={reloading !== null}
           onClick={() => handleManualReload('sensors')}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-xs text-slate-200 transition hover:bg-white/[0.14] disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${reloading === 'sensors' ? 'animate-spin' : ''}`} />
           立即重载传感器集成
@@ -293,7 +293,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           type="button"
           disabled={reloading !== null}
           onClick={() => handleManualReload('boiler')}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-xs text-slate-200 transition hover:bg-white/[0.14] disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${reloading === 'boiler' ? 'animate-spin' : ''}`} />
           立即重载威能集成
@@ -301,7 +301,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
         <button
           type="button"
           onClick={handleToggleBlueprint}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300/30 bg-emerald-400/12 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
         >
           {showBlueprint ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           HA 外部宕机看门狗 YAML
@@ -310,7 +310,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           <button
             type="button"
             onClick={() => setShowEvents((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 transition hover:bg-slate-800"
+            className="inline-flex items-center gap-1.5 rounded-xl glass-input px-3 py-1.5 text-xs text-slate-300 transition hover:bg-white/[0.10]"
           >
             {showEvents ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             近期自愈与对账记录 ({rel.recent_events.length})
@@ -320,19 +320,19 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
 
       {/* Expandable HA Watchdog YAML */}
       {showBlueprint && (
-        <div className="mt-3 rounded-2xl border border-slate-800 bg-slate-950 p-3">
+        <div className="mt-3 rounded-2xl glass-well p-3">
           <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-slate-400">
             <span>在 HAOS「设置 → 自动化与场景 → 创建自动化 → 右上角 YAML 编辑」中粘贴保存即可生效</span>
             <button
               type="button"
               onClick={handleCopyYaml}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/[0.13] bg-white/[0.09] px-2.5 py-1 text-xs text-slate-200 hover:bg-white/[0.14]"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
               {copied ? '已复制' : '一键复制'}
             </button>
           </div>
-          <pre className="max-h-60 overflow-auto rounded-xl bg-slate-900/90 p-3 font-mono text-[11px] leading-relaxed text-emerald-200">
+          <pre className="max-h-60 overflow-auto rounded-xl bg-white/[0.06] p-3 font-mono text-[11px] leading-relaxed text-emerald-200">
             {blueprintYaml}
           </pre>
         </div>
@@ -340,11 +340,11 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
 
       {/* Collapsible Self-Healing Event Log */}
       {showEvents && rel && rel.recent_events.length > 0 && (
-        <div className="mt-3 space-y-1.5 rounded-2xl border border-slate-800 bg-slate-950/70 p-3">
+        <div className="mt-3 space-y-1.5 rounded-2xl glass-well p-3">
           {rel.recent_events.slice(0, 15).map((ev, idx) => (
             <div
               key={`${ev.ts}-${idx}`}
-              className="flex items-start justify-between gap-2 border-b border-slate-800/60 pb-1.5 text-[11px] last:border-b-0 last:pb-0"
+              className="flex items-start justify-between gap-2 border-b border-white/[0.08] pb-1.5 text-[11px] last:border-b-0 last:pb-0"
             >
               <span className={ev.ok ? 'text-slate-200' : 'text-amber-300'}>{ev.message}</span>
               <span className="shrink-0 font-mono text-slate-500">

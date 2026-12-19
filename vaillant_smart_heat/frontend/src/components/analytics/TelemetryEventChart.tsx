@@ -106,14 +106,14 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
   );
 
   return (
-    <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
+    <div className="glass-surface rounded-[28px] p-4 sm:p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <LineChartIcon className="h-5 w-5 text-amber-400" />
           <h2 className="text-base font-semibold text-white">室内外温度、目标曲线与出水温度追踪</h2>
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-2">
-          <div className="flex max-w-full overflow-x-auto rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
+          <div className="flex max-w-full overflow-x-auto rounded-xl glass-well p-1 text-xs">
             {(
               [
                 { key: 'today', label: '今日 (0点起)' },
@@ -126,7 +126,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
                 key={String(opt.key)}
                 onClick={() => onChangeRange(opt.key)}
                 className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 transition sm:px-3 ${
-                  range === opt.key ? 'bg-amber-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-white'
+                  range === opt.key ? 'glass-button-primary font-semibold' : 'text-slate-300/75 hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
                 {opt.label}
@@ -135,7 +135,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
           </div>
           <button
             onClick={onClearTelemetry}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-300 transition hover:border-rose-500/40 hover:text-rose-300"
+            className="inline-flex items-center gap-1 rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-xs text-slate-300 transition hover:border-rose-400/35 hover:text-rose-300"
             title="清空历史记录并从当前真实状态重新采集"
           >
             <Trash2 className="h-3.5 w-3.5" /> 清空历史重新记录
@@ -151,8 +151,8 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
           onClick={() => setShowBurnLayer((v) => !v)}
           className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 transition ${
             showBurnLayer
-              ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
-              : 'border-slate-800 bg-slate-950/60 text-slate-500'
+              ? 'border-amber-300/35 bg-amber-400/15 text-amber-200'
+              : 'border-white/[0.10] bg-black/25 text-slate-500'
           }`}
         >
           <span className="h-2 w-2 rounded-sm bg-amber-400/70" /> 采暖燃烧
@@ -162,8 +162,8 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
           onClick={() => setShowDhwLayer((v) => !v)}
           className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 transition ${
             showDhwLayer
-              ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
-              : 'border-slate-800 bg-slate-950/60 text-slate-500'
+              ? 'border-sky-300/35 bg-sky-400/15 text-sky-200'
+              : 'border-white/[0.10] bg-black/25 text-slate-500'
           }`}
         >
           <span className="h-2 w-2 rounded-sm bg-sky-400/75" /> 生活热水洗浴
@@ -173,8 +173,8 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
           onClick={() => setShowEcoLayer((v) => !v)}
           className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 transition ${
             showEcoLayer
-              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-              : 'border-slate-800 bg-slate-950/60 text-slate-500'
+              ? 'border-emerald-300/35 bg-emerald-400/15 text-emerald-200'
+              : 'border-white/[0.10] bg-black/25 text-slate-500'
           }`}
         >
           <span className="h-2 w-2 rounded-sm bg-emerald-400/75" /> 离家温和节能
@@ -184,7 +184,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
       <div className="h-56 w-full sm:h-72">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+            <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.07)" />
             <XAxis dataKey="time" stroke="#64748b" fontSize={11} minTickGap={30} />
             <YAxis yAxisId="room" width={40} domain={['auto', 'auto']} stroke="#94a3b8" fontSize={11} unit="°C" />
             <YAxis yAxisId="flow" width={40} orientation="right" domain={[0, 75]} stroke="#f97316" fontSize={11} unit="°C" />
@@ -223,10 +223,13 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
             ))}
             <Tooltip
               contentStyle={{
-                backgroundColor: '#0f172a',
-                borderColor: '#334155',
-                borderRadius: '12px',
+                backgroundColor: 'rgba(10, 15, 28, 0.84)',
+                borderColor: 'rgba(255, 255, 255, 0.16)',
+                borderRadius: '14px',
                 fontSize: '12px',
+                backdropFilter: 'blur(20px)',
+                WebkitBackdropFilter: 'blur(20px)',
+                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18), 0 12px 32px -12px rgba(0,0,0,0.75)',
               }}
             />
             <Legend wrapperStyle={{ fontSize: '12px' }} />

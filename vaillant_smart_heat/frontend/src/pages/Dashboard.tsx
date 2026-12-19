@@ -33,9 +33,9 @@ interface DashboardProps {
 }
 
 const GUARD_LABELS: Record<string, { text: string; tone: string }> = {
-  idle: { text: '待机中', tone: 'bg-slate-800 text-slate-300 border-slate-700' },
-  burning: { text: '稳态燃烧中', tone: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
-  deadband_hold: { text: '死区保温待机', tone: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
+  idle: { text: '待机中', tone: 'bg-white/[0.07] text-slate-200 border-white/[0.14]' },
+  burning: { text: '稳态燃烧中', tone: 'bg-amber-400/18 text-amber-200 border-amber-300/35' },
+  deadband_hold: { text: '死区保温待机', tone: 'bg-emerald-400/16 text-emerald-200 border-emerald-300/35' },
 };
 
 export const Dashboard: React.FC<DashboardProps> = ({
@@ -216,11 +216,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
     <div className="space-y-5">
       {/* Boiler & Gateway Fault Banners */}
       {allFaults.length > 0 && (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-500/50 bg-rose-500/15 p-4 text-rose-200">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+        <div className="flex items-start gap-3 rounded-2xl border border-rose-400/40 bg-rose-500/14 p-4 text-rose-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-xl">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" />
           <div className="text-sm leading-relaxed">
-            <div className="font-semibold text-rose-300">威能锅炉 / 网关故障代码报警</div>
-            <p className="mt-0.5 text-rose-200/90">
+            <div className="font-semibold text-rose-200">威能锅炉 / 网关故障代码报警</div>
+            <p className="mt-0.5 text-rose-100/90">
               检测到异常故障码：<span className="font-mono font-semibold">{allFaults.join('、')}</span>，请及时排查面板或网关。
             </p>
           </div>
@@ -228,11 +228,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
       )}
 
       {boiler.ebus_ok === false && (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-500/50 bg-rose-500/15 p-4 text-rose-200">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+        <div className="flex items-start gap-3 rounded-2xl border border-rose-400/40 bg-rose-500/14 p-4 text-rose-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-xl">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" />
           <div className="text-sm leading-relaxed">
-            <div className="font-semibold text-rose-300">eBUS 总线通信断开</div>
-            <p className="mt-0.5 text-rose-200/90">
+            <div className="font-semibold text-rose-200">eBUS 总线通信断开</div>
+            <p className="mt-0.5 text-rose-100/90">
               威能网关当前无法与锅炉本体通信，系统下发的水温指令可能无法生效，请检查总线或电源。
             </p>
           </div>
@@ -241,11 +241,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* Boiler Need Refill Banner */}
       {boiler.need_refill_water && (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-rose-200">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+        <div className="flex items-start gap-3 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-rose-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" />
           <div className="text-sm leading-relaxed">
-            <div className="font-semibold text-rose-300">锅炉缺水 / 水压偏低预警</div>
-            <p className="mt-0.5 text-rose-200/90">
+            <div className="font-semibold text-rose-200">锅炉缺水 / 水压偏低预警</div>
+            <p className="mt-0.5 text-rose-100/90">
               检测到威能锅炉需要补水{boiler.pressure_bar != null ? `（当前水压 ${boiler.pressure_bar.toFixed(2)} bar）` : ''}，请及时检查补水阀。
             </p>
           </div>
@@ -254,11 +254,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* TRV Choking Diagnostic Banner */}
       {guard.trv_choking_alert && (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-rose-200">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+        <div className="flex items-start gap-3 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-rose-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" />
           <div className="text-sm leading-relaxed">
-            <div className="font-semibold text-rose-300">暖气片水路/机械温控阀异常预警</div>
-            <p className="mt-0.5 text-rose-200/90">{guard.trv_alert_message}</p>
+            <div className="font-semibold text-rose-200">暖气片水路/机械温控阀异常预警</div>
+            <p className="mt-0.5 text-rose-100/90">{guard.trv_alert_message}</p>
           </div>
         </div>
       )}
@@ -269,10 +269,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
         snapshot.reliability.degraded_mode !== 'gateway_offline' &&
         snapshot.reliability.headline && (
           <div
-            className={`flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs ${
+            className={`flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl ${
               snapshot.reliability.degraded_mode === 'open_loop_failsafe'
-                ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-                : 'border-sky-500/40 bg-sky-500/10 text-sky-200'
+                ? 'border-amber-300/40 bg-amber-400/14 text-amber-100'
+                : 'border-sky-300/35 bg-sky-400/12 text-sky-100'
             }`}
           >
             <ShieldCheck className="h-4 w-4 shrink-0" />
@@ -282,22 +282,22 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* Sensor Offline Curve Simulation Banner */}
       {snapshot.sensor_fallback_active && (
-        <div className="flex items-start gap-3 rounded-2xl border border-indigo-500/40 bg-indigo-500/10 p-4 text-indigo-200">
-          <Activity className="mt-0.5 h-5 w-5 shrink-0 text-indigo-400" />
+        <div className="flex items-start gap-3 rounded-2xl border border-indigo-300/35 bg-indigo-400/12 p-4 text-indigo-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl">
+          <Activity className="mt-0.5 h-5 w-5 shrink-0 text-indigo-300" />
           <div className="text-sm leading-relaxed">
-            <div className="font-semibold text-indigo-300">传感器掉线 · 曲线自动模拟室温保护中</div>
-            <p className="mt-0.5 text-indigo-200/90">{snapshot.sensor_fallback_message}</p>
+            <div className="font-semibold text-indigo-200">传感器掉线 · 曲线自动模拟室温保护中</div>
+            <p className="mt-0.5 text-indigo-100/90">{snapshot.sensor_fallback_message}</p>
           </div>
         </div>
       )}
 
       {/* Gateway Cloud Offline Banner */}
       {boiler.gateway_offline && (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-rose-200">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+        <div className="flex items-start gap-3 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-rose-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" />
           <div className="text-sm leading-relaxed">
-            <div className="font-semibold text-rose-300">威能云端连接已断开 · 已暂缓下发</div>
-            <p className="mt-0.5 text-rose-200/90">
+            <div className="font-semibold text-rose-200">威能云端连接已断开 · 已暂缓下发</div>
+            <p className="mt-0.5 text-rose-100/90">
               检测到威能云端连接离线或主控实体不可用，系统已自动暂停水温下发并隔离该时段数据，重连后将自动恢复同步。
             </p>
           </div>
@@ -306,11 +306,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* Apple Calendar Link Expiry / Sync Warning */}
       {commute?.enabled && commute.calendar_warning && (
-        <div className="flex items-start gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-amber-200">
-          <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-300/35 bg-amber-400/12 p-4 text-amber-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl">
+          <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
           <div className="text-sm leading-relaxed">
-            <div className="font-semibold text-amber-300">排班日历订阅提醒</div>
-            <p className="mt-0.5 text-amber-200/90">{commute.calendar_warning}</p>
+            <div className="font-semibold text-amber-200">排班日历订阅提醒</div>
+            <p className="mt-0.5 text-amber-100/90">{commute.calendar_warning}</p>
           </div>
         </div>
       )}
@@ -318,46 +318,46 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Hero Row */}
       <div className="fold-split-grid grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-12">
         {/* Left: Indoor Weighted Temp & Quick Controls */}
-        <div className="relative flex flex-col justify-between overflow-hidden rounded-3xl border border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/30 p-4 sm:p-6 lg:col-span-7">
+        <div className="glass-hero relative flex flex-col justify-between overflow-hidden rounded-[30px] p-4 sm:p-6 lg:col-span-7">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-800/90 px-3 py-1 text-xs font-medium text-slate-300">
-                <Activity className="h-3.5 w-3.5 text-amber-400" />
+              <span className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium text-slate-100">
+                <Activity className="h-3.5 w-3.5 text-amber-300" />
                 当前排程：{snapshot.active_schedule_name}
               </span>
               {snapshot.schedule_phase === 'preheat' && (
-                <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300">
+                <span className="rounded-full border border-amber-300/40 bg-amber-400/18 px-2.5 py-1 text-xs font-medium text-amber-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
                   智能预升温
                 </span>
               )}
               {snapshot.schedule_phase === 'ramp_down' && (
-                <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs font-medium text-sky-300">
+                <span className="rounded-full border border-sky-300/35 bg-sky-400/16 px-2.5 py-1 text-xs font-medium text-sky-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
                   平滑降温中
                 </span>
               )}
               {snapshot.schedule_phase === 'early_coast' && (
-                <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300">
+                <span className="rounded-full border border-emerald-300/35 bg-emerald-400/16 px-2.5 py-1 text-xs font-medium text-emerald-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
                   余热滑行中
                 </span>
               )}
             </div>
-            <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${guardBadge.tone}`}>
+            <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] ${guardBadge.tone}`}>
               <ShieldCheck className="h-3.5 w-3.5" />
               {guardBadge.text}
             </span>
           </div>
 
           {snapshot.schedule_phase_detail && (
-            <div className="mt-3 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-amber-200/90">
+            <div className="mt-3 rounded-2xl border border-amber-300/25 bg-amber-400/10 px-3 py-2 text-xs text-amber-100/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
               {snapshot.schedule_phase_detail}
             </div>
           )}
 
           {commute?.enabled && (
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-950/60 px-3 py-2 text-xs">
-              <div className="flex items-center gap-2 text-slate-300">
-                <CalendarClock className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <div className="glass-well mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 text-xs">
+              <div className="flex items-center gap-2 text-slate-200/90">
+                <CalendarClock className="h-3.5 w-3.5 shrink-0 text-amber-300" />
                 <span>{commute.detail}</span>
               </div>
               {commute.state === 'eco_active' && onComingHome && (
@@ -365,7 +365,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={onComingHome}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-300 transition hover:bg-amber-500/25 disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-amber-300/35 bg-amber-400/18 px-2.5 py-1 text-[11px] font-medium text-amber-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition hover:bg-amber-400/28 active:scale-95 disabled:opacity-50"
                 >
                   <Car className="h-3.5 w-3.5" /> 准备回家
                 </button>
@@ -375,7 +375,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={onCancelBoost}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-rose-500/40 hover:text-rose-200 disabled:opacity-50"
+                  className="glass-button inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-rose-400/40 hover:text-rose-200 disabled:opacity-50"
                 >
                   取消速暖
                 </button>
@@ -386,39 +386,39 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <div className="mt-5 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between md:flex-col md:items-stretch xl:flex-row xl:items-end xl:justify-between">
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs uppercase tracking-wider text-slate-400">全屋加权真实室温</div>
+                <div className="text-xs uppercase tracking-wider text-slate-300/75">全屋加权真实室温</div>
                 <div
                   ref={heroClockRef}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-950/75 px-2.5 py-0.5 text-[11px] tabular-nums text-slate-300"
+                  className="glass-well inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] tabular-nums text-slate-200/90"
                   title={clock.isStale ? `后端数据同步于 ${clock.snapshotHm}` : `实时同步 (${clock.snapshotHm})`}
                 >
-                  <Clock className="h-3 w-3 text-amber-400/90" />
+                  <Clock className="h-3 w-3 text-amber-300/90" />
                   <span>{clock.label}</span>
-                  <span className="text-slate-600">·</span>
-                  <span className={`inline-flex items-center gap-1 ${clock.isStale ? 'text-amber-300' : 'text-emerald-400'}`}>
-                    <span className={`h-1.5 w-1.5 rounded-full ${clock.isStale ? 'bg-amber-400' : 'bg-emerald-400'}`} />
+                  <span className="text-white/25">·</span>
+                  <span className={`inline-flex items-center gap-1 ${clock.isStale ? 'text-amber-300' : 'text-emerald-300'}`}>
+                    <span className={`h-1.5 w-1.5 rounded-full ${clock.isStale ? 'bg-amber-300' : 'bg-emerald-300'}`} />
                     {clock.isStale ? `同步于 ${clock.snapshotHm}` : '实时同步'}
                   </span>
                 </div>
               </div>
-              <div className="mt-1 flex items-baseline gap-2">
-                <span className="text-5xl font-bold tracking-tight text-white sm:text-6xl">{weightedDisplay}</span>
-                <span className="text-2xl font-medium text-slate-400">°C</span>
+              <div className="mt-1 flex items-baseline gap-2 tabular-nums">
+                <span className="text-5xl font-bold tracking-tight text-white drop-shadow-[0_2px_18px_rgba(251,191,36,0.22)] sm:text-6xl">{weightedDisplay}</span>
+                <span className="text-2xl font-medium text-slate-300/75">°C</span>
               </div>
-              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-300 sm:gap-3">
-                <span className="inline-flex items-center gap-1 rounded-lg bg-slate-800/70 px-2.5 py-1">
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-200/90 sm:gap-2.5">
+                <span className="glass-pill inline-flex items-center gap-1 rounded-full px-2.5 py-1 tabular-nums">
                   {snapshot.indoor_slope_c_per_h >= 0 ? (
-                    <TrendingUp className="h-3.5 w-3.5 text-amber-400" />
+                    <TrendingUp className="h-3.5 w-3.5 text-amber-300" />
                   ) : (
-                    <TrendingDown className="h-3.5 w-3.5 text-sky-400" />
+                    <TrendingDown className="h-3.5 w-3.5 text-sky-300" />
                   )}
                   趋势 {slopeSign}
                   {snapshot.indoor_slope_c_per_h.toFixed(2)} °C/h
                 </span>
-                <span className="rounded-lg bg-slate-800/70 px-2.5 py-1">
-                  30分钟预测：<strong className="text-amber-300">{controller.trend_prediction_30m.toFixed(1)}°C</strong>
+                <span className="glass-pill rounded-full px-2.5 py-1 tabular-nums">
+                  30分钟预测：<strong className="text-amber-200">{controller.trend_prediction_30m.toFixed(1)}°C</strong>
                 </span>
-                <span className="rounded-lg bg-slate-800/70 px-2.5 py-1">
+                <span className="glass-pill rounded-full px-2.5 py-1 tabular-nums">
                   室外 {snapshot.outdoor_temp !== null && snapshot.outdoor_temp !== undefined ? `${snapshot.outdoor_temp.toFixed(1)}°C` : '--'}
                   {snapshot.forecast_temp_2h !== null && snapshot.forecast_temp_2h !== undefined
                     ? ` · 2h后 ${snapshot.forecast_temp_2h.toFixed(1)}°C`
@@ -428,30 +428,30 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
 
             {/* Target Temperature Stepper */}
-            <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5 sm:p-4">
-              <div className="text-center text-xs text-slate-400">目标室温设定</div>
+            <div className="glass-well rounded-[24px] p-3.5 sm:p-4">
+              <div className="text-center text-xs text-slate-300/80">目标室温设定</div>
               {pendingTarget !== null ? (
                 <div className="mt-0.5 text-center text-[11px] text-amber-300/90">松手后自动生效...</div>
               ) : snapshot.manual_override.active && overrideUntil ? (
-                <div className="mt-0.5 text-center text-[11px] text-amber-300/80">临时调温 · 至 {overrideUntil}</div>
+                <div className="mt-0.5 text-center text-[11px] text-amber-300/85">临时调温 · 至 {overrideUntil}</div>
               ) : null}
               <div className="mt-2 flex items-center justify-between gap-3 sm:justify-center">
                 <button
                   disabled={busy || displayedTarget <= 12.0}
                   onClick={() => nudgeTarget(-0.1)}
-                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-200 transition hover:border-amber-500/50 hover:text-white active:scale-95 disabled:opacity-50"
+                  className="glass-button flex h-11 w-11 items-center justify-center rounded-2xl text-white hover:border-amber-300/45 disabled:opacity-45"
                   title="降温 0.1°C"
                 >
                   <Minus className="h-4 w-4" />
                 </button>
-                <div className="min-w-[4.5rem] text-center">
-                  <span className="text-2xl font-bold text-amber-400">{displayedTarget.toFixed(1)}</span>
-                  <span className="ml-0.5 text-sm text-slate-400">°C</span>
+                <div className="min-w-[4.5rem] text-center tabular-nums">
+                  <span className="text-2xl font-bold text-amber-300">{displayedTarget.toFixed(1)}</span>
+                  <span className="ml-0.5 text-sm text-slate-300/75">°C</span>
                 </div>
                 <button
                   disabled={busy || displayedTarget >= 28.0}
                   onClick={() => nudgeTarget(0.1)}
-                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-200 transition hover:border-amber-500/50 hover:text-white active:scale-95 disabled:opacity-50"
+                  className="glass-button flex h-11 w-11 items-center justify-center rounded-2xl text-white hover:border-amber-300/45 disabled:opacity-45"
                   title="升温 0.1°C"
                 >
                   <Plus className="h-4 w-4" />
@@ -461,7 +461,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <button
                   disabled={busy}
                   onClick={handleClear}
-                  className="mt-2.5 flex min-h-[36px] w-full items-center justify-center gap-1 rounded-lg bg-amber-500/15 px-2 py-1 text-xs text-amber-300 transition hover:bg-amber-500/25"
+                  className="mt-2.5 flex min-h-[36px] w-full items-center justify-center gap-1 rounded-xl border border-amber-300/30 bg-amber-400/16 px-2 py-1 text-xs font-medium text-amber-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition hover:bg-amber-400/24 active:scale-95"
                 >
                   <RotateCcw className="h-3 w-3" /> 恢复自动排程
                 </button>
@@ -470,20 +470,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
           </div>
 
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/50 px-3.5 py-2.5 text-xs text-slate-300">
+          <div className="glass-well mt-5 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-xs text-slate-200/90">
             <div>
-              <span className="font-medium text-slate-400">保护状态说明：</span>
+              <span className="font-medium text-slate-300/75">保护状态说明：</span>
               {guard.reason}
             </div>
             {(Boolean(guard.post_dhw_recovery_remaining_sec) || guard.deficit_relaxed) && (
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 {Boolean(guard.post_dhw_recovery_remaining_sec) && (
-                  <span className="rounded-md border border-sky-500/30 bg-sky-500/15 px-2 py-0.5 text-sky-300">
+                  <span className="rounded-full border border-sky-300/35 bg-sky-400/15 px-2 py-0.5 text-sky-200">
                     浴后柔和恢复 · 剩 {Math.max(1, Math.ceil((guard.post_dhw_recovery_remaining_sec ?? 0) / 60))} 分钟
                   </span>
                 )}
                 {guard.deficit_relaxed && (
-                  <span className="rounded-md border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-amber-300">
+                  <span className="rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-amber-200">
                     欠温 {guard.deficit_duration_min ?? 0} 分钟 · 已放宽节流至 1.0°C
                   </span>
                 )}
@@ -530,7 +530,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
 
         {rooms.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-400">
+          <div className="glass-surface rounded-3xl border-dashed p-8 text-center text-sm text-slate-300/80">
             尚未绑定房间传感器，请前往「连接与实体向导」一键扫描绑定。
           </div>
         ) : (
@@ -540,62 +540,62 @@ export const Dashboard: React.FC<DashboardProps> = ({
               return (
                 <div
                   key={room.id}
-                  className={`rounded-2xl border p-4 transition ${
+                  className={`glass-surface rounded-[24px] p-4 transition-all duration-200 ${
                     room.open_window
-                      ? 'border-sky-500/50 bg-sky-950/20'
+                      ? '!border-sky-300/45 shadow-[inset_0_1px_0_rgba(186,230,253,0.35),0_16px_38px_-18px_rgba(14,165,233,0.45)]'
                       : room.spike_rejected
-                      ? 'border-orange-500/50 bg-orange-950/20'
+                      ? '!border-orange-300/45 shadow-[inset_0_1px_0_rgba(254,215,170,0.3),0_16px_38px_-18px_rgba(249,115,22,0.4)]'
                       : room.simulated
-                      ? 'border-indigo-500/50 bg-indigo-950/20'
-                      : 'border-slate-800 bg-slate-900/80 hover:border-slate-700'
+                      ? '!border-indigo-300/45 shadow-[inset_0_1px_0_rgba(199,210,254,0.3),0_16px_38px_-18px_rgba(99,102,241,0.4)]'
+                      : 'hover:border-white/[0.22]'
                   }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-medium text-white">{room.name}</span>
                     {room.open_window ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-2 py-0.5 text-[11px] font-medium text-sky-300">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-sky-300/35 bg-sky-400/18 px-2 py-0.5 text-[11px] font-medium text-sky-200">
                         <Wind className="h-3 w-3" /> 疑开窗暂停权重
                       </span>
                     ) : room.spike_rejected ? (
-                      <span className="rounded-full bg-orange-500/20 px-2 py-0.5 text-[11px] font-medium text-orange-300">
+                      <span className="rounded-full border border-orange-300/35 bg-orange-400/18 px-2 py-0.5 text-[11px] font-medium text-orange-200">
                         突变已隔离
                       </span>
                     ) : room.frozen ? (
-                      <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+                      <span className="rounded-full border border-amber-300/35 bg-amber-400/18 px-2 py-0.5 text-[11px] font-medium text-amber-200">
                         数据冻结
                       </span>
                     ) : room.active_source === 'backup' ? (
-                      <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[11px] font-medium text-sky-300">
+                      <span className="rounded-full border border-sky-300/35 bg-sky-400/18 px-2 py-0.5 text-[11px] font-medium text-sky-200">
                         备路 · 权重 {pct}%
                       </span>
                     ) : room.simulated ? (
-                      <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
+                      <span className="rounded-full border border-indigo-300/35 bg-indigo-400/18 px-2 py-0.5 text-[11px] font-medium text-indigo-200">
                         曲线模拟 · 权重 {pct}%
                       </span>
                     ) : (
-                      <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                      <span className="glass-pill rounded-full px-2 py-0.5 text-[11px] text-slate-200">
                         {pct === 0 ? '仅参考 0%' : `权重 ${pct}%`}
                       </span>
                     )}
                   </div>
 
                   <div className="mt-3 flex items-baseline justify-between">
-                    <div className="text-2xl font-bold text-slate-100">
+                    <div className="text-2xl font-bold tabular-nums text-white">
                       {room.temperature !== null && room.temperature !== undefined
                         ? `${room.temperature.toFixed(1)}°C`
                         : '--'}
                     </div>
-                    <div className="flex items-center gap-2 text-xs text-slate-400">
+                    <div className="flex items-center gap-2 text-xs tabular-nums text-slate-300/80">
                       {room.humidity !== null && room.humidity !== undefined && (
                         <span className="flex items-center gap-1">
-                          <Droplets className="h-3.5 w-3.5 text-sky-400" />
+                          <Droplets className="h-3.5 w-3.5 text-sky-300" />
                           {room.humidity.toFixed(0)}%
                         </span>
                       )}
                       {room.battery_pct !== null && room.battery_pct !== undefined && (
                         <span
                           className={`flex items-center gap-0.5 ${
-                            room.battery_pct <= 20 ? 'text-rose-400 font-semibold' : 'text-emerald-400/80'
+                            room.battery_pct <= 20 ? 'text-rose-300 font-semibold' : 'text-emerald-300/90'
                           }`}
                           title="传感器电量"
                         >
@@ -606,16 +606,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     </div>
                   </div>
 
-                  <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                     <div
                       className={`h-full rounded-full transition-all ${
-                        room.open_window ? 'bg-sky-500' : 'bg-amber-500'
+                        room.open_window ? 'bg-sky-400' : 'bg-gradient-to-r from-amber-400 to-orange-400'
                       }`}
                       style={{ width: `${Math.min(100, Math.max(4, pct))}%` }}
                     />
                   </div>
                   <div
-                    className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400"
+                    className="mt-1.5 flex items-center justify-between text-[11px] text-slate-300/75"
                     title={room.temp_entity}
                   >
                     <span>

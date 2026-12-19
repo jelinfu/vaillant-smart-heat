@@ -108,6 +108,21 @@ def parse_boiler_status(
     raw_today = _read_gas_raw(ent.gas_today_sensor)
     raw_yesterday = _read_gas_raw(ent.gas_yesterday_sensor)
     raw_monthly = _read_gas_raw(ent.gas_monthly_sensor)
+    def _find_numeric_gas(*keywords: str) -> Optional[float]:
+        candidates: List[Tuple[int, float]] = []
+        for eid, st in states_map.items():
+            eid_low = eid.lower()
+            if eid_low.startswith("sensor.") and all(kw in eid_low for kw in keywords):
+                val = _safe_float(st.get("state"))
+                if val is not None:
+                    prio = 0 if "zhi_neng_wang_guan" in eid_low else 1
+                    candidates.append((prio, val))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda x: x[0])
+        return candidates[0][1]
+
+    raw_ch_yearly = _find_numeric_gas("central_heating", "gas_consumption", "yearly")
     eff_now = now_utc or datetime.now(timezone.utc)
     today_bj_raw, yesterday_bj_raw, monthly_bj_raw, raw_yesterday_for_cal = gas_service.update_ch_ledger(
         eff_now,
@@ -115,7 +130,9 @@ def parse_boiler_status(
         raw_yesterday,
         raw_monthly,
         factor,
+        raw_yearly=raw_ch_yearly,
     )
+    ch_yearly_bj_raw = gas_service.get_ch_yearly_raw(eff_now, raw_ch_yearly)
 
     def _parse_bool_sensor(substr: str) -> Optional[bool]:
         for eid, st in states_map.items():
@@ -284,7 +301,6 @@ def parse_boiler_status(
     dhw_min_temp = _safe_float(wh_attrs.get("min_temp")) or 35.0
     dhw_max_temp = _safe_float(wh_attrs.get("max_temp")) or 65.0
 
-    raw_ch_yearly = _find_numeric_gas("central_heating", "gas_consumption", "yearly")
     raw_dhw_today = _find_numeric_gas("domestic_hot_water", "gas_consumption", "today")
     raw_dhw_yesterday = _find_numeric_gas("domestic_hot_water", "gas_consumption", "yesterday")
     raw_dhw_monthly = _find_numeric_gas("domestic_hot_water", "gas_consumption", "monthly")
@@ -294,7 +310,9 @@ def parse_boiler_status(
         raw_dhw_today,
         raw_dhw_yesterday,
         raw_dhw_monthly,
+        raw_yearly=raw_dhw_yearly,
     )
+    dhw_yearly_bj_raw = gas_service.get_dhw_yearly_raw(eff_now, raw_dhw_yearly)
 
     boiler = BoilerStatus(
         burning=burning,
@@ -328,11 +346,11 @@ def parse_boiler_status(
         dhw_setpoint=dhw_setpoint,
         dhw_min_temp=dhw_min_temp,
         dhw_max_temp=dhw_max_temp,
-        gas_yearly_kwh=round(raw_ch_yearly * factor, 1) if raw_ch_yearly is not None else None,
+        gas_yearly_kwh=round(ch_yearly_bj_raw * factor, 1) if ch_yearly_bj_raw is not None else None,
         dhw_gas_today_kwh=round(dhw_today_bj_raw * dhw_factor, 1) if dhw_today_bj_raw is not None else None,
         dhw_gas_yesterday_kwh=round(dhw_yesterday_bj_raw * dhw_factor, 1) if dhw_yesterday_bj_raw is not None else None,
         dhw_gas_monthly_kwh=round(dhw_monthly_bj_raw * dhw_factor, 1) if dhw_monthly_bj_raw is not None else None,
-        dhw_gas_yearly_kwh=round(raw_dhw_yearly * dhw_factor, 1) if raw_dhw_yearly is not None else None,
+        dhw_gas_yearly_kwh=round(dhw_yearly_bj_raw * dhw_factor, 1) if dhw_yearly_bj_raw is not None else None,
         dhw_gas_calibration_factor=round(dhw_factor, 3),
         burn_status_text=burn_status_text,
         cloud_connected=cloud_connected,

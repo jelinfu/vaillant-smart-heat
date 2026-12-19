@@ -53,10 +53,10 @@ export const AdvancedParamsSection: React.FC<AdvancedParamsSectionProps> = ({
   const [meterYesterdayM3, setMeterYesterdayM3] = useState<string>('');
 
   return (
-    <div className="rounded-3xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
+    <div className="glass-surface rounded-[28px] p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400/15 text-amber-400">
             <Sliders className="h-5 w-5" />
           </div>
           <div>
@@ -69,13 +69,13 @@ export const AdvancedParamsSection: React.FC<AdvancedParamsSectionProps> = ({
         <button
           disabled={busy}
           onClick={onSave}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-700"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.13] bg-white/[0.09] px-4 py-2 text-xs font-semibold text-white hover:bg-white/[0.14]"
         >
           <Save className="h-4 w-4" /> 更新算法参数
         </button>
       </div>
 
-      <div className="mt-4 rounded-2xl border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
+      <div className="mt-4 rounded-2xl glass-well p-3.5 text-xs">
         <label className="flex cursor-pointer items-center gap-2.5 text-slate-200">
           <input
             type="checkbox"
@@ -91,7 +91,7 @@ export const AdvancedParamsSection: React.FC<AdvancedParamsSectionProps> = ({
 
       <div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-5">
         {PARAM_FIELDS.map((field) => (
-          <div key={field.key} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+          <div key={field.key} className="rounded-xl glass-well p-3">
             <div className="text-[11px] text-slate-400">{field.label}</div>
             <input
               type="number"
@@ -105,13 +105,13 @@ export const AdvancedParamsSection: React.FC<AdvancedParamsSectionProps> = ({
                   [field.key]: Number(e.target.value),
                 })
               }
-              className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-white focus:border-amber-500 focus:outline-none"
+              className="mt-1.5 w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white focus:border-amber-500 focus:outline-none"
             />
           </div>
         ))}
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl glass-well p-3.5 text-xs">
         <div className="space-y-0.5">
           <div className="font-medium text-slate-200">燃气表一键反算校准系数</div>
           <div className="text-[11px] text-slate-400">
@@ -132,7 +132,7 @@ export const AdvancedParamsSection: React.FC<AdvancedParamsSectionProps> = ({
             value={meterYesterdayM3}
             onChange={(e) => setMeterYesterdayM3(e.target.value)}
             placeholder="昨日燃气表实测 m³ (如 12.5)"
-            className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white focus:border-amber-500 focus:outline-none sm:w-52"
+            className="w-full rounded-xl glass-input px-3 py-1.5 text-xs text-white focus:border-amber-500 focus:outline-none sm:w-52"
           />
           <button
             type="button"
@@ -151,7 +151,7 @@ export const AdvancedParamsSection: React.FC<AdvancedParamsSectionProps> = ({
               onChange({ ...params, gas_calibration_factor: factor });
               onToast(`已反算校准系数为 ${factor}（按 1 m³ ≈ 10 kWh 折算），请点击上方「更新算法参数」保存生效。`, true);
             }}
-            className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 font-medium text-amber-300 transition hover:bg-amber-500/25"
+            className="rounded-xl border border-amber-300/35 bg-amber-400/15 px-3 py-1.5 font-medium text-amber-300 transition hover:bg-amber-500/25"
           >
             反算并填入系数
           </button>

@@ -41,41 +41,41 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
     snapshot.last_applied_output ?? boiler.flow_setpoint ?? controller.recommended_command_value;
 
   return (
-    <div className="flex flex-col justify-between rounded-3xl border border-slate-800 bg-slate-900/90 p-4 sm:p-6 lg:col-span-5">
+    <div className="glass-surface flex flex-col justify-between rounded-[30px] p-4 sm:p-6 lg:col-span-5">
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <div
-              className={`flex h-9 w-9 items-center justify-center rounded-xl ${
+              className={`flex h-9 w-9 items-center justify-center rounded-2xl border shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] ${
                 boiler.dhw_active
-                  ? 'bg-sky-500/20 text-sky-400'
+                  ? 'border-sky-300/35 bg-sky-400/18 text-sky-300'
                   : boiler.burning
-                  ? 'bg-amber-500/20 text-amber-400'
-                  : 'bg-slate-800 text-slate-400'
+                  ? 'border-amber-300/35 bg-amber-400/18 text-amber-300'
+                  : 'border-white/[0.12] bg-white/[0.06] text-slate-300'
               }`}
             >
               <Flame className="h-5 w-5" />
             </div>
             <div>
               <h3 className="text-sm font-semibold text-white">威能锅炉实况</h3>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-300/75">
                 {DRIVER_LABELS[controller.active_driver_mode] ?? controller.active_driver_mode}
               </p>
             </div>
           </div>
           <span
-            className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+            className={`rounded-full border px-2.5 py-1 text-xs font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] ${
               boiler.gateway_offline
-                ? 'bg-rose-500/20 text-rose-300'
+                ? 'border-rose-300/35 bg-rose-500/18 text-rose-200'
                 : boiler.dhw_active
-                ? 'bg-sky-500/20 text-sky-300'
+                ? 'border-sky-300/35 bg-sky-400/18 text-sky-200'
                 : boiler.burning
-                ? 'bg-amber-500/20 text-amber-300'
+                ? 'border-amber-300/35 bg-amber-400/18 text-amber-200'
                 : boiler.burn_status_text
                 ? boiler.s08_lockout
-                  ? 'bg-indigo-500/20 text-indigo-300'
-                  : 'bg-slate-800 text-slate-300'
-                : 'bg-slate-800 text-slate-400'
+                  ? 'border-indigo-300/35 bg-indigo-400/18 text-indigo-200'
+                  : 'border-white/[0.12] bg-white/[0.07] text-slate-200'
+                : 'border-white/[0.10] bg-white/[0.05] text-slate-300'
             }`}
           >
             {boiler.gateway_offline
@@ -93,21 +93,21 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
         </div>
 
         <div className="mt-4 grid grid-cols-3 gap-2 sm:gap-2.5">
-          <div className="rounded-2xl bg-slate-950/70 p-2.5 sm:p-3">
-            <div className="text-[11px] text-slate-400">实时出水</div>
-            <div className="mt-1 text-base font-semibold text-white sm:text-lg">
+          <div className="glass-well rounded-2xl p-2.5 sm:p-3">
+            <div className="text-[11px] text-slate-300/75">实时出水</div>
+            <div className="mt-1 text-base font-semibold tabular-nums text-white sm:text-lg">
               {boiler.flow_temp !== null && boiler.flow_temp !== undefined ? `${boiler.flow_temp.toFixed(1)}°C` : '--'}
             </div>
           </div>
-          <div className="rounded-2xl bg-slate-950/70 p-2.5 sm:p-3">
-            <div className="text-[11px] text-slate-400">实时回水</div>
-            <div className="mt-1 text-base font-semibold text-white sm:text-lg">
+          <div className="glass-well rounded-2xl p-2.5 sm:p-3">
+            <div className="text-[11px] text-slate-300/75">实时回水</div>
+            <div className="mt-1 text-base font-semibold tabular-nums text-white sm:text-lg">
               {boiler.return_temp !== null && boiler.return_temp !== undefined ? `${boiler.return_temp.toFixed(1)}°C` : '--'}
             </div>
           </div>
-          <div className="rounded-2xl bg-slate-950/70 p-2.5 sm:p-3">
-            <div className="text-[11px] text-slate-400">系统水压</div>
-            <div className="mt-1 text-base font-semibold text-white sm:text-lg">
+          <div className="glass-well rounded-2xl p-2.5 sm:p-3">
+            <div className="text-[11px] text-slate-300/75">系统水压</div>
+            <div className="mt-1 text-base font-semibold tabular-nums text-white sm:text-lg">
               {boiler.pressure_bar !== null && boiler.pressure_bar !== undefined ? `${boiler.pressure_bar.toFixed(2)} bar` : '--'}
             </div>
           </div>
@@ -115,15 +115,15 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
 
         {(boiler.gas_today_kwh != null || boiler.gas_yesterday_kwh != null || boiler.gas_monthly_kwh != null) && (
           <div className="mt-2 grid grid-cols-3 gap-2 sm:mt-2.5 sm:gap-2.5">
-            <div className="rounded-2xl bg-slate-950/70 px-2.5 py-2 sm:px-3 sm:py-2.5">
-              <div className="text-[11px] text-slate-400" title="按北京时间每日 00:00 自动清零">
+            <div className="glass-well rounded-2xl px-2.5 py-2 sm:px-3 sm:py-2.5">
+              <div className="text-[11px] text-slate-300/75" title="按北京时间每日 00:00 自动清零">
                 今日采暖 · 0点起
               </div>
-              <div className="mt-0.5 text-sm font-semibold text-amber-300">
+              <div className="mt-0.5 text-sm font-semibold tabular-nums text-amber-300">
                 {boiler.gas_today_kwh != null ? `${(boiler.gas_today_kwh / 10).toFixed(2)} m³` : '--'}
               </div>
               {boiler.gas_today_kwh != null && (
-                <div className="text-[10px] text-slate-500">
+                <div className="text-[10px] tabular-nums text-slate-400">
                   {billing?.today_ch_cost_yuan != null ? `≈ ¥${billing.today_ch_cost_yuan.toFixed(2)} · ` : ''}
                   {boiler.gas_today_kwh.toFixed(1)} kWh
                   {(boiler.gas_calibration_factor ?? 1) !== 1
@@ -132,25 +132,25 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
                 </div>
               )}
             </div>
-            <div className="rounded-2xl bg-slate-950/70 px-2.5 py-2 sm:px-3 sm:py-2.5">
-              <div className="text-[11px] text-slate-400">昨日采暖</div>
-              <div className="mt-0.5 text-sm font-semibold text-slate-200">
+            <div className="glass-well rounded-2xl px-2.5 py-2 sm:px-3 sm:py-2.5">
+              <div className="text-[11px] text-slate-300/75">昨日采暖</div>
+              <div className="mt-0.5 text-sm font-semibold tabular-nums text-slate-100">
                 {boiler.gas_yesterday_kwh != null ? `${(boiler.gas_yesterday_kwh / 10).toFixed(2)} m³` : '--'}
               </div>
               {boiler.gas_yesterday_kwh != null && (
-                <div className="text-[10px] text-slate-500">
+                <div className="text-[10px] tabular-nums text-slate-400">
                   {billing?.yesterday_ch_cost_yuan != null ? `≈ ¥${billing.yesterday_ch_cost_yuan.toFixed(2)} · ` : ''}
                   {boiler.gas_yesterday_kwh.toFixed(1)} kWh
                 </div>
               )}
             </div>
-            <div className="rounded-2xl bg-slate-950/70 px-2.5 py-2 sm:px-3 sm:py-2.5">
-              <div className="text-[11px] text-slate-400">本月累计</div>
-              <div className="mt-0.5 text-sm font-semibold text-slate-200">
+            <div className="glass-well rounded-2xl px-2.5 py-2 sm:px-3 sm:py-2.5">
+              <div className="text-[11px] text-slate-300/75">本月累计</div>
+              <div className="mt-0.5 text-sm font-semibold tabular-nums text-slate-100">
                 {boiler.gas_monthly_kwh != null ? `${(boiler.gas_monthly_kwh / 10).toFixed(1)} m³` : '--'}
               </div>
               {boiler.gas_monthly_kwh != null && (
-                <div className="text-[10px] text-slate-500">
+                <div className="text-[10px] tabular-nums text-slate-400">
                   {billing?.month_ch_cost_yuan != null ? `≈ ¥${billing.month_ch_cost_yuan.toFixed(0)} · ` : ''}
                   {boiler.gas_monthly_kwh.toFixed(0)} kWh
                 </div>
@@ -168,10 +168,10 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
             {boiler.cloud_connected != null && (
               <span
                 title={boiler.cloud_last_update ? `最近更新：${boiler.cloud_last_update}` : undefined}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 ${
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
                   boiler.cloud_connected
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                    : 'border-rose-500/40 bg-rose-500/15 text-rose-300 font-semibold'
+                    ? 'border-emerald-300/30 bg-emerald-400/12 text-emerald-200'
+                    : 'border-rose-300/40 bg-rose-500/18 text-rose-200 font-semibold'
                 }`}
               >
                 <span
@@ -187,10 +187,10 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
             )}
             {boiler.pump_running != null && (
               <span
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 ${
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
                   boiler.pump_running
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-400'
+                    ? 'border-emerald-300/30 bg-emerald-400/12 text-emerald-200'
+                    : 'border-white/[0.10] bg-white/[0.05] text-slate-300/75'
                 }`}
               >
                 <span
@@ -203,10 +203,10 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
             )}
             {boiler.fan_running != null && (
               <span
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 ${
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
                   boiler.fan_running
-                    ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-                    : 'border-slate-800 bg-slate-950/60 text-slate-400'
+                    ? 'border-amber-300/30 bg-amber-400/12 text-amber-200'
+                    : 'border-white/[0.10] bg-white/[0.05] text-slate-300/75'
                 }`}
               >
                 风机{' '}
@@ -219,10 +219,10 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
             )}
             {boiler.ebus_ok != null && (
               <span
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 ${
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
                   boiler.ebus_ok
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                    : 'border-rose-500/40 bg-rose-500/15 text-rose-300 font-semibold'
+                    ? 'border-emerald-300/30 bg-emerald-400/12 text-emerald-200'
+                    : 'border-rose-300/40 bg-rose-500/18 text-rose-200 font-semibold'
                 }`}
               >
                 eBUS {boiler.ebus_ok ? '正常' : '断联'}
@@ -230,20 +230,20 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
             )}
             {boiler.wifi_rssi != null && (
               <span
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 ${
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 tabular-nums ${
                   boiler.wifi_rssi >= -75
-                    ? 'border-slate-800 bg-slate-950/60 text-slate-300'
-                    : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                    ? 'border-white/[0.10] bg-white/[0.05] text-slate-200'
+                    : 'border-amber-300/30 bg-amber-400/12 text-amber-200'
                 }`}
               >
                 Wi-Fi {boiler.wifi_rssi}dBm
               </span>
             )}
             <span
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
                 allFaults.length > 0
-                  ? 'border-rose-500/40 bg-rose-500/15 text-rose-300 font-semibold'
-                  : 'border-slate-800 bg-slate-950/60 text-emerald-300/90'
+                  ? 'border-rose-300/40 bg-rose-500/18 text-rose-200 font-semibold'
+                  : 'border-white/[0.10] bg-white/[0.05] text-emerald-200/90'
               }`}
             >
               {allFaults.length > 0 ? `故障 ${allFaults.join(',')}` : '无故障'}
@@ -252,24 +252,24 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
         )}
 
         {boiler.water_heater_entity && (
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs">
+          <div className="glass-well mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 text-xs">
             <div className="flex items-center gap-2">
-              <Droplets className={`h-4 w-4 ${dhwIsOn ? 'text-sky-400' : 'text-slate-500'}`} />
-              <span className="font-medium text-slate-200">生活热水</span>
+              <Droplets className={`h-4 w-4 ${dhwIsOn ? 'text-sky-300' : 'text-slate-400'}`} />
+              <span className="font-medium text-slate-100">生活热水</span>
               <button
                 type="button"
                 disabled={busy}
                 onClick={onToggleDhwMode}
-                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition disabled:opacity-50 ${
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition active:scale-95 disabled:opacity-50 ${
                   dhwIsOn
-                    ? 'border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
-                    : 'border-slate-700 bg-slate-800 text-slate-400 hover:text-slate-200'
+                    ? 'border-sky-300/35 bg-sky-400/18 text-sky-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-sky-400/28'
+                    : 'border-white/[0.12] bg-white/[0.06] text-slate-300 hover:text-white'
                 }`}
               >
                 {dhwIsOn ? '已开启' : '已关闭'}
               </button>
               {dhwSyncing && (
-                <span className="animate-pulse text-[11px] text-sky-300/80">同步中…</span>
+                <span className="animate-pulse text-[11px] text-sky-200/85">同步中…</span>
               )}
             </div>
             <div className="flex items-center gap-2">
@@ -277,19 +277,19 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
                 type="button"
                 disabled={busy || displayedDhwTemp <= dhwMin}
                 onClick={() => onNudgeDhwTemp(-0.5)}
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-200 transition hover:border-sky-500/50 hover:text-white active:scale-95 disabled:opacity-40"
+                className="glass-button flex h-9 w-9 items-center justify-center rounded-xl text-white hover:border-sky-300/45 disabled:opacity-40"
                 title="生活热水降温 0.5°C"
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
-              <div className="min-w-[3.4rem] text-center font-semibold text-sky-300">
+              <div className="min-w-[3.4rem] text-center font-semibold tabular-nums text-sky-200">
                 {displayedDhwTemp.toFixed(1)}°C
               </div>
               <button
                 type="button"
                 disabled={busy || displayedDhwTemp >= dhwMax}
                 onClick={() => onNudgeDhwTemp(0.5)}
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-200 transition hover:border-sky-500/50 hover:text-white active:scale-95 disabled:opacity-40"
+                className="glass-button flex h-9 w-9 items-center justify-center rounded-xl text-white hover:border-sky-300/45 disabled:opacity-40"
                 title="生活热水升温 0.5°C"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -300,43 +300,43 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
       </div>
 
       {/* Controller Formula Breakdown */}
-      <div className="mt-4 rounded-2xl border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
-        <div className="flex items-center justify-between text-slate-300">
+      <div className="glass-well mt-4 rounded-2xl p-3.5 text-xs">
+        <div className="flex items-center justify-between text-slate-200">
           <span className="flex items-center gap-1.5 font-medium">
-            <Gauge className="h-3.5 w-3.5 text-amber-400" />
+            <Gauge className="h-3.5 w-3.5 text-amber-300" />
             {snapshot.control_mode === 'active'
               ? isActiveFlow
                 ? '当前下发水温'
                 : '当前下发输出'
               : '双闭环算法建议输出'}
           </span>
-          <span className={`text-sm font-bold ${isStandbyHold ? 'text-sky-300' : 'text-amber-300'}`}>
+          <span className={`text-sm font-bold tabular-nums ${isStandbyHold ? 'text-sky-200' : 'text-amber-300'}`}>
             {snapshot.control_mode === 'active'
               ? `${dispatchedValue} ${isStandbyHold ? '°C 待机滑行' : controller.recommended_command_unit}`
               : `${controller.recommended_command_value} ${controller.recommended_command_unit}`}
           </span>
         </div>
         <div className="mt-2.5 grid grid-cols-4 gap-1.5 text-center">
-          <div className="rounded-lg bg-slate-900 px-1.5 py-1.5 sm:px-2">
-            <div className="text-[10px] text-slate-500">前馈补偿</div>
-            <div className="font-mono text-slate-200">{controller.feedforward_flow_temp}°</div>
+          <div className="rounded-xl border border-white/[0.08] bg-white/[0.045] px-1.5 py-1.5 sm:px-2">
+            <div className="text-[10px] text-slate-400">前馈补偿</div>
+            <div className="font-mono tabular-nums text-slate-100">{controller.feedforward_flow_temp}°</div>
           </div>
-          <div className="rounded-lg bg-slate-900 px-1.5 py-1.5 sm:px-2">
-            <div className="text-[10px] text-slate-500">比例 P</div>
-            <div className="font-mono text-slate-200">{controller.p_term >= 0 ? `+${controller.p_term}` : controller.p_term}</div>
+          <div className="rounded-xl border border-white/[0.08] bg-white/[0.045] px-1.5 py-1.5 sm:px-2">
+            <div className="text-[10px] text-slate-400">比例 P</div>
+            <div className="font-mono tabular-nums text-slate-100">{controller.p_term >= 0 ? `+${controller.p_term}` : controller.p_term}</div>
           </div>
-          <div className="rounded-lg bg-slate-900 px-1.5 py-1.5 sm:px-2">
-            <div className="text-[10px] text-slate-500">积分 I</div>
-            <div className="font-mono text-slate-200">{controller.i_term >= 0 ? `+${controller.i_term}` : controller.i_term}</div>
+          <div className="rounded-xl border border-white/[0.08] bg-white/[0.045] px-1.5 py-1.5 sm:px-2">
+            <div className="text-[10px] text-slate-400">积分 I</div>
+            <div className="font-mono tabular-nums text-slate-100">{controller.i_term >= 0 ? `+${controller.i_term}` : controller.i_term}</div>
           </div>
-          <div className="rounded-lg bg-slate-900 px-1.5 py-1.5 sm:px-2">
-            <div className="text-[10px] text-slate-500">斜率阻尼 D</div>
-            <div className="font-mono text-sky-300">
+          <div className="rounded-xl border border-white/[0.08] bg-white/[0.045] px-1.5 py-1.5 sm:px-2">
+            <div className="text-[10px] text-slate-400">斜率阻尼 D</div>
+            <div className="font-mono tabular-nums text-sky-200">
               {controller.d_term < 0 ? `+${Math.abs(controller.d_term)}` : `-${controller.d_term}`}
             </div>
           </div>
         </div>
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-slate-400">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] tabular-nums text-slate-300/80">
           <span>
             近1小时采暖点火：{guard.cycles_last_hour} 次
             <span className="ml-1 text-[10px] text-slate-500">
