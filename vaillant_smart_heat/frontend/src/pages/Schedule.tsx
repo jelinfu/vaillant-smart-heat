@@ -438,18 +438,19 @@ export const Schedule: React.FC<ScheduleProps> = ({
                     <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.07)" />
-                <XAxis dataKey="time" stroke="rgba(226,232,240,0.45)" fontSize={11} minTickGap={28} />
-                <YAxis width={40} domain={['dataMin - 0.5', 'dataMax + 0.5']} stroke="rgba(226,232,240,0.55)" fontSize={11} unit="°C" />
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,236,210,0.08)" />
+                <XAxis dataKey="time" stroke="rgba(232,212,190,0.56)" fontSize={11} minTickGap={28} />
+                <YAxis width={40} domain={['dataMin - 0.5', 'dataMax + 0.5']} stroke="rgba(238,220,200,0.68)" fontSize={11} unit="°C" />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: 'rgba(10, 15, 28, 0.84)',
-                    borderColor: 'rgba(255, 255, 255, 0.16)',
+                    backgroundColor: 'rgba(22, 15, 11, 0.86)',
+                    borderColor: 'rgba(255, 236, 210, 0.18)',
                     borderRadius: '14px',
                     fontSize: '12px',
-                    backdropFilter: 'blur(20px)',
-                    WebkitBackdropFilter: 'blur(20px)',
-                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18), 0 12px 32px -12px rgba(0,0,0,0.75)',
+                    backdropFilter: 'blur(20px) saturate(175%)',
+                    WebkitBackdropFilter: 'blur(20px) saturate(175%)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,248,236,0.20), 0 14px 34px -12px rgba(0,0,0,0.78)',
+                    color: '#FBF4EC',
                   }}
                 />
                 <Legend wrapperStyle={{ fontSize: '11px' }} />
@@ -565,7 +566,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                       className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
                         active
                           ? 'bg-amber-400/18 text-amber-300 border border-amber-300/35'
-                          : 'bg-black/30 text-slate-500 border border-white/[0.10] hover:text-slate-300'
+                          : 'bg-[#140d09]/45 text-[#D8C2AA]/65 border border-[#ffe8cc]/[0.10] hover:text-[#F5E8D8]'
                       }`}
                     >
                       {dn}
@@ -654,7 +655,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                       <div
                         key={r.id}
                         className={`rounded-xl p-3 transition ${
-                          share === 0 ? 'bg-black/20 opacity-75' : 'bg-black/30'
+                          share === 0 ? 'bg-[#140d09]/35 border border-[#ffe8cc]/[0.07] opacity-75' : 'glass-well'
                         }`}
                       >
                         <div className="flex items-center justify-between text-xs">

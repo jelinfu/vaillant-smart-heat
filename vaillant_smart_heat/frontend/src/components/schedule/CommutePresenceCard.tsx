@@ -208,7 +208,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
                   >
                     <span
                       className={`flex h-3.5 w-3.5 items-center justify-center rounded border ${
-                        selected ? 'border-amber-400 bg-amber-500 text-slate-950' : 'border-white/[0.20]'
+                        selected ? 'border-[#ffe4be]/65 bg-amber-400 text-[#1D1006]' : 'border-[#ffe8cc]/[0.24]'
                       }`}
                     >
                       {selected && <Check className="h-2.5 w-2.5" />}

@@ -152,7 +152,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
           className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 transition ${
             showBurnLayer
               ? 'border-amber-300/35 bg-amber-400/15 text-amber-200'
-              : 'border-white/[0.10] bg-black/25 text-slate-500'
+              : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/45 text-[#D8C2AA]/65'
           }`}
         >
           <span className="h-2 w-2 rounded-sm bg-amber-400/70" /> 采暖燃烧
@@ -162,8 +162,8 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
           onClick={() => setShowDhwLayer((v) => !v)}
           className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 transition ${
             showDhwLayer
-              ? 'border-sky-300/35 bg-sky-400/15 text-sky-200'
-              : 'border-white/[0.10] bg-black/25 text-slate-500'
+              ? 'border-sky-200/35 bg-sky-400/15 text-[#BEE4F5]'
+              : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/45 text-[#D8C2AA]/65'
           }`}
         >
           <span className="h-2 w-2 rounded-sm bg-sky-400/75" /> 生活热水洗浴
@@ -173,8 +173,8 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
           onClick={() => setShowEcoLayer((v) => !v)}
           className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 transition ${
             showEcoLayer
-              ? 'border-emerald-300/35 bg-emerald-400/15 text-emerald-200'
-              : 'border-white/[0.10] bg-black/25 text-slate-500'
+              ? 'border-[#91e0bc]/35 bg-emerald-400/15 text-[#A8E8CA]'
+              : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/45 text-[#D8C2AA]/65'
           }`}
         >
           <span className="h-2 w-2 rounded-sm bg-emerald-400/75" /> 离家温和节能
@@ -184,10 +184,10 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
       <div className="h-56 w-full sm:h-72">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.07)" />
-            <XAxis dataKey="time" stroke="#64748b" fontSize={11} minTickGap={30} />
-            <YAxis yAxisId="room" width={40} domain={['auto', 'auto']} stroke="#94a3b8" fontSize={11} unit="°C" />
-            <YAxis yAxisId="flow" width={40} orientation="right" domain={[0, 75]} stroke="#f97316" fontSize={11} unit="°C" />
+            <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,236,210,0.08)" />
+            <XAxis dataKey="time" stroke="rgba(232,212,190,0.56)" fontSize={11} minTickGap={30} />
+            <YAxis yAxisId="room" width={40} domain={['auto', 'auto']} stroke="rgba(238,220,200,0.68)" fontSize={11} unit="°C" />
+            <YAxis yAxisId="flow" width={40} orientation="right" domain={[0, 75]} stroke="#EE943E" fontSize={11} unit="°C" />
             {ecoRanges.map((r, idx) => (
               <ReferenceArea
                 key={`eco-${idx}`}
@@ -223,13 +223,14 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
             ))}
             <Tooltip
               contentStyle={{
-                backgroundColor: 'rgba(10, 15, 28, 0.84)',
-                borderColor: 'rgba(255, 255, 255, 0.16)',
+                backgroundColor: 'rgba(22, 15, 11, 0.86)',
+                borderColor: 'rgba(255, 236, 210, 0.18)',
                 borderRadius: '14px',
                 fontSize: '12px',
-                backdropFilter: 'blur(20px)',
-                WebkitBackdropFilter: 'blur(20px)',
-                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18), 0 12px 32px -12px rgba(0,0,0,0.75)',
+                backdropFilter: 'blur(20px) saturate(175%)',
+                WebkitBackdropFilter: 'blur(20px) saturate(175%)',
+                boxShadow: 'inset 0 1px 0 rgba(255,248,236,0.20), 0 14px 34px -12px rgba(0,0,0,0.78)',
+                color: '#FBF4EC',
               }}
             />
             <Legend wrapperStyle={{ fontSize: '12px' }} />

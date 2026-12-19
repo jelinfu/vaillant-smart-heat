@@ -256,7 +256,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
                   ha.connection_mode === 'demo'
                     ? 'border-amber-500 bg-amber-400/15 text-amber-300'
-                    : 'border-white/[0.10] bg-black/30 text-slate-400'
+                    : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/40 text-[#E6D2BA]/70 hover:text-[#FFF9F0]'
                 }`}
               >
                 本地演示沙盒 (Demo)
@@ -266,7 +266,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
                   ha.connection_mode === 'ha'
                     ? 'border-amber-500 bg-amber-400/15 text-amber-300'
-                    : 'border-white/[0.10] bg-black/30 text-slate-400'
+                    : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/40 text-[#E6D2BA]/70 hover:text-[#FFF9F0]'
                 }`}
               >
                 连接真实 HA (HAOS / 局域网)
@@ -282,7 +282,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
                   ha.control_mode === 'shadow'
                     ? 'border-sky-500 bg-sky-400/15 text-sky-300'
-                    : 'border-white/[0.10] bg-black/30 text-slate-400'
+                    : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/40 text-[#E6D2BA]/70 hover:text-[#FFF9F0]'
                 }`}
               >
                 观察模式 (只算不下发)
@@ -292,7 +292,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
                   ha.control_mode === 'active'
                     ? 'border-amber-500 bg-amber-400/15 text-amber-300'
-                    : 'border-white/[0.10] bg-black/30 text-slate-400'
+                    : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/40 text-[#E6D2BA]/70 hover:text-[#FFF9F0]'
                 }`}
               >
                 自动接管模式 (下发锅炉)

@@ -199,29 +199,43 @@ export function App() {
     { key: 'setup', label: '连接与实体向导', shortLabel: '设置', icon: <Settings2 className="h-4 w-4" /> },
   ];
 
+  const thermalState = snapshot?.guard?.state === 'deadband_hold' ? 'standby' : 'burning';
+
   return (
-    <div className="relative min-h-screen bg-[#05070d] pb-28 text-slate-100 lg:pb-8">
-      {/* Static Ambient Thermal Aurora behind Liquid Glass panes */}
-      <div className="liquid-bg-aura" aria-hidden="true" />
+    <div
+      data-thermal={thermalState}
+      className="relative min-h-screen bg-[#100B08] pb-28 text-[#FBF4EC] lg:pb-8"
+    >
+      {/* Static sculpted warm luminous optical field behind A1 Liquid Glass panes */}
+      <div className="liquid-bg-aura" aria-hidden="true">
+        <div className="lg-orb lg-ribbon-1" />
+        <div className="lg-orb lg-orb-hero" />
+        <div className="lg-orb lg-orb-boiler" />
+        <div className="lg-orb lg-ribbon-2" />
+        <div className="lg-orb lg-orb-bottom" />
+        <div className="lg-orb lg-orb-bottom-right" />
+        <div className="lg-arc-ring" />
+        <div className="lg-arc-ring-2" />
+      </div>
 
       <div className="relative z-10">
       {/* Top Bar */}
       <header className="glass-bar safe-top sticky top-0 z-30">
         <div className="safe-x header-safe-x mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border border-amber-200/40 bg-gradient-to-br from-amber-400 via-amber-500 to-orange-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_24px_-6px_rgba(245,158,11,0.55)] sm:h-10 sm:w-10">
-              <Flame className="h-5 w-5 text-slate-950" />
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border border-[#ffe8c8]/45 bg-gradient-to-br from-[#FFD398] via-[#EE943E] to-[#C45824] shadow-[inset_0_1.5px_0_rgba(255,252,244,0.68),0_8px_24px_-6px_rgba(244,152,58,0.56)] sm:h-10 sm:w-10">
+              <Flame className="h-5 w-5 text-[#1E1006]" />
             </div>
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-bold tracking-wide text-white sm:text-base">
-                威能智能供暖 <span className="hidden font-normal text-amber-300/95 sm:inline">SmartHeat</span>
-                <span className="glass-pill ml-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium text-amber-200">
-                  V4.1.0
+              <h1 className="truncate text-sm font-bold tracking-wide text-[#FFF9F0] sm:text-base">
+                威能智能供暖 <span className="hidden font-normal text-[#FFD5A0]/95 sm:inline">SmartHeat</span>
+                <span className="glass-pill ml-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium text-[#FFD5A0]">
+                  V4.1.1
                 </span>
               </h1>
-              <div className="flex items-center gap-1.5 text-[11px] text-slate-300/80">
+              <div className="flex items-center gap-1.5 text-[11px] text-[#E6D2BA]/75">
                 {snapshot?.connection_ok ? (
-                  <span className="inline-flex items-center gap-1 truncate text-emerald-300">
+                  <span className="inline-flex items-center gap-1 truncate text-[#A8E8CA]">
                     <Wifi className="h-3 w-3 shrink-0" />
                     {snapshot.connection_mode === 'demo' ? '演示沙盒模式' : '已连接 HA'}
                   </span>
@@ -237,8 +251,8 @@ export function App() {
                     showTopClock ? 'opacity-100 translate-y-0' : 'pointer-events-none opacity-0 -translate-y-0.5'
                   }`}
                 >
-                  <span className="text-white/25">·</span>
-                  <span className={clock.isStale ? 'text-amber-300' : 'text-slate-200/90'}>{clock.label}</span>
+                  <span className="text-[#ffe8cc]/25">·</span>
+                  <span className={clock.isStale ? 'text-amber-300' : 'text-[#F5E8D8]/90'}>{clock.label}</span>
                 </span>
               </div>
             </div>
@@ -253,7 +267,7 @@ export function App() {
                 className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-medium transition-all duration-200 ${
                   tab === item.key
                     ? 'glass-button-primary font-semibold'
-                    : 'text-slate-200/80 hover:bg-white/[0.08] hover:text-white'
+                    : 'text-[#E6D2BA]/75 hover:bg-white/[0.08] hover:text-[#FFF8EE]'
                 }`}
               >
                 {item.icon}
@@ -270,8 +284,8 @@ export function App() {
                 onClick={() => handleToggleControlMode('shadow')}
                 className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 transition-all duration-200 ${
                   snapshot.control_mode === 'shadow'
-                    ? 'border border-sky-300/35 bg-sky-400/20 text-sky-200 font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
-                    : 'text-slate-300/75 hover:bg-white/[0.06] hover:text-white'
+                    ? 'border border-sky-200/38 bg-sky-400/20 text-[#BEE4F5] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.26)]'
+                    : 'text-[#E6D2BA]/75 hover:bg-white/[0.06] hover:text-[#FFF8EE]'
                 }`}
                 title="仅计算并记录推荐曲线，不下发到锅炉"
               >
@@ -285,7 +299,7 @@ export function App() {
                 className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 transition-all duration-200 ${
                   snapshot.control_mode === 'active'
                     ? 'glass-button-primary font-semibold'
-                    : 'text-slate-300/75 hover:bg-white/[0.06] hover:text-white'
+                    : 'text-[#E6D2BA]/75 hover:bg-white/[0.06] hover:text-[#FFF8EE]'
                 }`}
                 title="真实下发指令控制 Home Assistant 中的威能实体"
               >
@@ -308,13 +322,13 @@ export function App() {
         )}
 
         {!snapshot || !config ? (
-          <div className="glass-surface mx-auto mt-10 flex h-44 max-w-md items-center justify-center rounded-3xl text-sm text-slate-300">
+          <div className="glass-surface mx-auto mt-10 flex h-44 max-w-md items-center justify-center rounded-3xl text-sm text-[#E6D2BA]">
             正在加载威能供暖引擎状态...
           </div>
         ) : (
           <Suspense
             fallback={
-              <div className="glass-surface mx-auto mt-6 flex h-36 max-w-md items-center justify-center rounded-3xl text-xs text-slate-300">
+              <div className="glass-surface mx-auto mt-6 flex h-36 max-w-md items-center justify-center rounded-3xl text-xs text-[#E6D2BA]">
                 正在按需加载页面模块...
               </div>
             }
@@ -363,15 +377,15 @@ export function App() {
 
       {/* Mobile & Foldable Floating Liquid Glass Capsule Dock (iOS 26 Style) */}
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-[max(0.6rem,env(safe-area-inset-bottom))] lg:hidden">
-        <nav className="glass-dock pointer-events-auto flex w-full max-w-md items-center justify-around gap-1 rounded-[28px] p-1.5">
+        <nav className="glass-dock pointer-events-auto flex w-full max-w-md items-center justify-around gap-1 rounded-full p-1.5">
           {navItems.map((item) => (
             <button
               key={item.key}
               onClick={() => setTab(item.key)}
-              className={`flex min-h-[46px] flex-1 flex-col items-center justify-center gap-0.5 rounded-[22px] px-2 py-1 text-[11px] transition-all duration-200 active:scale-95 ${
+              className={`flex min-h-[46px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1 text-[11px] transition-all duration-200 active:scale-95 ${
                 tab === item.key
-                  ? 'border border-white/[0.14] bg-white/[0.12] font-semibold text-amber-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_6px_16px_-8px_rgba(245,158,11,0.5)]'
-                  : 'border border-transparent text-slate-300/75 hover:bg-white/[0.06] hover:text-white'
+                  ? 'border border-[#ffe4be]/40 bg-gradient-to-b from-[#fff8ec]/22 to-amber-400/12 font-semibold text-[#FFD5A0] shadow-[inset_0_1px_0_rgba(255,252,245,0.42),0_6px_16px_-8px_rgba(244,163,74,0.48)]'
+                  : 'border border-transparent text-[#E6D2BA]/72 hover:bg-white/[0.06] hover:text-[#FFF8EE]'
               }`}
             >
               {item.icon}

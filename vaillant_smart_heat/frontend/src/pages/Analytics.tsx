@@ -568,7 +568,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                   type="button"
                   disabled={savingBill}
                   onClick={handleSaveBilling}
-                  className="rounded-xl bg-amber-500 px-4 py-1.5 font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                  className="glass-button-primary rounded-xl px-4 py-1.5 font-semibold disabled:opacity-50"
                 >
                   {savingBill ? '保存中...' : '保存气价与修正'}
                 </button>
@@ -735,7 +735,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             actions.map((a) => (
               <div
                 key={a.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.09] bg-black/25 px-3 py-2"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#ffe8cc]/[0.09] bg-[#140d09]/40 px-3 py-2"
               >
                 <div className="min-w-0 break-all">
                   <span

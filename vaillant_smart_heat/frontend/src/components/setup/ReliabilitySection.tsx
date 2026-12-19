@@ -100,7 +100,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           type="button"
           onClick={handleSave}
           disabled={busy}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#91e0bc]/45 bg-gradient-to-b from-[#98e0c0] to-[#4EA885] px-3.5 py-2 text-xs font-semibold text-[#0a1c14] shadow-[inset_0_1px_0_rgba(244,255,249,0.55),0_6px_18px_-8px_rgba(78,168,133,0.55)] transition hover:brightness-105 disabled:opacity-50"
         >
           <Save className="h-3.5 w-3.5" /> 保存可靠性配置
         </button>

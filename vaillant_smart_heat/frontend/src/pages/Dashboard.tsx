@@ -33,10 +33,19 @@ interface DashboardProps {
 }
 
 const GUARD_LABELS: Record<string, { text: string; tone: string }> = {
-  idle: { text: '待机中', tone: 'bg-white/[0.07] text-slate-200 border-white/[0.14]' },
-  burning: { text: '稳态燃烧中', tone: 'bg-amber-400/18 text-amber-200 border-amber-300/35' },
-  deadband_hold: { text: '死区保温待机', tone: 'bg-emerald-400/16 text-emerald-200 border-emerald-300/35' },
+  idle: { text: '待机中', tone: 'bg-[#fff0dc]/[0.08] text-[#F5E8D8] border-[#ffe8cc]/[0.18]' },
+  burning: { text: '稳态燃烧中', tone: 'bg-amber-400/18 text-[#FFD5A0] border-[#ffce8c]/42' },
+  deadband_hold: { text: '死区保温待机', tone: 'bg-emerald-400/16 text-[#A8E8CA] border-[#91e0bc]/36' },
 };
+
+function handleGlassPointerMove(e: React.PointerEvent<HTMLElement>) {
+  const rect = e.currentTarget.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  const x = ((e.clientX - rect.left) / rect.width) * 100;
+  const y = ((e.clientY - rect.top) / rect.height) * 100;
+  e.currentTarget.style.setProperty('--mx', `${x.toFixed(1)}%`);
+  e.currentTarget.style.setProperty('--my', `${y.toFixed(1)}%`);
+}
 
 export const Dashboard: React.FC<DashboardProps> = ({
   snapshot,
@@ -211,6 +220,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
   };
 
   const allFaults = [...(boiler.boiler_faults ?? []), ...(boiler.gateway_faults ?? [])];
+  const isStandbyHold = guard.state === 'deadband_hold';
+  const comfortProgressPct =
+    snapshot.weighted_temp !== null && snapshot.weighted_temp !== undefined
+      ? Math.max(15, Math.min(100, 100 - Math.max(0, displayedTarget - snapshot.weighted_temp) * 35))
+      : 50;
 
   return (
     <div className="space-y-5">
@@ -318,46 +332,49 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Hero Row */}
       <div className="fold-split-grid grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-12">
         {/* Left: Indoor Weighted Temp & Quick Controls */}
-        <div className="glass-hero relative flex flex-col justify-between overflow-hidden rounded-[30px] p-4 sm:p-6 lg:col-span-7">
+        <div
+          onPointerMove={handleGlassPointerMove}
+          className="glass-hero glass-interactive relative flex flex-col justify-between rounded-[30px] p-5 sm:p-7 lg:col-span-7"
+        >
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium text-slate-100">
-                <Activity className="h-3.5 w-3.5 text-amber-300" />
+              <span className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium text-[#F5E8D8]">
+                <Activity className="h-3.5 w-3.5 text-[#FFD5A0]" />
                 当前排程：{snapshot.active_schedule_name}
               </span>
               {snapshot.schedule_phase === 'preheat' && (
-                <span className="rounded-full border border-amber-300/40 bg-amber-400/18 px-2.5 py-1 text-xs font-medium text-amber-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
+                <span className="rounded-full border border-[#ffce8c]/40 bg-amber-400/18 px-2.5 py-1 text-xs font-medium text-[#FFD5A0] shadow-[inset_0_1px_0_rgba(255,248,236,0.22)]">
                   智能预升温
                 </span>
               )}
               {snapshot.schedule_phase === 'ramp_down' && (
-                <span className="rounded-full border border-sky-300/35 bg-sky-400/16 px-2.5 py-1 text-xs font-medium text-sky-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
+                <span className="rounded-full border border-sky-200/35 bg-sky-400/16 px-2.5 py-1 text-xs font-medium text-[#BEE4F5] shadow-[inset_0_1px_0_rgba(255,248,236,0.2)]">
                   平滑降温中
                 </span>
               )}
               {snapshot.schedule_phase === 'early_coast' && (
-                <span className="rounded-full border border-emerald-300/35 bg-emerald-400/16 px-2.5 py-1 text-xs font-medium text-emerald-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
+                <span className="rounded-full border border-[#91e0bc]/35 bg-emerald-400/16 px-2.5 py-1 text-xs font-medium text-[#A8E8CA] shadow-[inset_0_1px_0_rgba(255,248,236,0.2)]">
                   余热滑行中
                 </span>
               )}
             </div>
-            <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] ${guardBadge.tone}`}>
+            <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium shadow-[inset_0_1px_0_rgba(255,248,236,0.18)] ${guardBadge.tone}`}>
               <ShieldCheck className="h-3.5 w-3.5" />
               {guardBadge.text}
             </span>
           </div>
 
           {snapshot.schedule_phase_detail && (
-            <div className="mt-3 rounded-2xl border border-amber-300/25 bg-amber-400/10 px-3 py-2 text-xs text-amber-100/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
+            <div className="mt-3 rounded-2xl border border-[#ffce8c]/28 bg-amber-400/10 px-3 py-2 text-xs text-[#FFE5BE] shadow-[inset_0_1px_0_rgba(255,248,236,0.14)]">
               {snapshot.schedule_phase_detail}
             </div>
           )}
 
           {commute?.enabled && (
-            <div className="glass-well mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2 text-xs">
-              <div className="flex items-center gap-2 text-slate-200/90">
-                <CalendarClock className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <div className="glass-well mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-xs">
+              <div className="flex items-center gap-2 text-[#F5E8D8]/90">
+                <CalendarClock className="h-3.5 w-3.5 shrink-0 text-[#FFD5A0]" />
                 <span>{commute.detail}</span>
               </div>
               {commute.state === 'eco_active' && onComingHome && (
@@ -365,7 +382,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={onComingHome}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-amber-300/35 bg-amber-400/18 px-2.5 py-1 text-[11px] font-medium text-amber-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition hover:bg-amber-400/28 active:scale-95 disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#ffce8c]/38 bg-amber-400/18 px-2.5 py-1 text-[11px] font-medium text-[#FFD5A0] shadow-[inset_0_1px_0_rgba(255,248,236,0.2)] transition hover:bg-amber-400/28 active:scale-95 disabled:opacity-50"
                 >
                   <Car className="h-3.5 w-3.5" /> 准备回家
                 </button>
@@ -375,7 +392,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={onCancelBoost}
-                  className="glass-button inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-rose-400/40 hover:text-rose-200 disabled:opacity-50"
+                  className="glass-button inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-medium text-[#F5E8D8] hover:border-rose-400/40 hover:text-rose-200 disabled:opacity-50"
                 >
                   取消速暖
                 </button>
@@ -383,40 +400,59 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
           )}
 
-          <div className="mt-5 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between md:flex-col md:items-stretch xl:flex-row xl:items-end xl:justify-between">
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs uppercase tracking-wider text-slate-300/75">全屋加权真实室温</div>
+          <div className="mt-6 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between md:flex-col md:items-stretch xl:flex-row xl:items-end xl:justify-between">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="text-[11px] font-medium tracking-[0.08em] text-[#EAD8C4]/72">全屋加权真实室温</div>
                 <div
                   ref={heroClockRef}
-                  className="glass-well inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] tabular-nums text-slate-200/90"
+                  className="glass-pill inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] tabular-nums text-[#F5E8D8]/90"
                   title={clock.isStale ? `后端数据同步于 ${clock.snapshotHm}` : `实时同步 (${clock.snapshotHm})`}
                 >
-                  <Clock className="h-3 w-3 text-amber-300/90" />
+                  <Clock className="h-3 w-3 text-[#FFD5A0]/90" />
                   <span>{clock.label}</span>
-                  <span className="text-white/25">·</span>
-                  <span className={`inline-flex items-center gap-1 ${clock.isStale ? 'text-amber-300' : 'text-emerald-300'}`}>
-                    <span className={`h-1.5 w-1.5 rounded-full ${clock.isStale ? 'bg-amber-300' : 'bg-emerald-300'}`} />
+                  <span className="text-[#ffe8cc]/30">·</span>
+                  <span className={`inline-flex items-center gap-1 ${clock.isStale ? 'text-amber-300' : 'text-[#A8E8CA]'}`}>
+                    <span className={`h-1.5 w-1.5 rounded-full ${clock.isStale ? 'bg-amber-300' : 'bg-[#70CAA1]'}`} />
                     {clock.isStale ? `同步于 ${clock.snapshotHm}` : '实时同步'}
                   </span>
                 </div>
               </div>
-              <div className="mt-1 flex items-baseline gap-2 tabular-nums">
-                <span className="text-5xl font-bold tracking-tight text-white drop-shadow-[0_2px_18px_rgba(251,191,36,0.22)] sm:text-6xl">{weightedDisplay}</span>
-                <span className="text-2xl font-medium text-slate-300/75">°C</span>
+              <div className="mt-3 flex items-baseline gap-2 tabular-nums">
+                <span
+                  className={`text-5xl font-semibold leading-none tracking-[-0.035em] text-[#FFFBF5] sm:text-[4.25rem] ${
+                    isStandbyHold ? '' : 'drop-shadow-[0_4px_26px_rgba(245,158,66,0.28)]'
+                  }`}
+                >
+                  {weightedDisplay}
+                </span>
+                <span className="text-2xl font-light text-[#EEDEC8]/65">°C</span>
               </div>
-              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-200/90 sm:gap-2.5">
+              {/* Subtle thermal attainment hairline bar */}
+              <div className="mt-4 max-w-[240px]">
+                <div className="h-[3.5px] w-full overflow-hidden rounded-full bg-[#fff4e6]/[0.11]">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      isStandbyHold
+                        ? 'bg-gradient-to-r from-[#4EA885] to-[#98E0C0]'
+                        : 'bg-gradient-to-r from-[#E88A38] to-[#F8C47C]'
+                    }`}
+                    style={{ width: `${comfortProgressPct}%` }}
+                  />
+                </div>
+              </div>
+              <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-[#F5E8D8]/90 sm:gap-2.5">
                 <span className="glass-pill inline-flex items-center gap-1 rounded-full px-2.5 py-1 tabular-nums">
                   {snapshot.indoor_slope_c_per_h >= 0 ? (
-                    <TrendingUp className="h-3.5 w-3.5 text-amber-300" />
+                    <TrendingUp className="h-3.5 w-3.5 text-[#FFD5A0]" />
                   ) : (
-                    <TrendingDown className="h-3.5 w-3.5 text-sky-300" />
+                    <TrendingDown className="h-3.5 w-3.5 text-[#BEE4F5]" />
                   )}
                   趋势 {slopeSign}
                   {snapshot.indoor_slope_c_per_h.toFixed(2)} °C/h
                 </span>
                 <span className="glass-pill rounded-full px-2.5 py-1 tabular-nums">
-                  30分钟预测：<strong className="text-amber-200">{controller.trend_prediction_30m.toFixed(1)}°C</strong>
+                  30分钟预测：<strong className="text-[#FFD5A0]">{controller.trend_prediction_30m.toFixed(1)}°C</strong>
                 </span>
                 <span className="glass-pill rounded-full px-2.5 py-1 tabular-nums">
                   室外 {snapshot.outdoor_temp !== null && snapshot.outdoor_temp !== undefined ? `${snapshot.outdoor_temp.toFixed(1)}°C` : '--'}
@@ -428,30 +464,32 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
 
             {/* Target Temperature Stepper */}
-            <div className="glass-well rounded-[24px] p-3.5 sm:p-4">
-              <div className="text-center text-xs text-slate-300/80">目标室温设定</div>
+            <div className="glass-well shrink-0 rounded-[22px] p-4 sm:min-w-[188px]">
+              <div className="text-center text-[11px] font-medium text-[#E6D2BA]/75">目标室温设定</div>
               {pendingTarget !== null ? (
-                <div className="mt-0.5 text-center text-[11px] text-amber-300/90">松手后自动生效...</div>
+                <div className="mt-0.5 text-center text-[11px] text-[#FFD5A0]/90">松手后自动生效...</div>
               ) : snapshot.manual_override.active && overrideUntil ? (
-                <div className="mt-0.5 text-center text-[11px] text-amber-300/85">临时调温 · 至 {overrideUntil}</div>
-              ) : null}
-              <div className="mt-2 flex items-center justify-between gap-3 sm:justify-center">
+                <div className="mt-0.5 text-center text-[11px] text-[#FFD5A0]/85">临时调温 · 至 {overrideUntil}</div>
+              ) : (
+                <div className="mt-0.5 text-center text-[11px] text-[#D8C2AA]/60">跟随排程基准</div>
+              )}
+              <div className="mt-2.5 flex items-center justify-between gap-3 sm:justify-center">
                 <button
                   disabled={busy || displayedTarget <= 12.0}
                   onClick={() => nudgeTarget(-0.1)}
-                  className="glass-button flex h-11 w-11 items-center justify-center rounded-2xl text-white hover:border-amber-300/45 disabled:opacity-45"
+                  className="glass-button flex h-11 w-11 items-center justify-center rounded-2xl text-[#FFF9F0] disabled:opacity-45"
                   title="降温 0.1°C"
                 >
                   <Minus className="h-4 w-4" />
                 </button>
                 <div className="min-w-[4.5rem] text-center tabular-nums">
-                  <span className="text-2xl font-bold text-amber-300">{displayedTarget.toFixed(1)}</span>
-                  <span className="ml-0.5 text-sm text-slate-300/75">°C</span>
+                  <span className="text-[26px] font-semibold tracking-tight text-[#FFD5A0]">{displayedTarget.toFixed(1)}</span>
+                  <span className="ml-0.5 text-sm text-[#E6D2BA]/70">°C</span>
                 </div>
                 <button
                   disabled={busy || displayedTarget >= 28.0}
                   onClick={() => nudgeTarget(0.1)}
-                  className="glass-button flex h-11 w-11 items-center justify-center rounded-2xl text-white hover:border-amber-300/45 disabled:opacity-45"
+                  className="glass-button flex h-11 w-11 items-center justify-center rounded-2xl text-[#FFF9F0] disabled:opacity-45"
                   title="升温 0.1°C"
                 >
                   <Plus className="h-4 w-4" />
@@ -461,7 +499,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <button
                   disabled={busy}
                   onClick={handleClear}
-                  className="mt-2.5 flex min-h-[36px] w-full items-center justify-center gap-1 rounded-xl border border-amber-300/30 bg-amber-400/16 px-2 py-1 text-xs font-medium text-amber-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition hover:bg-amber-400/24 active:scale-95"
+                  className="mt-2.5 flex min-h-[36px] w-full items-center justify-center gap-1 rounded-xl border border-[#ffce8c]/35 bg-amber-400/16 px-2 py-1 text-xs font-medium text-[#FFD5A0] shadow-[inset_0_1px_0_rgba(255,248,236,0.2)] transition hover:bg-amber-400/24 active:scale-95"
                 >
                   <RotateCcw className="h-3 w-3" /> 恢复自动排程
                 </button>
@@ -470,20 +508,27 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
           </div>
 
-          <div className="glass-well mt-5 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-xs text-slate-200/90">
-            <div>
-              <span className="font-medium text-slate-300/75">保护状态说明：</span>
-              {guard.reason}
+          <div className="glass-well mt-6 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-xs text-[#F5E8D8]/88">
+            <div className="flex items-center gap-2">
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  isStandbyHold ? 'bg-[#70CAA1]' : guard.state === 'burning' ? 'bg-[#F4A34A]' : 'bg-[#D8C2AA]/60'
+                }`}
+              />
+              <span>
+                <span className="font-medium text-[#E6D2BA]/70">保护状态：</span>
+                {guard.reason}
+              </span>
             </div>
             {(Boolean(guard.post_dhw_recovery_remaining_sec) || guard.deficit_relaxed) && (
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 {Boolean(guard.post_dhw_recovery_remaining_sec) && (
-                  <span className="rounded-full border border-sky-300/35 bg-sky-400/15 px-2 py-0.5 text-sky-200">
+                  <span className="rounded-full border border-sky-200/35 bg-sky-400/15 px-2 py-0.5 text-[#BEE4F5]">
                     浴后柔和恢复 · 剩 {Math.max(1, Math.ceil((guard.post_dhw_recovery_remaining_sec ?? 0) / 60))} 分钟
                   </span>
                 )}
                 {guard.deficit_relaxed && (
-                  <span className="rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-amber-200">
+                  <span className="rounded-full border border-[#ffce8c]/35 bg-amber-400/15 px-2 py-0.5 text-[#FFD5A0]">
                     欠温 {guard.deficit_duration_min ?? 0} 分钟 · 已放宽节流至 1.0°C
                   </span>
                 )}
@@ -513,24 +558,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
       <div>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-              <Thermometer className="h-4 w-4 text-amber-400" />
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-[#FFF9F0]">
+              <Thermometer className="h-4 w-4 text-[#FFD5A0]" />
               各房间温湿度与加权贡献（小米 / Aqara）
             </h3>
             {(snapshot.schedule_phase === 'ramp_down' || snapshot.schedule_phase === 'preheat') && (
               <span
-                className="rounded-full border border-sky-500/30 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-300"
+                className="rounded-full border border-sky-200/30 bg-sky-400/15 px-2.5 py-0.5 text-[11px] font-medium text-[#BEE4F5]"
                 title="正随温控斜坡从上一时段权重平滑过渡至当前时段设定比例"
               >
                 权重平滑过渡中
               </span>
             )}
           </div>
-          <span className="text-xs text-slate-400">支持开窗骤降 & 异常突变自动隔离</span>
+          <span className="text-xs text-[#E6D2BA]/70">支持开窗骤降 & 异常突变自动隔离</span>
         </div>
 
         {rooms.length === 0 ? (
-          <div className="glass-surface rounded-3xl border-dashed p-8 text-center text-sm text-slate-300/80">
+          <div className="glass-surface rounded-3xl border-dashed p-8 text-center text-sm text-[#E6D2BA]/80">
             尚未绑定房间传感器，请前往「连接与实体向导」一键扫描绑定。
           </div>
         ) : (
@@ -540,20 +585,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
               return (
                 <div
                   key={room.id}
-                  className={`glass-surface rounded-[24px] p-4 transition-all duration-200 ${
+                  onPointerMove={handleGlassPointerMove}
+                  className={`glass-surface glass-interactive rounded-[24px] p-4 transition-all duration-200 ${
                     room.open_window
-                      ? '!border-sky-300/45 shadow-[inset_0_1px_0_rgba(186,230,253,0.35),0_16px_38px_-18px_rgba(14,165,233,0.45)]'
+                      ? '!border-sky-300/45 shadow-[inset_0_1px_0_rgba(186,230,253,0.35),0_16px_38px_-18px_rgba(14,165,233,0.42)]'
                       : room.spike_rejected
                       ? '!border-orange-300/45 shadow-[inset_0_1px_0_rgba(254,215,170,0.3),0_16px_38px_-18px_rgba(249,115,22,0.4)]'
                       : room.simulated
                       ? '!border-indigo-300/45 shadow-[inset_0_1px_0_rgba(199,210,254,0.3),0_16px_38px_-18px_rgba(99,102,241,0.4)]'
-                      : 'hover:border-white/[0.22]'
+                      : ''
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-medium text-white">{room.name}</span>
+                    <span className="font-medium text-[#FFF9F0]">{room.name}</span>
                     {room.open_window ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-sky-300/35 bg-sky-400/18 px-2 py-0.5 text-[11px] font-medium text-sky-200">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-sky-200/35 bg-sky-400/18 px-2 py-0.5 text-[11px] font-medium text-[#BEE4F5]">
                         <Wind className="h-3 w-3" /> 疑开窗暂停权重
                       </span>
                     ) : room.spike_rejected ? (
@@ -561,11 +607,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         突变已隔离
                       </span>
                     ) : room.frozen ? (
-                      <span className="rounded-full border border-amber-300/35 bg-amber-400/18 px-2 py-0.5 text-[11px] font-medium text-amber-200">
+                      <span className="rounded-full border border-[#ffce8c]/35 bg-amber-400/18 px-2 py-0.5 text-[11px] font-medium text-[#FFD5A0]">
                         数据冻结
                       </span>
                     ) : room.active_source === 'backup' ? (
-                      <span className="rounded-full border border-sky-300/35 bg-sky-400/18 px-2 py-0.5 text-[11px] font-medium text-sky-200">
+                      <span className="rounded-full border border-sky-200/35 bg-sky-400/18 px-2 py-0.5 text-[11px] font-medium text-[#BEE4F5]">
                         备路 · 权重 {pct}%
                       </span>
                     ) : room.simulated ? (
@@ -573,29 +619,29 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         曲线模拟 · 权重 {pct}%
                       </span>
                     ) : (
-                      <span className="glass-pill rounded-full px-2 py-0.5 text-[11px] text-slate-200">
+                      <span className="glass-pill rounded-full px-2 py-0.5 text-[11px] text-[#F5E8D8]">
                         {pct === 0 ? '仅参考 0%' : `权重 ${pct}%`}
                       </span>
                     )}
                   </div>
 
                   <div className="mt-3 flex items-baseline justify-between">
-                    <div className="text-2xl font-bold tabular-nums text-white">
+                    <div className="text-2xl font-semibold tracking-tight tabular-nums text-[#FFF9F0]">
                       {room.temperature !== null && room.temperature !== undefined
                         ? `${room.temperature.toFixed(1)}°C`
                         : '--'}
                     </div>
-                    <div className="flex items-center gap-2 text-xs tabular-nums text-slate-300/80">
+                    <div className="flex items-center gap-2 text-xs tabular-nums text-[#E6D2BA]/78">
                       {room.humidity !== null && room.humidity !== undefined && (
                         <span className="flex items-center gap-1">
-                          <Droplets className="h-3.5 w-3.5 text-sky-300" />
+                          <Droplets className="h-3.5 w-3.5 text-[#BEE4F5]" />
                           {room.humidity.toFixed(0)}%
                         </span>
                       )}
                       {room.battery_pct !== null && room.battery_pct !== undefined && (
                         <span
                           className={`flex items-center gap-0.5 ${
-                            room.battery_pct <= 20 ? 'text-rose-300 font-semibold' : 'text-emerald-300/90'
+                            room.battery_pct <= 20 ? 'text-rose-300 font-semibold' : 'text-[#A8E8CA]/90'
                           }`}
                           title="传感器电量"
                         >
@@ -606,16 +652,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     </div>
                   </div>
 
-                  <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                  <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#fff4e6]/[0.10]">
                     <div
                       className={`h-full rounded-full transition-all ${
-                        room.open_window ? 'bg-sky-400' : 'bg-gradient-to-r from-amber-400 to-orange-400'
+                        room.open_window
+                          ? 'bg-[#8BC8E2]'
+                          : pct === 0
+                          ? 'bg-[#ffe8cc]/25'
+                          : 'bg-gradient-to-r from-[#E88A38] to-[#F8C47C]'
                       }`}
                       style={{ width: `${Math.min(100, Math.max(4, pct))}%` }}
                     />
                   </div>
                   <div
-                    className="mt-1.5 flex items-center justify-between text-[11px] text-slate-300/75"
+                    className="mt-1.5 flex items-center justify-between text-[11px] text-[#E6D2BA]/68"
                     title={room.temp_entity}
                   >
                     <span>

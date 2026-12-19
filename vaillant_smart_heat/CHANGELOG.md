@@ -1,5 +1,11 @@
 # 更新日志 · Changelog
 
+## 4.1.1
+
+- **A1 琥珀烟熏温润液态玻璃全站升级（Warm Amber Smoked Liquid Glass）**：将底色由冷曜蓝黑升级为深暖黑曜 `#100B08`（同步 `index.html`、`manifest.json` 主题色与暖色滚动条），玻璃卡片升级为低不透明度烟熏渐变填充 + `blur(26px) saturate(185%) brightness(1.06)` 高饱和折射 + `mask-composite` 左上亮白/右下暖琥珀双弧镜面高光边 + 曲面顶光弧与底部焦散反光（兼容 iOS Safari / HA App `-webkit-mask-composite` 与 `prefers-reduced-transparency` 无障碍降级，零动画轮询耗电）。
+- **燃烧/待机自适应热感景深场**：底层静态流光光带（`.liquid-bg-aura`）按 `data-thermal` 随炉况无感切换——采暖燃烧时呈现暖琥珀/熔铜光韵，死区保温待机（`deadband_hold`）时平滑过渡至温润鼠尾草绿与雾冰蓝；桌面端鼠标悬停卡片新增轻柔追光高光（仅限 `@media (hover: hover) and (pointer: fine)` 生效，移动端零干扰）。
+- **驾驶舱主卡「高级温控器呼吸感」精修**：舒展主卡留白、放大加权室温数字字重与字距、新增纤细温控达标进度细线，并同步精修顶部毛玻璃栏、iOS 26 悬浮全圆角胶囊底栏、锅炉实况卡片、7 天天气预报卡片及各子页暖色图表 Tooltip / 坐标轴 / 内凹玻璃格与主按钮；同时在 `tailwind.config.js` 补全 `/12`～`/88` 透明度色阶，修复此前部分状态徽章背景未编译导致的透明缺失细节。
+
 ## 4.1.0
 
 - **Apple 暗黑液态玻璃 UI 全站升级（Dark Liquid Glass）**：基于纯深曜石底色与静态热感极光氛围层，全面重构 4 个主页面与全部 8 个子组件材质（镜面高光细边、多层高透饱和磨砂 `backdrop-filter: blur(28px) saturate(180%)`、内凹玻璃数值格、霜面图表 Tooltip、iOS 26 悬浮胶囊底部导航栏），并兼容 WebKit 前缀与 `prefers-reduced-transparency` 无障碍降级，零额外重型依赖。

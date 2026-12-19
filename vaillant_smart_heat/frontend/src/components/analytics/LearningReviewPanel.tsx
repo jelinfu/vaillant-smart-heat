@@ -116,30 +116,30 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
 
       {latestLearn && (
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
-          <div className="rounded-2xl bg-black/30 p-3.5">
-            <div className="text-xs text-slate-400">平均控温误差</div>
-            <div className="mt-1 text-xl font-bold text-white">{latestLearn.rmse.toFixed(2)}°C</div>
-            <div className="mt-0.5 text-[10px] text-slate-500">≤0.2°C 非常稳</div>
+          <div className="glass-well rounded-2xl p-3.5">
+            <div className="text-xs text-[#E6D2BA]/70">平均控温误差</div>
+            <div className="mt-1 text-xl font-bold tabular-nums text-[#FFF9F0]">{latestLearn.rmse.toFixed(2)}°C</div>
+            <div className="mt-0.5 text-[10px] text-[#D8C2AA]/58">≤0.2°C 非常稳</div>
           </div>
-          <div className="rounded-2xl bg-black/30 p-3.5">
-            <div className="text-xs text-slate-400">最高冲过头</div>
-            <div className="mt-1 text-xl font-bold text-amber-300">+{latestLearn.max_overshoot.toFixed(2)}°C</div>
-            <div className="mt-0.5 text-[10px] text-slate-500">暖气余热冲高值</div>
+          <div className="glass-well rounded-2xl p-3.5">
+            <div className="text-xs text-[#E6D2BA]/70">最高冲过头</div>
+            <div className="mt-1 text-xl font-bold tabular-nums text-[#FFD5A0]">+{latestLearn.max_overshoot.toFixed(2)}°C</div>
+            <div className="mt-0.5 text-[10px] text-[#D8C2AA]/58">暖气余热冲高值</div>
           </div>
-          <div className="rounded-2xl bg-black/30 p-3.5">
-            <div className="text-xs text-slate-400">平均每小时点火</div>
-            <div className="mt-1 text-xl font-bold text-sky-300">{latestLearn.cycles_per_hour.toFixed(2)} 次/h</div>
-            <div className="mt-0.5 text-[10px] text-slate-500">&lt;2 次更护锅炉</div>
+          <div className="glass-well rounded-2xl p-3.5">
+            <div className="text-xs text-[#E6D2BA]/70">平均每小时点火</div>
+            <div className="mt-1 text-xl font-bold tabular-nums text-[#BEE4F5]">{latestLearn.cycles_per_hour.toFixed(2)} 次/h</div>
+            <div className="mt-0.5 text-[10px] text-[#D8C2AA]/58">&lt;2 次更护锅炉</div>
           </div>
-          <div className="rounded-2xl bg-black/30 p-3.5">
-            <div className="text-xs text-slate-400">舒适度打分</div>
-            <div className="mt-1 text-xl font-bold text-emerald-400">{latestLearn.comfort_score.toFixed(1)}</div>
-            <div className="mt-0.5 text-[10px] text-slate-500">满分 100 分</div>
+          <div className="glass-well rounded-2xl p-3.5">
+            <div className="text-xs text-[#E6D2BA]/70">舒适度打分</div>
+            <div className="mt-1 text-xl font-bold tabular-nums text-[#A8E8CA]">{latestLearn.comfort_score.toFixed(1)}</div>
+            <div className="mt-0.5 text-[10px] text-[#D8C2AA]/58">满分 100 分</div>
           </div>
-          <div className="rounded-2xl bg-black/30 p-3.5">
-            <div className="text-xs text-slate-400">房屋散热快慢</div>
-            <div className="mt-1 text-xl font-bold text-slate-200">{latestLearn.estimated_loss_u.toFixed(4)}</div>
-            <div className="mt-0.5 text-[10px] text-slate-500">越小越保温</div>
+          <div className="glass-well rounded-2xl p-3.5">
+            <div className="text-xs text-[#E6D2BA]/70">房屋散热快慢</div>
+            <div className="mt-1 text-xl font-bold tabular-nums text-[#F5E8D8]">{latestLearn.estimated_loss_u.toFixed(4)}</div>
+            <div className="mt-0.5 text-[10px] text-[#D8C2AA]/58">越小越保温</div>
           </div>
         </div>
       )}
@@ -159,8 +159,8 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
               key={snap.id}
               className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5 text-xs ${
                 effectiveStatus === 'pending'
-                  ? 'border-amber-300/35 bg-amber-500/5'
-                  : 'border-white/[0.10] bg-black/25'
+                  ? 'border-[#ffce8c]/35 bg-amber-400/[0.07]'
+                  : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/40'
               }`}
             >
               <div className="min-w-0 space-y-1">
