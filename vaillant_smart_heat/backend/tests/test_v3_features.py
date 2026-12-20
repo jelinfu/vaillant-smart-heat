@@ -36,7 +36,7 @@ def test_version_consistency_across_all_files():
     repo_root = Path(__file__).resolve().parents[3]
     addon_root = repo_root / "vaillant_smart_heat"
 
-    assert APP_VERSION == "4.1.1"
+    assert APP_VERSION == "4.1.2"
 
     config_text = (addon_root / "config.yaml").read_text(encoding="utf-8")
     assert f'version: "{APP_VERSION}"' in config_text
@@ -987,12 +987,28 @@ def test_v306_tiered_deadband_eco_night_and_day() -> None:
         "value": 56.0,
     }
 
-    # 1) Eco active: at exactly target (19.90 >= 19.90) while not burning -> immediate 30°C coast
+    # 1) Eco active (straddling deadband +0.10 / -0.05): at exact target (19.90) stays idle;
+    # at +0.10 (20.00) enters 30°C standby; at -0.05 (19.85) wakes back up.
     g_eco = AntiShortCycleGuard()
     g_eco.mark_command_sent(now - timedelta(minutes=10), 56.0)
-    st_eco, send_eco, cmd_eco = g_eco.evaluate(
+    st_eco_at, send_eco_at, _ = g_eco.evaluate(
         now=now,
         weighted_temp=19.90,
+        target_temp=19.90,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params_legacy,
+        current_gateway_target=56.0,
+        eco_active=True,
+    )
+    assert st_eco_at.state == "idle"
+    assert send_eco_at is False
+
+    st_eco, send_eco, cmd_eco = g_eco.evaluate(
+        now=now + timedelta(minutes=1),
+        weighted_temp=20.00,
         target_temp=19.90,
         boiler_burning=False,
         flow_temp=36.0,
@@ -1006,6 +1022,23 @@ def test_v306_tiered_deadband_eco_night_and_day() -> None:
     assert send_eco is True
     assert cmd_eco["value"] == 30.0
     assert "离家节能已达标" in st_eco.reason
+    g_eco.mark_command_sent(now + timedelta(minutes=1), 30.0)
+
+    st_eco_wake, send_eco_wake, cmd_eco_wake = g_eco.evaluate(
+        now=now + timedelta(minutes=10),
+        weighted_temp=19.85,
+        target_temp=19.90,
+        boiler_burning=False,
+        flow_temp=30.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params_legacy,
+        current_gateway_target=30.0,
+        eco_active=True,
+    )
+    assert st_eco_wake.state == "idle"
+    assert send_eco_wake is True
+    assert cmd_eco_wake["value"] == 56.0
 
     # 2) Night schedule: 19.91 >= 19.80 + 0.10 -> enters deadband_hold even when hysteresis_c=0.3
     g_night = AntiShortCycleGuard()
@@ -1631,6 +1664,357 @@ def test_v410_learner_radiator_cycle_threshold_and_eco_isolation(tmp_path) -> No
     assert snap.new_params["curve_intercept"] == 37.95
     assert snap.old_params["ki"] == 0.85
     assert snap.old_params["max_flow_temp"] == 70.0
+
+
+def test_v412_eco_straddling_deadband_predictive_wake_and_lag_wake_fix() -> None:
+    """Validate eco +0.10/-0.05 float-safe deadband, predictive wake gating, checkpointing, lag-wake fix, and closed-loop replay."""
+    import random
+    import statistics as st
+    import numpy as np
+    from app.guard import is_sensor_lag_guard_active
+    from app.models import BoilerStatus, EntityBinding
+
+    params = ControllerParams(hysteresis_c=0.25, min_flow_temp=44.0, standby_flow_temp=30.0, max_flow_temp=70.0)
+    t0 = datetime(2026, 12, 20, 1, 0, tzinfo=timezone.utc)
+    bd = ControllerBreakdown(
+        active_driver_mode="flow_temp",
+        desired_flow_temp=65.0,
+        recommended_command_value=65.0,
+        recommended_service="climate.set_temperature",
+        recommended_entity="climate.vaillant",
+    )
+    cmd = {
+        "domain": "climate",
+        "service": "set_temperature",
+        "entity_id": "climate.vaillant",
+        "payload": {"entity_id": "climate.vaillant", "temperature": 65.0},
+        "value": 65.0,
+    }
+
+    # 1) Float-epsilon exact boundary: 19.8 + 0.10 == 19.900000000000002 in IEEE 754
+    for eco_flag, night_flag in ((True, False), (False, True)):
+        gf = AntiShortCycleGuard()
+        gf.mark_command_sent(t0 - timedelta(minutes=10), 65.0)
+        st_f, send_f, cmd_f = gf.evaluate(
+            now=t0,
+            weighted_temp=19.9,
+            target_temp=19.8,
+            boiler_burning=False,
+            flow_temp=38.0,
+            breakdown=bd,
+            command_spec=cmd,
+            params=params,
+            current_gateway_target=65.0,
+            eco_active=eco_flag,
+            night_schedule_active=night_flag,
+        )
+        assert st_f.state == "deadband_hold"
+        assert send_f is True
+        assert cmd_f["value"] == 30.0
+
+    # 2) Predictive wake gating: hold duration >= 8 min and slope <= -0.30°C/h
+    gp = AntiShortCycleGuard()
+    gp.mark_command_sent(t0 - timedelta(minutes=10), 65.0)
+    st_enter, send_enter, cmd_enter = gp.evaluate(
+        now=t0,
+        weighted_temp=19.60,
+        target_temp=19.50,
+        boiler_burning=False,
+        flow_temp=38.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=65.0,
+        eco_active=True,
+    )
+    assert st_enter.state == "deadband_hold"
+    assert send_enter is True and cmd_enter["value"] == 30.0
+    gp.mark_command_sent(t0, 30.0)
+
+    # Held only 5 min (< 8 min) with steep slope -> stays in hold
+    st_short, _, _ = gp.evaluate(
+        now=t0 + timedelta(minutes=5),
+        weighted_temp=19.52,
+        target_temp=19.50,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=30.0,
+        eco_active=True,
+        indoor_slope_c_per_h=-1.0,
+    )
+    assert st_short.state == "deadband_hold"
+
+    # Held 10 min (>= 8 min) but mild slope (-0.20 > -0.30) -> stays in hold
+    st_mild, _, _ = gp.evaluate(
+        now=t0 + timedelta(minutes=10),
+        weighted_temp=19.52,
+        target_temp=19.50,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=30.0,
+        eco_active=True,
+        indoor_slope_c_per_h=-0.20,
+    )
+    assert st_mild.state == "deadband_hold"
+
+    # 3) Warm-restart checkpoint preserves deadband_hold_since & backfills missing legacy field
+    saved = gp.export_state()
+    assert saved["deadband_hold_since"] == t0.isoformat()
+    gp_restored = AntiShortCycleGuard()
+    gp_restored.restore_state(saved, t0 + timedelta(minutes=11))
+    assert gp_restored._deadband_hold_since == t0
+
+    legacy_saved = dict(saved)
+    legacy_saved.pop("deadband_hold_since", None)
+    gp_legacy = AntiShortCycleGuard()
+    t_backfill = t0 + timedelta(minutes=12)
+    gp_legacy.restore_state(legacy_saved, t_backfill)
+    assert gp_legacy._deadband_hold_since == t_backfill
+
+    # Trigger predictive wake at 10 min with slope=-0.80 (19.52 - 0.20 = 19.32 <= 19.45)
+    st_pw, send_pw, cmd_pw = gp_restored.evaluate(
+        now=t0 + timedelta(minutes=10),
+        weighted_temp=19.52,
+        target_temp=19.50,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=30.0,
+        eco_active=True,
+        indoor_slope_c_per_h=-0.80,
+    )
+    assert st_pw.state == "idle"
+    assert send_pw is True
+    assert cmd_pw["value"] == 65.0
+    assert "离家节能预测唤醒" in st_pw.reason
+    gp_restored.mark_command_sent(t0 + timedelta(minutes=10), 65.0)
+
+    # Next tick 30s later at 19.52 with active sensor lag (15m, 6m burn) stays idle (no bounce back)
+    for k in range(12):
+        gp_restored._burn_history.append((t0 + timedelta(minutes=10) - timedelta(seconds=30 * (k + 1)), 30.0))
+    st_next, _, _ = gp_restored.evaluate(
+        now=t0 + timedelta(minutes=10, seconds=30),
+        weighted_temp=19.52,
+        target_temp=19.50,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=65.0,
+        eco_active=True,
+        sensor_lag_minutes=15.0,
+        indoor_slope_c_per_h=-0.80,
+    )
+    assert st_next.state == "idle"
+
+    # 4) sensor_lag_guard must NOT block wake-up from 30°C standby, while still blocking mid-heat bump
+    gl = AntiShortCycleGuard()
+    gl.mark_command_sent(t0 - timedelta(minutes=25), 65.0)
+    st_l_hold, _, _ = gl.evaluate(
+        now=t0 - timedelta(minutes=15),
+        weighted_temp=19.60,
+        target_temp=19.50,
+        boiler_burning=False,
+        flow_temp=38.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=65.0,
+        eco_active=True,
+    )
+    assert st_l_hold.state == "deadband_hold"
+    gl.mark_command_sent(t0 - timedelta(minutes=15), 30.0)
+    for k in range(16):
+        gl._burn_history.append((t0 - timedelta(seconds=30 * (k + 1)), 30.0))
+    st_l_wake, send_l_wake, cmd_l_wake = gl.evaluate(
+        now=t0,
+        weighted_temp=19.32,
+        target_temp=19.50,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=30.0,
+        eco_active=True,
+        sensor_lag_minutes=22.0,
+        indoor_slope_c_per_h=-0.10,
+    )
+    assert st_l_wake.state == "idle"
+    assert send_l_wake is True
+    assert cmd_l_wake["value"] == 65.0
+
+    # Mid-heating bump (54 -> 58°C) stays suppressed by sensor_lag_guard
+    gm = AntiShortCycleGuard()
+    for k in range(16):
+        gm._burn_history.append((t0 - timedelta(seconds=30 * (k + 1)), 30.0))
+    gm.mark_command_sent(t0 - timedelta(minutes=10), 54.0)
+    bd_58 = bd.model_copy(update={"desired_flow_temp": 58.0, "recommended_command_value": 58.0})
+    cmd_58 = dict(cmd, value=58.0, payload={"entity_id": "climate.vaillant", "temperature": 58.0})
+    st_mid, send_mid, _ = gm.evaluate(
+        now=t0,
+        weighted_temp=19.40,
+        target_temp=19.50,
+        boiler_burning=False,
+        flow_temp=42.0,
+        breakdown=bd_58,
+        command_spec=cmd_58,
+        params=params,
+        current_gateway_target=54.0,
+        eco_active=True,
+        sensor_lag_minutes=22.0,
+    )
+    assert st_mid.sensor_lag_guard_active is True
+    assert send_mid is False
+
+    # 5) Closed-loop regression replay using real DualLoopController + AntiShortCycleGuard
+    # Calibrated radiator + room plant @ Tout=2.5°C, target=19.5°C across 3 seeds
+    real_params = ControllerParams(
+        kp=3.2,
+        ki=0.85,
+        kd=2.92,
+        curve_slope=1.196,
+        curve_intercept=37.95,
+        min_flow_temp=44.0,
+        standby_flow_temp=30.0,
+        max_flow_temp=70.0,
+        hysteresis_c=0.25,
+    )
+    entities = EntityBinding(climate_entity="climate.vaillant", driver_mode="flow_temp")
+    climate_attrs = {"min_temp": 30.0, "max_temp": 75.0, "target_temp_step": 0.5}
+    means, mins, ign_rates = [], [], []
+    for seed in (0, 1, 2):
+        rnd = random.Random(seed)
+        temp_room = 19.6
+        temp_rad = 35.0
+        next_l, next_b = 0, 0
+        s_l, s_b = round(temp_room, 1), round(temp_room + 0.1, 1)
+        last_chg = 0
+        hist = []
+        ctrl = DualLoopController()
+        grd = AntiShortCycleGuard()
+        gw_t = 64.0
+        req_since = None
+        burn_prev = False
+        ign = 0
+        true_temps = []
+        hours = 10
+        target = 19.5
+        for m in range(hours * 60):
+            now = t0 + timedelta(minutes=m)
+            if m >= next_l:
+                nv = round(temp_room, 1)
+                if nv != s_l:
+                    last_chg = m
+                s_l = nv
+                next_l = m + rnd.randint(12, 20)
+            if m >= next_b:
+                s_b = round(temp_room + 0.1, 1)
+                next_b = m + rnd.randint(12, 20)
+            w_t = round(0.8 * s_l + 0.2 * s_b, 2)
+            hist.append((m, w_t))
+            hist = [(x, y) for x, y in hist if x >= m - 25]
+            if len(hist) >= 3 and hist[-1][0] - hist[0][0] >= 2:
+                xs = np.array([x for x, _ in hist]) / 60.0
+                ys = np.array([y for _, y in hist])
+                slp = float(max(-6.0, min(6.0, np.polyfit(xs, ys, 1)[0])))
+            else:
+                slp = 0.0
+
+            def _is_burn(mm: int, is_hold: bool) -> bool:
+                if is_hold or req_since is None or mm - req_since < 3:
+                    return False
+                return ((mm - req_since - 3) % 15) < 10
+
+            burning = _is_burn(m, grd.in_deadband_hold)
+            lag_m = float(m - last_chg)
+            rec_burn = grd.get_recent_burn_minutes(now, window_minutes=35)
+            lag_freeze = bool(
+                w_t < target
+                and is_sensor_lag_guard_active(
+                    arrival_boost_active=False,
+                    schedule_phase="steady",
+                    sensor_lag_minutes=lag_m,
+                    recent_burn_min=rec_burn,
+                    weighted_temp=w_t,
+                    target_temp=target,
+                )
+            )
+            boiler = BoilerStatus(
+                burning=burning,
+                flow_temp=round(temp_rad + (4.0 if burning else 0.0), 1),
+                return_temp=round(temp_rad - (2.0 if burning else 0.0), 1),
+                flow_setpoint=gw_t,
+                climate_target_temp=gw_t,
+            )
+            bd_c, cmd_c = ctrl.compute(
+                weighted_temp=w_t,
+                target_temp=target,
+                indoor_slope_c_per_h=slp,
+                outdoor_temp=2.5,
+                forecast_temp_2h=2.5,
+                params=real_params,
+                entities=entities,
+                boiler=boiler,
+                climate_attrs=climate_attrs,
+                dt_seconds=60.0,
+                allow_integral=(not grd.in_deadband_hold) and (not lag_freeze),
+                schedule_phase="steady",
+            )
+            _, s_send, s_cmd = grd.evaluate(
+                now=now,
+                weighted_temp=w_t,
+                target_temp=target,
+                boiler_burning=burning,
+                flow_temp=boiler.flow_temp,
+                breakdown=bd_c,
+                command_spec=cmd_c,
+                params=real_params,
+                schedule_phase="steady",
+                boiler_min_flow_temp=30.0,
+                current_gateway_target=gw_t,
+                return_temp=boiler.return_temp,
+                eco_active=True,
+                sensor_lag_minutes=lag_m,
+                dt_seconds=60.0,
+                indoor_slope_c_per_h=slp,
+            )
+            if s_send:
+                val = float(s_cmd["value"])
+                grd.mark_command_sent(now, val)
+                gw_t = val
+            if grd.in_deadband_hold:
+                req_since = None
+            elif req_since is None:
+                req_since = m
+            burning_now = _is_burn(m, grd.in_deadband_hold)
+            if burning_now and not burn_prev:
+                ign += 1
+            burn_prev = burning_now
+            h = 1.0 / 60.0
+            if burning_now:
+                temp_rad += (60.0 - temp_rad) / (12.0 / 60.0) * h
+            else:
+                temp_rad += -2.5 * (temp_rad - temp_room) * h * 0.5
+            temp_room += (0.07 * (temp_rad - temp_room) - 0.11 * (temp_room - 2.5)) * h
+            if m >= 120:
+                true_temps.append(temp_room)
+        means.append(st.mean(true_temps))
+        mins.append(min(true_temps))
+        ign_rates.append(ign / hours)
+
+    assert st.mean(means) >= 19.40
+    assert min(mins) >= 19.10
+    assert st.mean(ign_rates) <= 3.5
 
 
 

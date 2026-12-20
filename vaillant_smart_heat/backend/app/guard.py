@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 from collections import deque
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Deque, Dict, Optional, Tuple
 
 from .models import ControllerBreakdown, ControllerParams, GuardStatus
 
 SENSOR_LAG_MIN_MINUTES: float = 12.0
 SENSOR_LAG_MAX_HOLD_MINUTES: float = 35.0
+
+# 离家节能死区（v4.1.2）：死区跨越目标（+0.10 停 / -0.05 唤醒）并按室温下降斜率提前唤醒，
+# 抵消暖气片复热延迟与蓝牙阶梯上报滞后导致的谷值深探（2026-12-20 遥测闭环回放标定）。
+ECO_UPPER_DEADBAND_C: float = 0.10
+ECO_WAKE_MARGIN_C: float = 0.05
+ECO_PREDICT_LEAD_MIN: float = 15.0
+ECO_PREDICT_MIN_SLOPE_C_PER_H: float = 0.30
+ECO_PREDICT_MIN_HOLD_MIN: float = 8.0
 
 
 def is_sensor_lag_guard_active(
@@ -70,6 +78,7 @@ class AntiShortCycleGuard:
         self._hw_ignition_events: Deque[Tuple[datetime, int]] = deque(maxlen=120)
         self._burn_history: Deque[Tuple[datetime, float]] = deque(maxlen=180)
         self._deficit_since: Optional[datetime] = None
+        self._deadband_hold_since: Optional[datetime] = None
 
     def get_recent_burn_minutes(self, now: datetime, window_minutes: int = 35) -> float:
         """Return total CH combustion duration (minutes) within the recent rolling window."""
@@ -114,6 +123,7 @@ class AntiShortCycleGuard:
             "burn_history": [[ts.isoformat(), round(float(sec), 2)] for ts, sec in self._burn_history],
             "deficit_since": _dt(self._deficit_since),
             "last_burning_delta_t": self._last_burning_delta_t,
+            "deadband_hold_since": _dt(self._deadband_hold_since),
         }
 
     def restore_state(self, data: Dict[str, Any], now_utc: datetime) -> None:
@@ -134,6 +144,9 @@ class AntiShortCycleGuard:
 
         if "in_deadband_hold" in data:
             self._in_deadband_hold = bool(data["in_deadband_hold"])
+        self._deadband_hold_since = _parse_dt(data.get("deadband_hold_since")) if self._in_deadband_hold else None
+        if self._in_deadband_hold and self._deadband_hold_since is None:
+            self._deadband_hold_since = now_utc
         if data.get("last_burning") is not None:
             self._last_burning = bool(data["last_burning"])
         self._state_changed_at = _parse_dt(data.get("state_changed_at"))
@@ -278,6 +291,7 @@ class AntiShortCycleGuard:
         dt_seconds: float = 30.0,
         open_loop_failsafe: bool = False,
         weighted_from_simulation: bool = False,
+        indoor_slope_c_per_h: Optional[float] = None,
     ) -> Tuple[GuardStatus, bool, Dict[str, Any]]:
         """Decide whether to emit a gateway command and report safety/TRV diagnostics."""
         self.update_dhw_state(
@@ -392,12 +406,16 @@ class AntiShortCycleGuard:
         t_in = weighted_temp if weighted_temp is not None else target_temp
         floor_t = coast_floor_temp if coast_floor_temp is not None else target_temp
         if eco_active:
-            upper_deadband = min(params.hysteresis_c, 0.05)
+            upper_deadband = min(params.hysteresis_c, ECO_UPPER_DEADBAND_C)
+            wake_margin = min(ECO_WAKE_MARGIN_C, params.hysteresis_c)
         elif night_schedule_active:
             upper_deadband = min(params.hysteresis_c, 0.10)
+            wake_margin = min(0.15, params.hysteresis_c)
         else:
             upper_deadband = params.hysteresis_c
-        wake_margin = min(0.15, params.hysteresis_c)
+            wake_margin = min(0.15, params.hysteresis_c)
+        was_in_hold = self._in_deadband_hold
+        eco_predictive_wake = False
 
         sensor_lag_guard = is_sensor_lag_guard_active(
             arrival_boost_active=arrival_boost_active,
@@ -423,20 +441,37 @@ class AntiShortCycleGuard:
         else:
             if arrival_boost_active and t_in < target_temp - 0.1:
                 self._in_deadband_hold = False
-            elif eco_active and not weighted_from_simulation and t_in >= target_temp and not ch_burning:
-                self._in_deadband_hold = True
-            elif not weighted_from_simulation and t_in >= target_temp + upper_deadband:
+            elif not weighted_from_simulation and t_in >= target_temp + upper_deadband - 1e-9:
                 self._in_deadband_hold = True
             elif (
                 sensor_lag_guard
+                and not was_in_hold
                 and not weighted_from_simulation
                 and not ch_burning
-                and (t_in + est_unreported_rise) >= target_temp + upper_deadband
+                and not (
+                    indoor_slope_c_per_h is not None
+                    and indoor_slope_c_per_h <= -ECO_PREDICT_MIN_SLOPE_C_PER_H
+                )
+                and (t_in + est_unreported_rise) >= target_temp + upper_deadband - 1e-9
             ):
                 self._in_deadband_hold = True
                 lag_triggered_hold = True
-            elif t_in <= target_temp - wake_margin:
+            elif t_in <= target_temp - wake_margin + 1e-9:
                 self._in_deadband_hold = False
+            elif (
+                eco_active
+                and self._in_deadband_hold
+                and not weighted_from_simulation
+                and not ch_burning
+                and indoor_slope_c_per_h is not None
+                and indoor_slope_c_per_h <= -ECO_PREDICT_MIN_SLOPE_C_PER_H
+                and self._deadband_hold_since is not None
+                and (now - self._deadband_hold_since).total_seconds() >= ECO_PREDICT_MIN_HOLD_MIN * 60.0
+                and t_in + indoor_slope_c_per_h * (ECO_PREDICT_LEAD_MIN / 60.0) <= target_temp - wake_margin + 1e-9
+            ):
+                # Predictive wake: radiators need ~15 min to re-warm, so ignite before the trough
+                self._in_deadband_hold = False
+                eco_predictive_wake = True
             elif self._last_command_at is None and not self._in_deadband_hold and not weighted_from_simulation:
                 if (
                     current_gateway_target is not None
@@ -444,6 +479,11 @@ class AntiShortCycleGuard:
                     and t_in > target_temp - wake_margin
                 ) or (t_in >= target_temp + 0.1 and not ch_burning):
                     self._in_deadband_hold = True
+
+        if self._in_deadband_hold and not was_in_hold:
+            self._deadband_hold_since = now
+        elif not self._in_deadband_hold:
+            self._deadband_hold_since = None
 
         want_heat = not self._in_deadband_hold
         if (
@@ -469,6 +509,11 @@ class AntiShortCycleGuard:
         lock_remaining = 0
         guard_state = "burning" if ch_burning else "idle"
         reason = "双闭环预测稳态运行中"
+        if eco_predictive_wake:
+            reason = (
+                f"离家节能预测唤醒：室温 {t_in:.1f}°C 正以 {indoor_slope_c_per_h:.2f}°C/h 下降，"
+                f"预计 {int(ECO_PREDICT_LEAD_MIN)} 分钟内跌破 {target_temp - wake_margin:.2f}°C，提前恢复供热"
+            )
         final_command = dict(command_spec)
 
         if not want_heat:
@@ -647,8 +692,17 @@ class AntiShortCycleGuard:
             ):
                 reason = f"室温持续偏低满 {deficit_duration_min} 分钟，已放宽节流微调水温至 {new_val:.1f}°C"
 
+        is_waking_from_standby = (
+            (self._last_command_deadband is True and not self._in_deadband_hold)
+            or (
+                breakdown.active_driver_mode == "flow_temp"
+                and ref_val <= params.standby_flow_temp + 0.5
+                and new_val > params.standby_flow_temp + 0.5
+            )
+        )
         if (
             not self._in_deadband_hold
+            and not is_waking_from_standby
             and sensor_lag_guard
             and should_send
             and new_val > ref_val + 0.01

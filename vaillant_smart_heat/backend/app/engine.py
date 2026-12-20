@@ -1070,6 +1070,7 @@ class HeatingEngine:
                 dt_seconds=dt_seconds,
                 open_loop_failsafe=wd_decision.open_loop_failsafe,
                 weighted_from_simulation=all_primary_sim,
+                indoor_slope_c_per_h=slope_c_per_h,
             )
             if boiler.gateway_offline:
                 should_send = False
