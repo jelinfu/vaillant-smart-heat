@@ -11,10 +11,12 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { AdvancedParamsSection } from '../components/setup/AdvancedParamsSection';
+import { BetaBoosterSection, DEFAULT_BETA_BOOSTER } from '../components/setup/BetaBoosterSection';
 import { ReliabilitySection } from '../components/setup/ReliabilitySection';
 import { analyzeRoomEntityImpact, RoomSensorsSection } from '../components/setup/RoomSensorsSection';
 import type {
   AppConfig,
+  BetaBoosterConfig,
   ControllerParams,
   ControlSnapshot,
   DiscoveredEntities,
@@ -59,6 +61,20 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
       showToast('高可靠与自愈中心配置已保存并生效');
     } catch (e: unknown) {
       showToast(e instanceof Error ? e.message : '保存可靠性配置失败', false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveBetaBooster = async (next: BetaBoosterConfig, successText?: string) => {
+    setBusy(true);
+    setToast(null);
+    try {
+      await api.saveBetaBooster(next);
+      await onRefresh();
+      showToast(successText ?? 'Beta 脉冲速热与风扇联动配置已保存');
+    } catch (e: unknown) {
+      showToast(e instanceof Error ? e.message : '保存 Beta 配置失败', false);
     } finally {
       setBusy(false);
     }
@@ -709,6 +725,17 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           onRefresh={onRefresh}
         />
       )}
+
+      <BetaBoosterSection
+        config={config.beta_booster ?? DEFAULT_BETA_BOOSTER}
+        snapshot={snapshot}
+        scanResult={scanResult}
+        rooms={entities.rooms}
+        busy={busy}
+        onSave={handleSaveBetaBooster}
+        onToast={(type, text) => showToast(text, type === 'ok')}
+        onRefresh={onRefresh}
+      />
 
       <AdvancedParamsSection
         params={params}

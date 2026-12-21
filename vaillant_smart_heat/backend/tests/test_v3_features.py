@@ -36,7 +36,7 @@ def test_version_consistency_across_all_files():
     repo_root = Path(__file__).resolve().parents[3]
     addon_root = repo_root / "vaillant_smart_heat"
 
-    assert APP_VERSION == "4.1.3"
+    assert APP_VERSION == "4.2.0-beta.1"
 
     config_text = (addon_root / "config.yaml").read_text(encoding="utf-8")
     assert f'version: "{APP_VERSION}"' in config_text
@@ -51,7 +51,7 @@ def test_version_consistency_across_all_files():
     assert re.search(rf"^##\s+{re.escape(APP_VERSION)}\b", changelog, flags=re.MULTILINE)
 
     readme = (repo_root / "README.md").read_text(encoding="utf-8")
-    assert f"Version-v{APP_VERSION}" in readme
+    assert f"Version-v{APP_VERSION.replace('-', '--')}" in readme
 
     app = create_app(start_background=False)
     assert app.version == APP_VERSION

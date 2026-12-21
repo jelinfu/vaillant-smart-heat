@@ -254,6 +254,43 @@ export interface ReliabilityStatus {
   recent_events: ReliabilityEvent[];
 }
 
+export interface BetaBoosterConfig {
+  enabled: boolean;
+  pulse_burst_enabled: boolean;
+  pulse_deficit_c: number;
+  pulse_flow_boost_c: number;
+  suppress_early_lag_hold_when_fan_on: boolean;
+  fan_enabled: boolean;
+  fan_entity?: string | null;
+  target_room_id: string;
+  fan_on_flow_temp: number;
+  fan_off_flow_temp: number;
+  normal_speed_pct: number;
+  boost_speed_pct: number;
+  preheat_unoccupied_speed_pct: number;
+  allow_in_eco: boolean;
+  quiet_hours_enabled: boolean;
+  quiet_start: string;
+  quiet_end: string;
+}
+
+export interface BetaBoosterStatus {
+  active: boolean;
+  state: 'disabled' | 'idle_silent' | 'pulse_boost' | 'scavenge' | 'deep_sleep' | 'test';
+  fan_entity?: string | null;
+  fan_on: boolean;
+  target_speed_pct: number;
+  gear_label?: string | null;
+  percentage_step?: number | null;
+  pulse_boost_active: boolean;
+  pulse_boost_c: number;
+  suppress_lag_hold_active: boolean;
+  reason: string;
+  last_command_at?: string | null;
+  last_action_summary?: string | null;
+  test_remaining_sec: number;
+}
+
 export interface AppConfig {
   ha: HAConfig;
   entities: EntityBinding;
@@ -263,6 +300,7 @@ export interface AppConfig {
   work_calendar?: WorkCalendarConfig;
   gas_billing?: GasBillingConfig;
   reliability?: ReliabilityConfig;
+  beta_booster?: BetaBoosterConfig;
 }
 
 export interface RoomReading {
@@ -390,6 +428,7 @@ export interface ControlSnapshot {
   commute_status?: CommuteEcoStatus;
   gas_billing_summary?: GasBillingSummary;
   reliability?: ReliabilityStatus;
+  beta_booster_status?: BetaBoosterStatus | null;
   thermal_model?: { heat_gain: number; loss_u: number };
 }
 
@@ -402,6 +441,7 @@ export interface EntityCandidate {
   min_value?: number | null;
   max_value?: number | null;
   step?: number | null;
+  attributes?: Record<string, unknown>;
   score: number;
 }
 
@@ -437,6 +477,7 @@ export interface DiscoveredEntities {
   room_humidity_sensors: EntityCandidate[];
   occupancy_candidates?: EntityCandidate[];
   illuminance_candidates?: EntityCandidate[];
+  fan_candidates?: EntityCandidate[];
   suggested_binding: EntityBinding;
   suggested_rooms: DiscoveredRoomCandidate[];
 }

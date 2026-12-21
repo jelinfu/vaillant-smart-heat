@@ -1,5 +1,5 @@
 import React from 'react';
-import { Droplets, Flame, Gauge, Minus, Plus } from 'lucide-react';
+import { Droplets, Fan, Flame, Gauge, Minus, Plus } from 'lucide-react';
 import type { ControlSnapshot } from '../../types';
 
 interface BoilerTelemetryCardProps {
@@ -34,6 +34,7 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
   onToggleDhwMode,
 }) => {
   const { boiler, controller, guard } = snapshot;
+  const beta = snapshot.beta_booster_status;
   const billing = snapshot.gas_billing_summary;
   const isActiveFlow = snapshot.control_mode === 'active' && controller.active_driver_mode === 'flow_temp';
   const isStandbyHold = isActiveFlow && guard.state === 'deadband_hold';
@@ -101,6 +102,32 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
               : boiler.burn_status_text || '熄火待机'}
           </span>
         </div>
+
+        {beta?.active && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                beta.state === 'pulse_boost' || beta.state === 'test'
+                  ? 'border-[#ffce8c]/40 bg-amber-400/15 text-[#FFD5A0]'
+                  : beta.state === 'scavenge'
+                  ? 'border-sky-200/35 bg-sky-400/15 text-[#BEE4F5]'
+                  : 'border-[#ffe8cc]/[0.14] bg-[#fff0dc]/[0.06] text-[#E6D2BA]/80'
+              }`}
+            >
+              <Fan className="h-3 w-3" />
+              {beta.state === 'pulse_boost'
+                ? `风冷增效 ${beta.gear_label ?? `${beta.target_speed_pct}%`}`
+                : beta.state === 'scavenge'
+                ? `余热榨取 ${beta.gear_label ?? `${beta.target_speed_pct}%`}`
+                : beta.state === 'test'
+                ? `试转中 ${beta.gear_label ?? `${beta.target_speed_pct}%`}`
+                : beta.state === 'deep_sleep'
+                ? '冷机停风'
+                : '风扇待命'}
+              {beta.pulse_boost_active ? ` · 脉冲 +${beta.pulse_boost_c.toFixed(1)}°C` : ''}
+            </span>
+          </div>
+        )}
 
         <div className="mt-4 grid grid-cols-3 gap-2 sm:gap-2.5">
           <div className="glass-well rounded-2xl p-2.5 sm:p-3">

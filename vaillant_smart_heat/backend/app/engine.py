@@ -27,6 +27,8 @@ from .hydronic import analyze_hydronic_balance
 from .learner import SelfLearningEngine
 from .models import (
     AppConfig,
+    BetaBoosterConfig,
+    BetaBoosterStatus,
     BoilerStatus,
     ControlSnapshot,
     ControllerParams,
@@ -45,6 +47,12 @@ from .models import (
     WorkCalendarConfig,
 )
 from .notifier import AlertNotifier
+from .radiator_fan import (
+    RadiatorFanController,
+    build_fan_service_call,
+    parse_fan_actual_state,
+    snap_fan_speed,
+)
 from .reliability import (
     CommandReconciler,
     HeartbeatManager,
@@ -101,6 +109,7 @@ class HeatingEngine:
         self.watchdog = IntegrationWatchdog()
         self.reconciler = CommandReconciler()
         self.heartbeat = HeartbeatManager()
+        self.fan_controller = RadiatorFanController()
         self._last_valid_outdoor_temp: Optional[float] = None
         self._last_valid_outdoor_at: Optional[datetime] = None
         self._sensor_cohort_frozen: bool = False
@@ -147,6 +156,7 @@ class HeatingEngine:
         self._step_lock = asyncio.Lock()
         self._task: Optional[asyncio.Task] = None
         self._debounce_step_task: Optional[asyncio.Task] = None
+        self._fan_test_task: Optional[asyncio.Task] = None
         self._stop_event = asyncio.Event()
         self._ws_subscribers: List[Callable[[Dict[str, Any]], Coroutine[Any, Any, None]]] = []
 
@@ -191,6 +201,12 @@ class HeatingEngine:
                 await self._debounce_step_task
             except asyncio.CancelledError:
                 pass
+        if self._fan_test_task and not self._fan_test_task.done():
+            self._fan_test_task.cancel()
+            try:
+                await self._fan_test_task
+            except asyncio.CancelledError:
+                pass
         if self._task and not self._task.done():
             self._task.cancel()
             try:
@@ -232,11 +248,19 @@ class HeatingEngine:
             occ_set.add(wcal.presence_sensor_entity.strip())
         if wcal.illuminance_sensor_entity:
             occ_set.add(wcal.illuminance_sensor_entity.strip())
+        beta_fan_eid = (
+            (self.config.beta_booster.fan_entity or "").strip()
+            if self.config.beta_booster.enabled
+            else ""
+        )
+        flow_sensor_eid = (self.config.entities.flow_temp_sensor or "").strip()
         watched = (
             "domestic_hot_water_burning" in eid_low
             or eid_low.startswith("water_heater.")
             or "cloud_connection" in eid_low
             or entity_id == self.config.entities.climate_entity
+            or (bool(flow_sensor_eid) and entity_id == flow_sensor_eid)
+            or (bool(beta_fan_eid) and entity_id == beta_fan_eid)
             or entity_id in occ_set
         )
         if not watched:
@@ -991,6 +1015,30 @@ class HeatingEngine:
             post_dhw_recovery = self.guard.is_post_dhw_recovery(now_utc)
             sensor_lag_min = self.fusion.get_weighted_sensor_lag_minutes(now_utc, rooms)
             recent_burn_min = self.guard.get_recent_burn_minutes(now_utc, window_minutes=35)
+            beta_cfg = self.config.beta_booster
+            pulse_active = bool(
+                beta_cfg.enabled
+                and beta_cfg.pulse_burst_enabled
+                and not boiler.dhw_active
+                and not post_dhw_recovery
+                and not wd_decision.open_loop_failsafe
+                and sched_phase not in ("early_coast", "ramp_down")
+                and not (commute_status.state == "eco_active" and not beta_cfg.allow_in_eco)
+                and weighted_temp is not None
+                and (target_temp - weighted_temp) >= beta_cfg.pulse_deficit_c - 1e-9
+            )
+            pulse_boost_c = float(beta_cfg.pulse_flow_boost_c) if pulse_active else 0.0
+            fan_assisting = bool(
+                beta_cfg.enabled
+                and beta_cfg.fan_enabled
+                and bool((beta_cfg.fan_entity or "").strip())
+                and self.fan_controller.is_actively_assisting
+            )
+            suppress_lag_hold = bool(
+                beta_cfg.enabled
+                and beta_cfg.suppress_early_lag_hold_when_fan_on
+                and fan_assisting
+            )
             lag_freeze_integral = bool(
                 weighted_temp is not None
                 and weighted_temp < target_temp
@@ -1001,6 +1049,7 @@ class HeatingEngine:
                     recent_burn_min=recent_burn_min,
                     weighted_temp=weighted_temp,
                     target_temp=target_temp,
+                    suppress_lag_hold=suppress_lag_hold,
                 )
             )
 
@@ -1026,6 +1075,8 @@ class HeatingEngine:
                 post_dhw_recovery=post_dhw_recovery,
                 open_loop_failsafe=wd_decision.open_loop_failsafe,
                 failsafe_max_flow_temp=self.config.reliability.failsafe_max_flow_temp,
+                pulse_boost_c=pulse_boost_c,
+                fan_assisting=fan_assisting,
             )
             if commute_status.arrival_boost_active and breakdown.active_driver_mode == "flow_temp":
                 boosted_flow = min(
@@ -1071,6 +1122,7 @@ class HeatingEngine:
                 open_loop_failsafe=wd_decision.open_loop_failsafe,
                 weighted_from_simulation=all_primary_sim,
                 indoor_slope_c_per_h=slope_c_per_h,
+                suppress_lag_hold=suppress_lag_hold,
             )
             if boiler.gateway_offline:
                 should_send = False
@@ -1168,6 +1220,80 @@ class HeatingEngine:
                         payload=final_cmd["payload"],
                         applied=False,
                         reason=f"[观察模式未下发] {guard_status.reason}",
+                    )
+
+            eval_fan_eid = (
+                self.fan_controller._test_entity
+                if self.fan_controller.is_test_active(now_utc)
+                else None
+            ) or ((beta_cfg.fan_entity or "").strip() or None)
+            fan_state_obj = states_map.get(eval_fan_eid) if eval_fan_eid else None
+            beta_status, fan_cmd, _fan_emergency = self.fan_controller.evaluate(
+                now_utc=now_utc,
+                now_local=now_local,
+                cfg=beta_cfg,
+                boiler=boiler,
+                guard_state=guard_status.state,
+                schedule_phase=sched_phase,
+                commute_state=commute_status.state,
+                home_occupied=home_occupied,
+                any_open_window=any(r.open_window for r in rooms),
+                fan_state_obj=fan_state_obj,
+                pulse_boost_active=pulse_active,
+                pulse_boost_c=pulse_boost_c,
+                suppress_lag_hold_active=suppress_lag_hold,
+                control_mode=self.config.ha.control_mode,
+            )
+            if fan_cmd and fan_cmd.get("entity_id"):
+                desired_fan_on = fan_cmd["service"] != "turn_off"
+                target_fan_pct = beta_status.target_speed_pct
+                if self.config.ha.control_mode == "active":
+                    try:
+                        await self.ha_client.call_service(
+                            fan_cmd["domain"], fan_cmd["service"], fan_cmd["payload"]
+                        )
+                        self.fan_controller.mark_dispatched(
+                            now_utc, desired_fan_on, target_fan_pct, beta_status.reason
+                        )
+                        beta_status.fan_on = desired_fan_on
+                        beta_status.last_command_at = now_utc.isoformat()
+                        beta_status.last_action_summary = beta_status.reason
+                        self.db.insert_action(
+                            ts=now_utc.isoformat(),
+                            mode="active",
+                            driver_mode="radiator_fan",
+                            entity_id=fan_cmd["entity_id"],
+                            service=f"{fan_cmd['domain']}.{fan_cmd['service']}",
+                            payload=fan_cmd["payload"],
+                            applied=True,
+                            reason=beta_status.reason,
+                        )
+                    except Exception as exc:
+                        self.db.insert_action(
+                            ts=now_utc.isoformat(),
+                            mode="active",
+                            driver_mode="radiator_fan",
+                            entity_id=fan_cmd["entity_id"],
+                            service=f"{fan_cmd['domain']}.{fan_cmd['service']}",
+                            payload=fan_cmd["payload"],
+                            applied=False,
+                            reason=f"风扇指令下发失败: {exc}",
+                        )
+                else:
+                    self.fan_controller.mark_shadow_logged(
+                        now_utc, desired_fan_on, target_fan_pct, beta_status.reason
+                    )
+                    beta_status.last_command_at = now_utc.isoformat()
+                    beta_status.last_action_summary = f"[观察模式] {beta_status.reason}"
+                    self.db.insert_action(
+                        ts=now_utc.isoformat(),
+                        mode="shadow",
+                        driver_mode="radiator_fan",
+                        entity_id=fan_cmd["entity_id"],
+                        service=f"{fan_cmd['domain']}.{fan_cmd['service']}",
+                        payload=fan_cmd["payload"],
+                        applied=False,
+                        reason=f"[观察模式未下发] {beta_status.reason}",
                     )
 
             persisted_tel = False
@@ -1307,6 +1433,7 @@ class HeatingEngine:
                 commute_status=commute_status,
                 gas_billing_summary=billing_summary,
                 reliability=reliability_status,
+                beta_booster_status=beta_status,
                 thermal_model={
                     "heat_gain": round(self._rc_heat_gain, 5),
                     "loss_u": round(self._rc_loss_u, 5),
@@ -1693,6 +1820,175 @@ class HeatingEngine:
         self.db.save_config(self.config)
         await self.step_once(force_telemetry=False)
         return self.config
+
+    async def _best_effort_stop_fan(self, entity_id: Optional[str], reason: str) -> None:
+        eid = (entity_id or "").strip()
+        if not eid:
+            return
+        cmd = build_fan_service_call(eid, False, 0, None, False)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        try:
+            await self.ha_client.call_service(cmd["domain"], cmd["service"], cmd["payload"])
+            self.db.insert_action(
+                ts=now_iso,
+                mode=self.config.ha.control_mode,
+                driver_mode="radiator_fan",
+                entity_id=eid,
+                service=f"{cmd['domain']}.{cmd['service']}",
+                payload=cmd["payload"],
+                applied=True,
+                reason=reason,
+            )
+        except Exception as exc:
+            logger.warning("Failed to stop radiator fan %s (%s): %s", eid, reason, exc)
+            self.db.insert_action(
+                ts=now_iso,
+                mode=self.config.ha.control_mode,
+                driver_mode="radiator_fan",
+                entity_id=eid,
+                service=f"{cmd['domain']}.{cmd['service']}",
+                payload=cmd["payload"],
+                applied=False,
+                reason=f"{reason}（停风失败: {exc}）",
+            )
+
+    async def update_beta_booster(self, new_cfg: BetaBoosterConfig) -> AppConfig:
+        old_cfg = self.config.beta_booster
+        old_eid = (old_cfg.fan_entity or "").strip() or None
+        new_eid = (new_cfg.fan_entity or "").strip() or None
+        disabling_beta = old_cfg.enabled and not new_cfg.enabled
+        disabling_fan = old_cfg.enabled and old_cfg.fan_enabled and not new_cfg.fan_enabled
+        switching_entity = old_cfg.enabled and old_eid is not None and old_eid != new_eid
+
+        if disabling_beta or disabling_fan or switching_entity:
+            if self._fan_test_task and not self._fan_test_task.done():
+                self._fan_test_task.cancel()
+                try:
+                    await self._fan_test_task
+                except asyncio.CancelledError:
+                    pass
+                self._fan_test_task = None
+            self.fan_controller.reset()
+            if disabling_beta:
+                stop_reason = "Beta 已关闭/一键回滚至 v4.1.3，自动停止暖气片风扇"
+            elif disabling_fan:
+                stop_reason = "风扇联动已关闭，自动停止暖气片风扇"
+            else:
+                stop_reason = "已更换风扇实体，自动停止原绑定风扇"
+            if old_eid:
+                await self._best_effort_stop_fan(old_eid, stop_reason)
+
+        self.config.beta_booster = new_cfg
+        self.db.save_config(self.config)
+        await self.step_once(force_telemetry=False)
+        return self.config
+
+    async def _auto_stop_fan_test(self, entity_id: str, duration_sec: int) -> None:
+        try:
+            await asyncio.sleep(max(1, int(duration_sec)))
+            self.fan_controller.stop_test()
+            cfg = self.config.beta_booster
+            still_managed = bool(
+                cfg.enabled
+                and cfg.fan_enabled
+                and (cfg.fan_entity or "").strip() == entity_id
+                and self.config.ha.control_mode == "active"
+            )
+            if not still_managed:
+                await self._best_effort_stop_fan(entity_id, "试转自检结束，自动停风")
+            await self.step_once(force_telemetry=False)
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            logger.warning("Auto-stop fan test failed for %s: %s", entity_id, exc)
+
+    async def test_beta_booster(
+        self,
+        action: str = "start",
+        fan_entity: Optional[str] = None,
+        speed_pct: Optional[int] = None,
+        duration_sec: int = 15,
+    ) -> Dict[str, Any]:
+        entity_id = (fan_entity or self.config.beta_booster.fan_entity or "").strip()
+        if not entity_id:
+            return {"ok": False, "message": "请先选择或填写风扇实体 ID"}
+
+        if self._fan_test_task and not self._fan_test_task.done():
+            self._fan_test_task.cancel()
+            try:
+                await self._fan_test_task
+            except asyncio.CancelledError:
+                pass
+            self._fan_test_task = None
+
+        if action == "stop":
+            self.fan_controller.stop_test()
+            await self._best_effort_stop_fan(entity_id, "手动点击立即停风")
+            await self.step_once(force_telemetry=False)
+            return {
+                "ok": True,
+                "action": "stop",
+                "entity_id": entity_id,
+                "message": f"已向 {entity_id} 下发停风指令",
+            }
+
+        try:
+            states_map = await self.ha_client.get_states_map()
+        except Exception:
+            states_map = self.ha_client.get_cached_states_map()
+
+        domain = entity_id.split(".", 1)[0] if "." in entity_id else "fan"
+        _avail, actual_on, _actual_pct, attrs = parse_fan_actual_state(states_map.get(entity_id))
+        req_pct = speed_pct if speed_pct is not None else self.config.beta_booster.boost_speed_pct
+        snapped_pct, gear_label, step, supports_pct = snap_fan_speed(req_pct, attrs, domain)
+        cmd = build_fan_service_call(entity_id, True, snapped_pct, actual_on, supports_pct)
+        now_utc = datetime.now(timezone.utc)
+        dur = max(5, min(60, int(duration_sec)))
+
+        try:
+            await self.ha_client.call_service(cmd["domain"], cmd["service"], cmd["payload"])
+        except Exception as exc:
+            self.db.insert_action(
+                ts=now_utc.isoformat(),
+                mode=self.config.ha.control_mode,
+                driver_mode="radiator_fan",
+                entity_id=entity_id,
+                service=f"{cmd['domain']}.{cmd['service']}",
+                payload=cmd["payload"],
+                applied=False,
+                reason=f"手动试转启动失败: {exc}",
+            )
+            return {"ok": False, "action": "start", "entity_id": entity_id, "message": f"试转指令失败: {exc}"}
+
+        self.fan_controller.start_test(now_utc, entity_id, snapped_pct, dur)
+        self.fan_controller.mark_dispatched(now_utc, True, snapped_pct, f"手动试转 {gear_label}（{dur}s）")
+        self.db.insert_action(
+            ts=now_utc.isoformat(),
+            mode=self.config.ha.control_mode,
+            driver_mode="radiator_fan",
+            entity_id=entity_id,
+            service=f"{cmd['domain']}.{cmd['service']}",
+            payload=cmd["payload"],
+            applied=True,
+            reason=f"手动试转自检：{gear_label}（{dur} 秒后自动恢复）",
+        )
+        try:
+            loop = asyncio.get_running_loop()
+            self._fan_test_task = loop.create_task(self._auto_stop_fan_test(entity_id, dur))
+        except RuntimeError:
+            self._fan_test_task = None
+
+        await self.step_once(force_telemetry=False)
+        return {
+            "ok": True,
+            "action": "start",
+            "entity_id": entity_id,
+            "speed_pct": snapped_pct,
+            "gear_label": gear_label,
+            "percentage_step": step,
+            "duration_sec": dur,
+            "message": f"已启动试转：{gear_label}（{dur} 秒后自动恢复）",
+        }
 
     async def trigger_manual_reload(self, target: str) -> Dict[str, Any]:
         """Manually trigger HA config_entry reload for primary sensor or boiler integration."""

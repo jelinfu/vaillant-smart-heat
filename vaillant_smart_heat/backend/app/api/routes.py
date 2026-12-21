@@ -12,6 +12,8 @@ from ..database import BEIJING_TZ
 from ..version import APP_VERSION
 from ..models import (
     AppConfig,
+    BetaBoosterConfig,
+    BetaBoosterTestRequest,
     ControlModeRequest,
     ControlSnapshot,
     ControllerParams,
@@ -168,6 +170,21 @@ async def put_gas_billing(body: GasBillingConfig, engine: Any = Depends(get_engi
 @router.put("/config/reliability", response_model=AppConfig)
 async def put_reliability(body: ReliabilityConfig, engine: Any = Depends(get_engine)) -> AppConfig:
     return await engine.update_reliability_config(body)
+
+
+@router.put("/config/beta-booster", response_model=AppConfig)
+async def put_beta_booster(body: BetaBoosterConfig, engine: Any = Depends(get_engine)) -> AppConfig:
+    return await engine.update_beta_booster(body)
+
+
+@router.post("/beta-booster/test")
+async def post_beta_booster_test(body: BetaBoosterTestRequest, engine: Any = Depends(get_engine)) -> Dict[str, Any]:
+    return await engine.test_beta_booster(
+        action=body.action,
+        fan_entity=body.fan_entity,
+        speed_pct=body.speed_pct,
+        duration_sec=body.duration_sec,
+    )
 
 
 @router.post("/reliability/reload")

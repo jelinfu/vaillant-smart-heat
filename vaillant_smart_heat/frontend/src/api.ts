@@ -1,5 +1,6 @@
 import type {
   AppConfig,
+  BetaBoosterConfig,
   ControlActionLog,
   ControlMode,
   ControlSnapshot,
@@ -90,6 +91,27 @@ export const api = {
     request<AppConfig>('./api/config/gas-billing', { method: 'PUT', body: JSON.stringify(body) }),
   saveReliabilityConfig: (body: ReliabilityConfig) =>
     request<AppConfig>('./api/config/reliability', { method: 'PUT', body: JSON.stringify(body) }),
+  saveBetaBooster: (body: BetaBoosterConfig) =>
+    request<AppConfig>('./api/config/beta-booster', { method: 'PUT', body: JSON.stringify(body) }),
+  testBetaBooster: (body: {
+    action: 'start' | 'stop';
+    fan_entity?: string | null;
+    speed_pct?: number | null;
+    duration_sec?: number;
+  }) =>
+    request<{
+      ok: boolean;
+      action?: string;
+      entity_id?: string;
+      speed_pct?: number;
+      gear_label?: string;
+      percentage_step?: number | null;
+      duration_sec?: number;
+      message: string;
+    }>('./api/beta-booster/test', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   triggerReliabilityReload: (target: 'sensors' | 'boiler') =>
     request<{ ok: boolean; entity_id?: string; message: string }>(
       `./api/reliability/reload?target=${target}`,

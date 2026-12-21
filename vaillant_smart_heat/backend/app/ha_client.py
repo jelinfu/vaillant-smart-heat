@@ -41,6 +41,8 @@ class DemoSimulator:
         self.hvac_mode = "heat"
         self.dhw_mode = "on"
         self.dhw_setpoint = 42.0
+        self.radiator_fan_on = False
+        self.radiator_fan_pct = 0
         self.burning = True
         self.ch_start_count = 12
         self._was_burning = True
@@ -225,6 +227,18 @@ class DemoSimulator:
                     "friendly_name": "客厅小米人在光照度",
                     "unit_of_measurement": "lx",
                     "device_class": "illuminance",
+                },
+            },
+            {
+                "entity_id": "fan.xiaomi_living_room_radiator_fan",
+                "state": "on" if self.radiator_fan_on else "off",
+                "attributes": {
+                    "friendly_name": "客厅暖气片增效风扇（模拟）",
+                    "percentage": self.radiator_fan_pct if self.radiator_fan_on else 0,
+                    "percentage_step": 25,
+                    "supported_features": 1,
+                    "preset_modes": ["直吹风", "自然风"],
+                    "preset_mode": "直吹风",
                 },
             },
             {
@@ -447,6 +461,23 @@ class DemoSimulator:
                 self.dhw_setpoint = float(data["temperature"])
                 if "operation_mode" in data:
                     self.dhw_mode = str(data["operation_mode"])
+            return True
+        if domain == "fan" and entity_id == "fan.xiaomi_living_room_radiator_fan":
+            if service == "turn_off":
+                self.radiator_fan_on = False
+                self.radiator_fan_pct = 0
+            elif service == "set_percentage":
+                pct = int(round(float(data.get("percentage", 25))))
+                self.radiator_fan_on = pct > 0
+                self.radiator_fan_pct = max(0, min(100, pct))
+            elif service == "turn_on":
+                self.radiator_fan_on = True
+                if "percentage" in data and data["percentage"] is not None:
+                    self.radiator_fan_pct = max(1, min(100, int(round(float(data["percentage"])))))
+                elif self.radiator_fan_pct <= 0:
+                    self.radiator_fan_pct = 25
+            return True
+        if domain in ("switch", "input_boolean") and service in ("turn_on", "turn_off"):
             return True
         return True
 

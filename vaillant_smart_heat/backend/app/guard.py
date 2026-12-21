@@ -32,6 +32,7 @@ def is_sensor_lag_guard_active(
     recent_burn_min: float,
     weighted_temp: Optional[float],
     target_temp: float,
+    suppress_lag_hold: bool = False,
 ) -> bool:
     """Return True when BLE step-reporting lag (12..35 min) should pause upward bumps / positive I / early hold.
 
@@ -40,7 +41,8 @@ def is_sensor_lag_guard_active(
     BLE packet, so neither integral freezing nor synthetic unreported-rise standby triggers should fire.
     """
     if (
-        arrival_boost_active
+        suppress_lag_hold
+        or arrival_boost_active
         or schedule_phase in ("early_coast", "ramp_down", "preheat")
         or sensor_lag_minutes < SENSOR_LAG_MIN_MINUTES
         or sensor_lag_minutes > SENSOR_LAG_MAX_HOLD_MINUTES
@@ -296,6 +298,7 @@ class AntiShortCycleGuard:
         open_loop_failsafe: bool = False,
         weighted_from_simulation: bool = False,
         indoor_slope_c_per_h: Optional[float] = None,
+        suppress_lag_hold: bool = False,
     ) -> Tuple[GuardStatus, bool, Dict[str, Any]]:
         """Decide whether to emit a gateway command and report safety/TRV diagnostics."""
         self.update_dhw_state(
@@ -428,6 +431,7 @@ class AntiShortCycleGuard:
             recent_burn_min=recent_burn_min,
             weighted_temp=weighted_temp,
             target_temp=target_temp,
+            suppress_lag_hold=suppress_lag_hold,
         )
         est_unreported_rise = min(0.22, recent_burn_min * 0.018) if sensor_lag_guard else 0.0
         lag_triggered_hold = False

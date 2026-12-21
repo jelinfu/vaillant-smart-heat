@@ -123,6 +123,58 @@ EXCLUDE_ROOM_TEMP_KEYWORDS = (
     "空调",
     "浴霸",
 )
+FAN_EXCLUDE_KEYWORDS = (
+    "purifier",
+    "空气净化",
+    "净化器",
+    "fresh_air",
+    "新风",
+    "bath_heater",
+    "浴霸",
+    "dehumidifier",
+    "除湿",
+    "humidifier",
+    "加湿",
+    "air_conditioner",
+    "空调",
+    "exhaust",
+    "排风",
+    "换气",
+    "油烟机",
+    "range_hood",
+)
+FAN_SWITCH_EXCLUDE_KEYWORDS = (
+    "buzzer",
+    "alarm",
+    "led",
+    "indicator",
+    "light",
+    "child_lock",
+    "童锁",
+    "提示音",
+    "指示灯",
+    "灯光",
+    "oscillat",
+    "摇头",
+    "摆头",
+    "ion",
+    "负离子",
+    "screen",
+    "屏幕",
+    "sleep",
+    "睡眠",
+)
+FAN_SWITCH_INCLUDE_KEYWORDS = (
+    "fan",
+    "风扇",
+    "暖气",
+    "radiator",
+    "plug",
+    "插座",
+    "socket",
+    "booster",
+    "增效",
+)
 
 
 def _safe_float(val: Any) -> Optional[float]:
@@ -164,10 +216,27 @@ def _to_candidate(state: Dict[str, Any], score: int = 0) -> EntityCandidate:
         device_class=attrs.get("device_class"),
         min_value=_safe_float(attrs.get("min") if "min" in attrs else attrs.get("min_temp")),
         max_value=_safe_float(attrs.get("max") if "max" in attrs else attrs.get("max_temp")),
-        step=_safe_float(attrs.get("step") if "step" in attrs else attrs.get("target_temp_step")),
+        step=_safe_float(
+            attrs.get("step")
+            if "step" in attrs
+            else (attrs.get("target_temp_step") if "target_temp_step" in attrs else attrs.get("percentage_step"))
+        ),
         attributes={
             k: attrs[k]
-            for k in ("hvac_action", "hvac_modes", "current_temperature", "temperature", "min_temp", "max_temp", "target_temp_step")
+            for k in (
+                "hvac_action",
+                "hvac_modes",
+                "current_temperature",
+                "temperature",
+                "min_temp",
+                "max_temp",
+                "target_temp_step",
+                "percentage",
+                "percentage_step",
+                "supported_features",
+                "preset_modes",
+                "preset_mode",
+            )
             if k in attrs
         },
         score=score,
@@ -234,6 +303,7 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
     room_battery_sensors: List[EntityCandidate] = []
     occupancy_candidates: List[EntityCandidate] = []
     illuminance_candidates: List[EntityCandidate] = []
+    fan_candidates: List[EntityCandidate] = []
 
     for st in states:
         eid = str(st.get("entity_id", ""))
@@ -359,6 +429,25 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
                         score = 50
                     room_temp_sensors.append(_to_candidate(st, score))
 
+        if domain == "fan":
+            if not _contains_any(blob, FAN_EXCLUDE_KEYWORDS):
+                score = (
+                    90
+                    if any(k in blob for k in ("zhimi", "xiaomi", "dmaker", "风扇", "radiator", "暖气"))
+                    else 75
+                )
+                if "percentage_step" in attrs:
+                    score += 5
+                fan_candidates.append(_to_candidate(st, score))
+        elif domain in ("switch", "input_boolean"):
+            if (
+                not _contains_any(blob, FAN_EXCLUDE_KEYWORDS)
+                and not _contains_any(blob, FAN_SWITCH_EXCLUDE_KEYWORDS)
+                and _contains_any(blob, FAN_SWITCH_INCLUDE_KEYWORDS)
+            ):
+                score = 55 if any(k in blob for k in ("fan", "风扇", "暖气", "radiator", "booster", "增效")) else 40
+                fan_candidates.append(_to_candidate(st, score))
+
     for bucket in (
         climates,
         flow_temp_numbers,
@@ -378,6 +467,7 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
         room_battery_sensors,
         occupancy_candidates,
         illuminance_candidates,
+        fan_candidates,
     ):
         bucket.sort(key=lambda c: c.score, reverse=True)
 
@@ -492,6 +582,7 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
         room_humidity_sensors=room_humidity_sensors,
         occupancy_candidates=occupancy_candidates,
         illuminance_candidates=illuminance_candidates,
+        fan_candidates=fan_candidates,
         suggested_binding=suggested_binding,
         suggested_rooms=suggested_rooms,
     )

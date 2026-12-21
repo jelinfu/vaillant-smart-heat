@@ -80,6 +80,8 @@ class DualLoopController:
         post_dhw_recovery: bool = False,
         open_loop_failsafe: bool = False,
         failsafe_max_flow_temp: float = 55.0,
+        pulse_boost_c: float = 0.0,
+        fan_assisting: bool = False,
     ) -> Tuple[ControllerBreakdown, Dict[str, Any]]:
         """Compute desired flow temperature and driver-specific HA service payload."""
         t_out = outdoor_temp if outdoor_temp is not None else 5.0
@@ -108,6 +110,11 @@ class DualLoopController:
                 if (error > 0.6 and not is_coasting and not post_dhw_recovery)
                 else 0.0
             )
+            pulse_term = (
+                max(0.0, float(pulse_boost_c))
+                if (not is_coasting and not post_dhw_recovery)
+                else 0.0
+            )
             p_term = params.kp * error + boost_term
             # Ignore apparent negative slope during bedtime weight transitions or post-DHW recovery
             eff_slope = max(0.0, indoor_slope_c_per_h) if (is_coasting or post_dhw_recovery) else indoor_slope_c_per_h
@@ -117,6 +124,9 @@ class DualLoopController:
                 d_scale = max(0.2, 1.0 - ((error - 0.5) / 0.7) * 0.8)
             else:
                 d_scale = 1.0
+            # Beta fan synergy: steeper forced-convection slope while still below target must not brake early
+            if eff_slope > 0.0 and error >= 0.08 and (fan_assisting or pulse_term > 0.0):
+                d_scale = max(0.2, d_scale * 0.5)
             d_term = params.kd * eff_slope * d_scale
             if d_term < 0.0:
                 # Natural cooling (e.g. standby / dead-band coast) must not "charge up" the next ignition:
@@ -132,7 +142,7 @@ class DualLoopController:
             if is_coasting and self._integral > 0.0:
                 self._integral = 0.0
             pre_i_term = params.ki * self._integral * 6.0
-            pre_raw_flow = feedforward + p_term + pre_i_term - d_term
+            pre_raw_flow = feedforward + pulse_term + p_term + pre_i_term - d_term
             saturated_high = pre_raw_flow >= params.max_flow_temp - 0.05
             saturated_low = pre_raw_flow <= params.min_flow_temp + 0.05
             if allow_integral:
@@ -165,7 +175,7 @@ class DualLoopController:
             self._integral = max(min_int, min(max_int, self._integral))
 
             i_term = params.ki * self._integral * 6.0
-            raw_flow = feedforward + p_term + i_term - d_term
+            raw_flow = feedforward + pulse_term + p_term + i_term - d_term
             desired_flow = max(params.min_flow_temp, min(params.max_flow_temp, raw_flow))
             if schedule_phase == "preheat" and error >= 0.30:
                 taper = min(1.0, (error - 0.30) / 0.20)

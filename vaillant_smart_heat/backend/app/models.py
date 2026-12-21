@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, model_validator
 
@@ -335,6 +336,69 @@ class ReliabilityStatus(BaseModel):
     recent_events: List[ReliabilityEvent] = Field(default_factory=list)
 
 
+_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+class BetaBoosterConfig(BaseModel):
+    """Beta pulse-heating and radiator-fan synergy configuration (default disabled)."""
+
+    enabled: bool = False
+    pulse_burst_enabled: bool = True
+    pulse_deficit_c: float = Field(default=0.20, ge=0.05, le=1.5)
+    pulse_flow_boost_c: float = Field(default=3.5, ge=0.0, le=10.0)
+    suppress_early_lag_hold_when_fan_on: bool = True
+    fan_enabled: bool = True
+    fan_entity: Optional[str] = None
+    target_room_id: str = "entryway"
+    fan_on_flow_temp: float = Field(default=46.0, ge=35.0, le=65.0)
+    fan_off_flow_temp: float = Field(default=40.0, ge=30.0, le=60.0)
+    normal_speed_pct: int = Field(default=25, ge=1, le=100)
+    boost_speed_pct: int = Field(default=50, ge=1, le=100)
+    preheat_unoccupied_speed_pct: int = Field(default=75, ge=1, le=100)
+    allow_in_eco: bool = True
+    quiet_hours_enabled: bool = True
+    quiet_start: str = "22:00"
+    quiet_end: str = "07:00"
+
+    @model_validator(mode="after")
+    def _validate_thresholds_and_hours(self) -> "BetaBoosterConfig":
+        if self.fan_off_flow_temp >= self.fan_on_flow_temp:
+            raise ValueError("风扇停机水温阈值 (fan_off_flow_temp) 必须小于启动水温阈值 (fan_on_flow_temp)")
+        if not _HHMM_RE.match(self.quiet_start):
+            raise ValueError("静音开始时间 (quiet_start) 须为 HH:MM 格式（00:00–23:59）")
+        if not _HHMM_RE.match(self.quiet_end):
+            raise ValueError("静音结束时间 (quiet_end) 须为 HH:MM 格式（00:00–23:59）")
+        return self
+
+
+class BetaBoosterTestRequest(BaseModel):
+    """Manual 15s test spin or immediate stop request for the radiator fan."""
+
+    action: Literal["start", "stop"] = "start"
+    fan_entity: Optional[str] = None
+    speed_pct: Optional[int] = Field(default=None, ge=1, le=100)
+    duration_sec: int = Field(default=15, ge=5, le=60)
+
+
+class BetaBoosterStatus(BaseModel):
+    """Live runtime status of the Beta pulse + radiator fan synergy engine."""
+
+    active: bool = False
+    state: Literal["disabled", "idle_silent", "pulse_boost", "scavenge", "deep_sleep", "test"] = "disabled"
+    fan_entity: Optional[str] = None
+    fan_on: bool = False
+    target_speed_pct: int = 0
+    gear_label: Optional[str] = None
+    percentage_step: Optional[float] = None
+    pulse_boost_active: bool = False
+    pulse_boost_c: float = 0.0
+    suppress_lag_hold_active: bool = False
+    reason: str = ""
+    last_command_at: Optional[str] = None
+    last_action_summary: Optional[str] = None
+    test_remaining_sec: int = 0
+
+
 class AppConfig(BaseModel):
     """Full persisted application configuration."""
 
@@ -346,6 +410,7 @@ class AppConfig(BaseModel):
     work_calendar: WorkCalendarConfig = Field(default_factory=WorkCalendarConfig)
     gas_billing: GasBillingConfig = Field(default_factory=GasBillingConfig)
     reliability: ReliabilityConfig = Field(default_factory=ReliabilityConfig)
+    beta_booster: BetaBoosterConfig = Field(default_factory=BetaBoosterConfig)
 
 
 class RoomReading(BaseModel):
@@ -485,6 +550,7 @@ class ControlSnapshot(BaseModel):
     commute_status: CommuteEcoStatus = Field(default_factory=CommuteEcoStatus)
     gas_billing_summary: GasBillingSummary = Field(default_factory=GasBillingSummary)
     reliability: ReliabilityStatus = Field(default_factory=ReliabilityStatus)
+    beta_booster_status: Optional[BetaBoosterStatus] = None
     thermal_model: Dict[str, float] = Field(default_factory=lambda: {"heat_gain": 0.042, "loss_u": 0.028})
 
 
@@ -539,6 +605,7 @@ class DiscoveredEntities(BaseModel):
     room_humidity_sensors: List[EntityCandidate] = Field(default_factory=list)
     occupancy_candidates: List[EntityCandidate] = Field(default_factory=list)
     illuminance_candidates: List[EntityCandidate] = Field(default_factory=list)
+    fan_candidates: List[EntityCandidate] = Field(default_factory=list)
     suggested_binding: EntityBinding = Field(default_factory=EntityBinding)
     suggested_rooms: List[DiscoveredRoomCandidate] = Field(default_factory=list)
 
