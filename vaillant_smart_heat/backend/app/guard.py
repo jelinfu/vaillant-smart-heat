@@ -19,6 +19,10 @@ ECO_PREDICT_LEAD_MIN: float = 15.0
 ECO_PREDICT_MIN_SLOPE_C_PER_H: float = 0.30
 ECO_PREDICT_MIN_HOLD_MIN: float = 8.0
 
+# 白天居家死区封顶（v4.1.3）：消除与提前泄积分造成的真空死锁区，推动高水温穿透达标后进入 30°C 休眠。
+DAY_UPPER_DEADBAND_CAP_C: float = 0.12
+DAY_WAKE_MARGIN_CAP_C: float = 0.12
+
 
 def is_sensor_lag_guard_active(
     *,
@@ -37,12 +41,12 @@ def is_sensor_lag_guard_active(
     """
     if (
         arrival_boost_active
-        or schedule_phase in ("early_coast", "ramp_down")
+        or schedule_phase in ("early_coast", "ramp_down", "preheat")
         or sensor_lag_minutes < SENSOR_LAG_MIN_MINUTES
         or sensor_lag_minutes > SENSOR_LAG_MAX_HOLD_MINUTES
         or recent_burn_min < 4.0
         or weighted_temp is None
-        or weighted_temp < target_temp - 0.35
+        or weighted_temp < target_temp - 0.15 - 1e-9
     ):
         return False
     return True
@@ -412,8 +416,8 @@ class AntiShortCycleGuard:
             upper_deadband = min(params.hysteresis_c, 0.10)
             wake_margin = min(0.15, params.hysteresis_c)
         else:
-            upper_deadband = params.hysteresis_c
-            wake_margin = min(0.15, params.hysteresis_c)
+            upper_deadband = min(params.hysteresis_c, DAY_UPPER_DEADBAND_CAP_C)
+            wake_margin = min(DAY_WAKE_MARGIN_CAP_C, params.hysteresis_c)
         was_in_hold = self._in_deadband_hold
         eco_predictive_wake = False
 
@@ -439,7 +443,9 @@ class AntiShortCycleGuard:
             elif t_in <= floor_t - 0.1 or t_in <= target_temp - 0.55:
                 self._in_deadband_hold = False
         else:
-            if arrival_boost_active and t_in < target_temp - 0.1:
+            if (arrival_boost_active and t_in < target_temp - 0.1) or (
+                schedule_phase == "preheat" and t_in < target_temp + 0.05 - 1e-9
+            ):
                 self._in_deadband_hold = False
             elif not weighted_from_simulation and t_in >= target_temp + upper_deadband - 1e-9:
                 self._in_deadband_hold = True
@@ -488,13 +494,12 @@ class AntiShortCycleGuard:
         want_heat = not self._in_deadband_hold
         if (
             want_heat
-            and not ch_burning
             and not dhw_active
             and schedule_phase not in ("early_coast", "ramp_down")
             and weighted_temp is not None
-            and (target_temp - weighted_temp) >= params.deficit_relax_c
+            and (target_temp - weighted_temp) >= params.deficit_relax_c - 1e-9
         ):
-            if self._deficit_since is None:
+            if self._deficit_since is None and not ch_burning:
                 self._deficit_since = now
         else:
             self._deficit_since = None

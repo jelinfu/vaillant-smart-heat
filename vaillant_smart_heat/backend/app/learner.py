@@ -265,7 +265,7 @@ class SelfLearningEngine:
             # 1. Steady-state bias -> adjust curve_intercept; decouple curve_slope unless outdoor regimes diverge
             if mean_bias < -0.25:
                 delta_int = min(1.2, max(0.3, abs(mean_bias) * 1.5))
-                new_params.curve_intercept = min(40.0, round(params.curve_intercept + delta_int, 2))
+                new_params.curve_intercept = min(42.5, round(params.curve_intercept + delta_int, 2))
                 if can_tune_slope and slope_diff <= -0.25:
                     new_params.curve_slope = min(3.5, round(params.curve_slope * 1.04, 3))
                     notes.append(
@@ -395,7 +395,16 @@ class SelfLearningEngine:
     def apply_param_dict(self, params: ControllerParams, values: Dict[str, float]) -> ControllerParams:
         """Apply a saved parameter dictionary back onto ControllerParams."""
         updated = params.model_copy()
-        for key in ("curve_slope", "curve_intercept", "kd", "kp", "hysteresis_c", "estimated_warmup_rate_c_per_h"):
+        for key in (
+            "curve_slope",
+            "curve_intercept",
+            "kd",
+            "kp",
+            "hysteresis_c",
+            "estimated_warmup_rate_c_per_h",
+            "ki",
+            "max_flow_temp",
+        ):
             if key in values:
                 setattr(updated, key, float(values[key]))
         return updated

@@ -137,8 +137,10 @@ class DualLoopController:
             saturated_low = pre_raw_flow <= params.min_flow_temp + 0.05
             if allow_integral:
                 if saturated_high and error > 0.0:
-                    # Output already pegged at max_flow_temp: freeze positive integral to prevent windup
-                    pass
+                    # Output already pegged at max_flow_temp: freeze positive integral windup,
+                    # but allow any negative integral carryover to unwind back to 0.0
+                    if self._integral < 0.0:
+                        self._integral = min(0.0, self._integral + error * dt_h)
                 elif saturated_low and error < 0.0:
                     # Output already pegged at min_flow_temp: freeze negative integral to prevent windup
                     pass
@@ -148,7 +150,7 @@ class DualLoopController:
                 elif error > 0.6 and not is_coasting:
                     # Attenuated integral accumulation for moderate deficits (0.6..1.0°C) where boost_term is still small
                     self._integral += 0.5 * error * dt_h
-                elif self._integral > 0.0 and error <= 0.12 and indoor_slope_c_per_h > 0.05 and not is_coasting:
+                elif self._integral > 0.0 and error <= 0.0 and indoor_slope_c_per_h > 0.05 and not is_coasting:
                     # Room reached target and is still warming: smoothly bleed excess integral
                     bleed = min(self._integral, (0.6 + indoor_slope_c_per_h * 1.5) * dt_h)
                     self._integral -= bleed

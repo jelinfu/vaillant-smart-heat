@@ -36,7 +36,7 @@ def test_version_consistency_across_all_files():
     repo_root = Path(__file__).resolve().parents[3]
     addon_root = repo_root / "vaillant_smart_heat"
 
-    assert APP_VERSION == "4.1.2"
+    assert APP_VERSION == "4.1.3"
 
     config_text = (addon_root / "config.yaml").read_text(encoding="utf-8")
     assert f'version: "{APP_VERSION}"' in config_text
@@ -240,7 +240,8 @@ def test_guard_hardware_ch_start_count_and_persistent_deficit_relaxation():
     assert st1.cycles_last_hour == 1
     assert st1.cycle_count_source == "software"
 
-    # Burn stops after 5 min (> 60s, retained) and advance past 30 min continuous deficit (>= 0.3°C)
+    # Burn stops after 5 min (> 60s, retained). v4.1.3 preserves _deficit_since across ch_burning
+    # so the 30-min clock started at t0 (not reset at t0+15m): blocked at t0+25m, allowed at t0+31m.
     st_pre, send_pre, _ = guard.evaluate(
         t0 + timedelta(minutes=15), 20.0, 20.5, False, 35.0, bd48, cmd48, params,
         current_gateway_target=48.0, boiler_burn_status_code=0, ch_start_count=171,
@@ -248,16 +249,16 @@ def test_guard_hardware_ch_start_count_and_persistent_deficit_relaxation():
     assert st_pre.cycles_last_hour == 1
     assert st_pre.deficit_relaxed is False
 
-    bd492, cmd492 = make_cmd(49.2)  # +1.2°C < 2.0°C -> blocked at 25 min, allowed at 46 min (31 min deficit)
+    bd492, cmd492 = make_cmd(49.2)  # +1.2°C < 2.0°C -> blocked at 25 min, allowed at 31 min continuous deficit
     st_mid, send_mid, _ = guard.evaluate(
-        t0 + timedelta(minutes=40), 20.0, 20.5, False, 35.0, bd492, cmd492, params,
+        t0 + timedelta(minutes=25), 20.0, 20.5, False, 35.0, bd492, cmd492, params,
         current_gateway_target=48.0, boiler_burn_status_code=0, ch_start_count=171,
     )
     assert send_mid is False
     assert st_mid.deficit_relaxed is False
 
     st_rel, send_rel, _ = guard.evaluate(
-        t0 + timedelta(minutes=46), 20.0, 20.5, False, 35.0, bd492, cmd492, params,
+        t0 + timedelta(minutes=31), 20.0, 20.5, False, 35.0, bd492, cmd492, params,
         current_gateway_target=48.0, boiler_burn_status_code=0, ch_start_count=171,
     )
     assert st_rel.deficit_relaxed is True
@@ -266,9 +267,9 @@ def test_guard_hardware_ch_start_count_and_persistent_deficit_relaxation():
     assert "放宽节流" in st_rel.reason
 
     # Still must protect S.08 anti-cycling lockout even when deficit_relaxed is True!
-    guard._last_burn_ended_at = t0 + timedelta(minutes=45)
+    guard._last_burn_ended_at = t0 + timedelta(minutes=30)
     st_s08, send_s08, _ = guard.evaluate(
-        t0 + timedelta(minutes=47), 20.0, 20.5, False, 35.0, bd492, cmd492, params,
+        t0 + timedelta(minutes=32), 20.0, 20.5, False, 35.0, bd492, cmd492, params,
         current_gateway_target=48.0, boiler_burn_status_code=8, boiler_in_s08=True, ch_start_count=171,
     )
     assert send_s08 is False
@@ -1282,11 +1283,25 @@ def test_v402_sensor_lag_guard_releases_thermal_equilibrium_stall_and_departure_
             dt_seconds=30.0,
         )
     guard.mark_command_sent(t0, 65.5)
+    guard.evaluate(
+        now=t0 + timedelta(minutes=6),
+        weighted_temp=19.94,
+        target_temp=20.2,
+        boiler_burning=False,
+        flow_temp=45.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=65.5,
+        sensor_lag_minutes=6.0,
+        dt_seconds=30.0,
+    )
 
-    # 1) At 20 min lag with 0.26°C deficit (19.94 vs 20.2), BLE lag guard temporarily pauses upward bump
-    t20 = t0 + timedelta(minutes=20)
-    st_hold, send_hold, _ = guard.evaluate(
-        now=t20,
+    # 1) At 21 min lag with 0.26°C deficit (19.94 vs 20.2, >0.15°C), v4.1.3 releases freeze immediately
+    #    so sustained deficit never stalls PID integral or upward flow bumps (past 15m quiet window).
+    t21 = t0 + timedelta(minutes=21)
+    st_deficit, send_deficit, _ = guard.evaluate(
+        now=t21,
         weighted_temp=19.94,
         target_temp=20.2,
         boiler_burning=False,
@@ -1295,18 +1310,35 @@ def test_v402_sensor_lag_guard_releases_thermal_equilibrium_stall_and_departure_
         command_spec=cmd,
         params=params,
         current_gateway_target=65.5,
-        sensor_lag_minutes=20.0,
+        sensor_lag_minutes=21.0,
+        dt_seconds=30.0,
+    )
+    assert st_deficit.sensor_lag_guard_active is False
+    assert send_deficit is True
+
+    # Near target (20.08 vs 20.2, deficit 0.12°C <= 0.15°C): BLE lag guard still pauses upward bump
+    st_hold, send_hold, _ = guard.evaluate(
+        now=t21,
+        weighted_temp=20.08,
+        target_temp=20.2,
+        boiler_burning=False,
+        flow_temp=40.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=65.5,
+        sensor_lag_minutes=21.0,
         dt_seconds=30.0,
     )
     assert st_hold.sensor_lag_guard_active is True
     assert send_hold is False
 
-    # 2) Another intermittent burn around t+22m..t+27m keeps recent_burn_min >= 5m, yet at t+38m (>35m)
-    #    with unchanged 0.26°C deficit -> thermal equilibrium stall, release freeze & allow upward bump
+    # 2) Another intermittent burn around t+22m..t+27m keeps recent_burn_min >= 5m, yet at t+43m (>35m)
+    #    with unchanged 0.12°C deficit -> thermal equilibrium stall, release freeze & allow upward bump
     for step in range(10):
         guard.evaluate(
             now=t0 + timedelta(minutes=22, seconds=30 * step),
-            weighted_temp=19.94,
+            weighted_temp=20.08,
             target_temp=20.2,
             boiler_burning=True,
             flow_temp=65.0,
@@ -1317,7 +1349,7 @@ def test_v402_sensor_lag_guard_releases_thermal_equilibrium_stall_and_departure_
         )
     guard.evaluate(
         now=t0 + timedelta(minutes=27),
-        weighted_temp=19.94,
+        weighted_temp=20.08,
         target_temp=20.2,
         boiler_burning=False,
         flow_temp=45.0,
@@ -1336,14 +1368,14 @@ def test_v402_sensor_lag_guard_releases_thermal_equilibrium_stall_and_departure_
             schedule_phase="steady",
             sensor_lag_minutes=43.0,
             recent_burn_min=guard.get_recent_burn_minutes(t43),
-            weighted_temp=19.94,
+            weighted_temp=20.08,
             target_temp=20.2,
         )
         is False
     )
     st_rel, send_rel, _ = guard.evaluate(
         now=t43,
-        weighted_temp=19.94,
+        weighted_temp=20.08,
         target_temp=20.2,
         boiler_burning=False,
         flow_temp=40.0,
@@ -2015,6 +2047,279 @@ def test_v412_eco_straddling_deadband_predictive_wake_and_lag_wake_fix() -> None
     assert st.mean(means) >= 19.40
     assert min(mins) >= 19.10
     assert st.mean(ign_rates) <= 3.5
+
+
+def test_v413_daytime_deadband_bleed_preheat_lag_and_persistent_deficit(tmp_path) -> None:
+    """Validate v4.1.3 fixes against daytime 0-standby short-cycle trap."""
+    from app.guard import is_sensor_lag_guard_active
+    from app.models import BoilerStatus, EntityBinding
+
+    # 1) Controller: negative integral unwinds toward 0 during saturated_high;
+    #    positive integral does not bleed at 20.18/20.30 (error=+0.12), only at <= 0.0
+    ctrl = DualLoopController()
+    entities = EntityBinding(climate_entity="climate.vaillant", driver_mode="flow_temp")
+    climate_attrs = {"min_temp": 30.0, "max_temp": 75.0, "target_temp_step": 0.5}
+    params = ControllerParams(
+        kp=3.2,
+        ki=0.85,
+        kd=2.92,
+        curve_slope=1.10,
+        curve_intercept=40.5,
+        forecast_weight=0.15,
+        min_flow_temp=44.0,
+        standby_flow_temp=30.0,
+        max_flow_temp=70.0,
+        hysteresis_c=0.20,
+        deficit_relax_c=0.20,
+        deficit_relax_minutes=30,
+    )
+    boiler = BoilerStatus(burning=False, flow_temp=40.0)
+    ctrl._integral = -1.0
+    bd_sat, _ = ctrl.compute(
+        weighted_temp=18.8,
+        target_temp=20.3,
+        indoor_slope_c_per_h=0.0,
+        outdoor_temp=-1.0,
+        forecast_temp_2h=-1.0,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        dt_seconds=300.0,
+    )
+    assert bd_sat.desired_flow_temp == 70.0
+    assert -1.0 < ctrl._integral <= 0.0
+    # Keep unwinding but never cross above 0.0 while saturated_high
+    for _ in range(20):
+        ctrl.compute(
+            weighted_temp=18.8,
+            target_temp=20.3,
+            indoor_slope_c_per_h=0.0,
+            outdoor_temp=-1.0,
+            forecast_temp_2h=-1.0,
+            params=params,
+            entities=entities,
+            boiler=boiler,
+            climate_attrs=climate_attrs,
+            dt_seconds=300.0,
+        )
+    assert ctrl._integral == 0.0
+
+    ctrl._integral = 1.5
+    ctrl.compute(
+        weighted_temp=20.18,
+        target_temp=20.30,
+        indoor_slope_c_per_h=0.20,
+        outdoor_temp=7.0,
+        forecast_temp_2h=7.0,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        dt_seconds=300.0,
+    )
+    assert ctrl._integral > 1.5  # still warming below target -> no premature bleed
+
+    i_before = ctrl._integral
+    ctrl.compute(
+        weighted_temp=20.30,
+        target_temp=20.30,
+        indoor_slope_c_per_h=0.20,
+        outdoor_temp=7.0,
+        forecast_temp_2h=7.0,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        dt_seconds=300.0,
+    )
+    assert ctrl._integral < i_before  # bleeds once target reached
+
+    # 2) Daytime deadband capped at +0.12 / -0.12 even when params.hysteresis_c=0.20
+    t0 = datetime(2026, 12, 21, 5, 0, tzinfo=timezone.utc)
+    bd = ControllerBreakdown(
+        active_driver_mode="flow_temp",
+        desired_flow_temp=66.0,
+        recommended_command_value=66.0,
+        recommended_service="climate.set_temperature",
+        recommended_entity="climate.vaillant",
+    )
+    cmd = {
+        "domain": "climate",
+        "service": "set_temperature",
+        "entity_id": "climate.vaillant",
+        "payload": {"entity_id": "climate.vaillant", "temperature": 66.0},
+        "value": 66.0,
+    }
+    gd = AntiShortCycleGuard()
+    gd.mark_command_sent(t0 - timedelta(minutes=10), 66.0)
+    st_hold, send_hold, cmd_hold = gd.evaluate(
+        now=t0,
+        weighted_temp=20.42,
+        target_temp=20.30,
+        boiler_burning=False,
+        flow_temp=40.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=66.0,
+    )
+    assert st_hold.state == "deadband_hold"
+    assert send_hold is True and cmd_hold["value"] == 30.0
+    gd.mark_command_sent(t0, 30.0)
+
+    st_stay, _, _ = gd.evaluate(
+        now=t0 + timedelta(minutes=5),
+        weighted_temp=20.19,
+        target_temp=20.30,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=30.0,
+    )
+    assert st_stay.state == "deadband_hold"
+
+    st_wake, send_wake, cmd_wake = gd.evaluate(
+        now=t0 + timedelta(minutes=10),
+        weighted_temp=20.18,
+        target_temp=20.30,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=30.0,
+    )
+    assert st_wake.state == "idle"
+    assert send_wake is True and cmd_wake["value"] == 66.0
+
+    # 3) Preheat exempts lag guard and releases stale deadband_hold below target+0.05
+    assert (
+        is_sensor_lag_guard_active(
+            arrival_boost_active=False,
+            schedule_phase="preheat",
+            sensor_lag_minutes=18.0,
+            recent_burn_min=8.0,
+            weighted_temp=19.89,
+            target_temp=19.80,
+        )
+        is False
+    )
+    gp = AntiShortCycleGuard()
+    gp._in_deadband_hold = True
+    gp.mark_command_sent(t0 - timedelta(minutes=15), 30.0)
+    st_pre_rel, send_pre_rel, cmd_pre_rel = gp.evaluate(
+        now=t0,
+        weighted_temp=19.84,
+        target_temp=19.80,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        schedule_phase="preheat",
+        current_gateway_target=30.0,
+        sensor_lag_minutes=18.0,
+    )
+    assert st_pre_rel.state == "idle"
+    assert send_pre_rel is True and cmd_pre_rel["value"] == 66.0
+
+    st_pre_hot, _, _ = gp.evaluate(
+        now=t0 + timedelta(minutes=10),
+        weighted_temp=20.42,
+        target_temp=20.30,
+        boiler_burning=False,
+        flow_temp=40.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        schedule_phase="preheat",
+        current_gateway_target=66.0,
+    )
+    assert st_pre_hot.state == "deadband_hold"
+
+    # 4) _deficit_since survives intermittent ch_burning=True cycles
+    gt = AntiShortCycleGuard()
+    gt.mark_command_sent(t0 - timedelta(minutes=10), 65.0)
+    gt.evaluate(
+        now=t0,
+        weighted_temp=19.95,
+        target_temp=20.30,
+        boiler_burning=False,
+        flow_temp=38.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=65.0,
+    )
+    # 10-min burn cycle must NOT clear _deficit_since
+    gt.evaluate(
+        now=t0 + timedelta(minutes=12),
+        weighted_temp=19.95,
+        target_temp=20.30,
+        boiler_burning=True,
+        flow_temp=66.0,
+        breakdown=bd,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=65.0,
+    )
+    bd_66 = bd.model_copy(update={"desired_flow_temp": 66.0, "recommended_command_value": 66.0})
+    st_def, send_def, _ = gt.evaluate(
+        now=t0 + timedelta(minutes=31),
+        weighted_temp=19.95,
+        target_temp=20.30,
+        boiler_burning=False,
+        flow_temp=40.0,
+        breakdown=bd_66,
+        command_spec=cmd,
+        params=params,
+        current_gateway_target=65.0,
+        boiler_burn_status_code=0,
+    )
+    assert st_def.deficit_relaxed is True
+    assert st_def.deficit_duration_min >= 30
+    assert send_def is True
+
+    # 5) Learner allows curve_intercept up to 42.5 and apply_param_dict restores ki & max_flow_temp
+    db = Database(db_path=tmp_path / "learn_v413.db")
+    base_t = datetime.now(timezone.utc) - timedelta(hours=10)
+    for i in range(60):
+        db.insert_telemetry(
+            ts=(base_t + timedelta(minutes=5 * i)).isoformat(),
+            outdoor_temp=5.0,
+            forecast_temp_2h=5.0,
+            weighted_temp=19.5,
+            target_temp=20.3,
+            indoor_slope_c_per_h=0.0,
+            flow_temp=62.0,
+            return_temp=57.0,
+            boiler_burning=(i % 4 == 0),
+            active_driver_mode="flow_temp",
+            recommended_output=62.0,
+            applied_output=62.0,
+            control_mode="active",
+            room_temps={"living": 19.5},
+            guard_reason="双闭环预测稳态运行中",
+            data_quality="clean",
+            commute_state="normal",
+        )
+    learner = SelfLearningEngine(db)
+    snap, _ = learner.run_review(
+        ControllerParams(curve_intercept=41.8, ki=0.85, max_flow_temp=70.0),
+        hours=24,
+        apply_changes=False,
+    )
+    assert snap.new_params["curve_intercept"] == 42.5
+    restored = learner.apply_param_dict(
+        ControllerParams(ki=0.45, max_flow_temp=62.0),
+        {"ki": 0.85, "max_flow_temp": 70.0, "curve_intercept": 40.5},
+    )
+    assert restored.ki == 0.85
+    assert restored.max_flow_temp == 70.0
+    assert restored.curve_intercept == 40.5
 
 
 

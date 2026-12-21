@@ -387,10 +387,26 @@ def test_controller_anti_windup_and_equilibrium_hold():
     assert ctrl._integral == 0.0
     assert bd_warm.p_term > 5.0  # boost_term active
 
-    # 2) Near target (20.47 vs 20.50) and still warming (+0.25°C/h): excess integral bleeds down smoothly
+    # 2) Still below target (20.40 vs 20.50, error=+0.10): must NOT prematurely bleed positive integral
+    ctrl._integral = 4.0
+    ctrl.compute(
+        weighted_temp=20.40,
+        target_temp=20.5,
+        indoor_slope_c_per_h=0.25,
+        outdoor_temp=18.5,
+        forecast_temp_2h=18.5,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=climate_attrs,
+        dt_seconds=300.0,
+    )
+    assert ctrl._integral >= 4.0
+
+    # At target (20.50 vs 20.50, error=0.0) and still warming (+0.25°C/h): excess integral bleeds down smoothly
     ctrl._integral = 4.0
     bd_before, _ = ctrl.compute(
-        weighted_temp=20.47,
+        weighted_temp=20.50,
         target_temp=20.5,
         indoor_slope_c_per_h=0.25,
         outdoor_temp=18.5,
@@ -405,7 +421,7 @@ def test_controller_anti_windup_and_equilibrium_hold():
     assert after_first_bleed < 4.0
     for _ in range(5):
         bd_bleed, _ = ctrl.compute(
-            weighted_temp=20.47,
+            weighted_temp=20.50,
             target_temp=20.5,
             indoor_slope_c_per_h=0.25,
             outdoor_temp=18.5,
@@ -422,7 +438,7 @@ def test_controller_anti_windup_and_equilibrium_hold():
     # 3) Once slope levels off (0.0) or starts dipping (-0.05), integral stops bleeding and holds/nudges up
     held_val = ctrl._integral
     ctrl.compute(
-        weighted_temp=20.47,
+        weighted_temp=20.50,
         target_temp=20.5,
         indoor_slope_c_per_h=0.0,
         outdoor_temp=18.5,
