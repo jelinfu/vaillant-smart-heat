@@ -22,7 +22,7 @@ interface BetaBoosterSectionProps {
 export const DEFAULT_BETA_BOOSTER: BetaBoosterConfig = {
   enabled: false,
   pulse_burst_enabled: true,
-  pulse_deficit_c: 0.2,
+  pulse_deficit_c: 0.35,
   pulse_flow_boost_c: 3.5,
   suppress_early_lag_hold_when_fan_on: true,
   fan_enabled: true,
@@ -37,6 +37,17 @@ export const DEFAULT_BETA_BOOSTER: BetaBoosterConfig = {
   quiet_hours_enabled: true,
   quiet_start: '22:00',
   quiet_end: '07:00',
+  daytime_soft_maintain_enabled: true,
+  daytime_overshoot_cut_c: 0.3,
+  daytime_maintain_flow_drop_c: 10.0,
+  daytime_maintain_min_flow_c: 48.0,
+  daytime_maintain_max_flow_c: 56.0,
+  fan_assist_flow_offset_c: -4.0,
+  ramp_down_fan_flow_offset_c: -5.0,
+  allow_occupied_high_speed: true,
+  high_speed_deficit_c: 0.4,
+  gear_downshift_dwell_sec: 240,
+  gear_change_cooldown_sec: 180,
 };
 
 const STATE_LABEL: Record<string, string> = {
@@ -127,13 +138,22 @@ export const BetaBoosterSection: React.FC<BetaBoosterSectionProps> = ({
       onToast('err', '停机水温必须小于启动水温（例如停机 40.0°C < 启动 46.0°C）');
       return;
     }
-    await onSave(form, form.enabled ? 'Beta 脉冲速热与风扇联动配置已保存并启用' : 'Beta 配置已保存（当前保持关闭）');
+    const minM = form.daytime_maintain_min_flow_c ?? 48;
+    const maxM = form.daytime_maintain_max_flow_c ?? 56;
+    if (minM >= maxM) {
+      onToast('err', '白天保温水温下限必须小于上限（例如 48.0°C < 56.0°C）');
+      return;
+    }
+    await onSave(
+      form,
+      form.enabled ? '暖气片风冷增效与智能保温配置已保存并生效' : '配置已保存（当前保持关闭）'
+    );
   };
 
   const handleRollback = async () => {
     const next = { ...form, enabled: false };
     setForm(next);
-    await onSave(next, '已一键回滚至纯 v4.1.3 逻辑，并尝试立即停止暖气片风扇');
+    await onSave(next, '已一键停用并回退至纯 v4.1.3 逻辑，同时尝试立即停止暖气片风扇');
   };
 
   const handleTest = async (action: 'start' | 'stop') => {
@@ -215,10 +235,10 @@ export const BetaBoosterSection: React.FC<BetaBoosterSectionProps> = ({
         <div>
           <h3 className="flex items-center gap-2 text-sm font-semibold text-[#FFF9F0]">
             <Fan className="h-4 w-4 text-[#FFD5A0]" />
-            脉冲速热与暖气片风冷增效（Beta v4.2）
+            暖气片风冷增效与智能保温（v4.2）
           </h3>
           <p className="mt-0.5 text-xs text-[#E6D2BA]/70">
-            热时脉冲深烧 + 主动吹风快送热，熄火停泵 / DHW 切阀 / 静音时段毫秒级断风锁余温；默认关闭，可随时秒级回滚
+            白天二段式温和保温防锯齿 + 分阶段风冷曲线 + 睡前降坡轻风协同 + 三档防抽风阶梯；DHW / 冷机 / 静音毫秒级急停
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -228,7 +248,7 @@ export const BetaBoosterSection: React.FC<BetaBoosterSectionProps> = ({
             onClick={handleRollback}
             className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300/35 bg-rose-500/12 px-3 py-2 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
           >
-            <RotateCcw className="h-3.5 w-3.5" /> 一键回滚至 v4.1.3
+            <RotateCcw className="h-3.5 w-3.5" /> 一键停用回退至 v4.1.3 逻辑
           </button>
           <button
             type="button"
@@ -236,7 +256,7 @@ export const BetaBoosterSection: React.FC<BetaBoosterSectionProps> = ({
             onClick={handleSave}
             className="inline-flex items-center gap-1.5 rounded-xl glass-button-primary px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
           >
-            <Save className="h-3.5 w-3.5" /> 保存 Beta 配置
+            <Save className="h-3.5 w-3.5" /> 保存增效配置
           </button>
         </div>
       </div>
@@ -260,9 +280,15 @@ export const BetaBoosterSection: React.FC<BetaBoosterSectionProps> = ({
           </div>
         </div>
         <div>
-          <div className="text-[11px] text-[#E6D2BA]/65">脉冲水温增益</div>
+          <div className="text-[11px] text-[#E6D2BA]/65">水温偏置 / 温和保温</div>
           <div className="mt-0.5 font-semibold tabular-nums text-[#A8E8CA]">
-            {live?.pulse_boost_active ? `+${live.pulse_boost_c.toFixed(1)}°C 生效中` : '待命'}
+            {live?.soft_maintain_active && live.soft_maintain_flow_temp != null
+              ? `温和保温 ${live.soft_maintain_flow_temp.toFixed(1)}°C`
+              : live?.flow_offset_c
+              ? `${live.flow_offset_c > 0 ? '+' : ''}${live.flow_offset_c.toFixed(1)}°C`
+              : live?.pulse_boost_active
+              ? `+${live.pulse_boost_c.toFixed(1)}°C 脉冲`
+              : '待命'}
           </div>
         </div>
         <div>
@@ -282,7 +308,7 @@ export const BetaBoosterSection: React.FC<BetaBoosterSectionProps> = ({
       <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl glass-well px-3.5 py-2.5">
           <div>
-            <div className="text-xs font-medium text-[#FFF9F0]">启用 Beta 协同引擎总开关</div>
+            <div className="text-xs font-medium text-[#FFF9F0]">启用风冷增效与智能保温总开关</div>
             <div className="text-[11px] text-[#E6D2BA]/65">关闭时与 v4.1.3 行为完全一致，并自动停风</div>
           </div>
           <input
@@ -455,6 +481,172 @@ export const BetaBoosterSection: React.FC<BetaBoosterSectionProps> = ({
             onChange={(e) => setForm({ ...form, pulse_deficit_c: Number(e.target.value) || 0.2 })}
             className="mt-1 w-full rounded-xl glass-input px-2.5 py-1.5 text-xs tabular-nums"
           />
+        </div>
+      </div>
+
+      {/* Daytime 2-stage soft maintain & fan curve offsets */}
+      <div className="mt-3 rounded-2xl glass-well p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-medium text-[#FFF9F0]">白天二段式温和保温与风冷专属曲线</div>
+          <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[#FFD5A0]">
+            <span>启用白天达标温和保温（过冲才切 30°C）</span>
+            <input
+              type="checkbox"
+              checked={form.daytime_soft_maintain_enabled ?? true}
+              onChange={(e) =>
+                setForm({ ...form, daytime_soft_maintain_enabled: e.target.checked })
+              }
+              className="h-3.5 w-3.5 accent-amber-400"
+            />
+          </label>
+        </div>
+        <div className="mt-2.5 grid grid-cols-2 gap-2.5 lg:grid-cols-6">
+          <div>
+            <label className="block text-[11px] text-[#E6D2BA]/65">过冲兜底 (+°C)</label>
+            <input
+              type="number"
+              min={0.15}
+              max={0.8}
+              step={0.05}
+              value={form.daytime_overshoot_cut_c ?? 0.3}
+              onChange={(e) =>
+                setForm({ ...form, daytime_overshoot_cut_c: Number(e.target.value) || 0.3 })
+              }
+              className="mt-1 w-full rounded-xl glass-input px-2 py-1.5 text-xs tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-[#E6D2BA]/65">保温下探 (°C)</label>
+            <input
+              type="number"
+              min={4}
+              max={20}
+              step={0.5}
+              value={form.daytime_maintain_flow_drop_c ?? 10}
+              onChange={(e) =>
+                setForm({ ...form, daytime_maintain_flow_drop_c: Number(e.target.value) || 10 })
+              }
+              className="mt-1 w-full rounded-xl glass-input px-2 py-1.5 text-xs tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-[#E6D2BA]/65">保温下限 (°C)</label>
+            <input
+              type="number"
+              min={40}
+              max={58}
+              step={0.5}
+              value={form.daytime_maintain_min_flow_c ?? 48}
+              onChange={(e) =>
+                setForm({ ...form, daytime_maintain_min_flow_c: Number(e.target.value) || 48 })
+              }
+              className="mt-1 w-full rounded-xl glass-input px-2 py-1.5 text-xs tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-[#E6D2BA]/65">保温上限 (°C)</label>
+            <input
+              type="number"
+              min={46}
+              max={64}
+              step={0.5}
+              value={form.daytime_maintain_max_flow_c ?? 56}
+              onChange={(e) =>
+                setForm({ ...form, daytime_maintain_max_flow_c: Number(e.target.value) || 56 })
+              }
+              className="mt-1 w-full rounded-xl glass-input px-2 py-1.5 text-xs tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-[#E6D2BA]/65">稳态风冷偏置 (°C)</label>
+            <input
+              type="number"
+              min={-10}
+              max={0}
+              step={0.5}
+              value={form.fan_assist_flow_offset_c ?? -4}
+              onChange={(e) =>
+                setForm({ ...form, fan_assist_flow_offset_c: Number(e.target.value) })
+              }
+              className="mt-1 w-full rounded-xl glass-input px-2 py-1.5 text-xs tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-[#E6D2BA]/65">降坡风冷偏置 (°C)</label>
+            <input
+              type="number"
+              min={-12}
+              max={0}
+              step={0.5}
+              value={form.ramp_down_fan_flow_offset_c ?? -5}
+              onChange={(e) =>
+                setForm({ ...form, ramp_down_fan_flow_offset_c: Number(e.target.value) })
+              }
+              className="mt-1 w-full rounded-xl glass-input px-2 py-1.5 text-xs tabular-nums"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* 3-gear staging & anti-flap protection */}
+      <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+        <div className="rounded-2xl glass-well p-3">
+          <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-[#F5E8D8]">
+            <span>允许有人时按大温差自动上 3 档速热</span>
+            <input
+              type="checkbox"
+              checked={form.allow_occupied_high_speed ?? true}
+              onChange={(e) =>
+                setForm({ ...form, allow_occupied_high_speed: e.target.checked })
+              }
+              className="h-4 w-4 accent-amber-400"
+            />
+          </label>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-[#E6D2BA]/65">触发 3 档欠温门槛 (°C)</span>
+            <input
+              type="number"
+              min={0.25}
+              max={1.2}
+              step={0.05}
+              value={form.high_speed_deficit_c ?? 0.4}
+              onChange={(e) =>
+                setForm({ ...form, high_speed_deficit_c: Number(e.target.value) || 0.4 })
+              }
+              className="w-20 rounded-xl glass-input px-2 py-1 text-right text-xs tabular-nums"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 rounded-2xl glass-well p-3">
+          <div>
+            <label className="block text-[11px] text-[#E6D2BA]/65">降档驻留防抽风 (秒)</label>
+            <input
+              type="number"
+              min={0}
+              max={900}
+              step={30}
+              value={form.gear_downshift_dwell_sec ?? 240}
+              onChange={(e) =>
+                setForm({ ...form, gear_downshift_dwell_sec: Number(e.target.value) })
+              }
+              className="mt-1 w-full rounded-xl glass-input px-2 py-1.5 text-xs tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-[#E6D2BA]/65">切档冷却间隔 (秒)</label>
+            <input
+              type="number"
+              min={45}
+              max={600}
+              step={15}
+              value={form.gear_change_cooldown_sec ?? 180}
+              onChange={(e) =>
+                setForm({ ...form, gear_change_cooldown_sec: Number(e.target.value) || 180 })
+              }
+              className="mt-1 w-full rounded-xl glass-input px-2 py-1.5 text-xs tabular-nums"
+            />
+          </div>
         </div>
       </div>
 

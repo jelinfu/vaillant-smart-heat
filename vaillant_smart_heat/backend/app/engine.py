@@ -15,6 +15,7 @@ from .database import BEIJING_TZ, Database
 from .discovery import _miot_device_key, scan_entities
 from .fusion import (
     SensorFusion,
+    is_approaching_preheat,
     is_night_schedule_block,
     resolve_coast_floor_temp,
     resolve_next_bedtime_coast_start,
@@ -155,7 +156,9 @@ class HeatingEngine:
 
         self._step_lock = asyncio.Lock()
         self._task: Optional[asyncio.Task] = None
+        self._debounce_handle: Optional[asyncio.TimerHandle] = None
         self._debounce_step_task: Optional[asyncio.Task] = None
+        self._step_rerun_requested: bool = False
         self._fan_test_task: Optional[asyncio.Task] = None
         self._stop_event = asyncio.Event()
         self._ws_subscribers: List[Callable[[Dict[str, Any]], Coroutine[Any, Any, None]]] = []
@@ -195,6 +198,9 @@ class HeatingEngine:
 
     async def stop(self) -> None:
         self._stop_event.set()
+        if self._debounce_handle is not None:
+            self._debounce_handle.cancel()
+            self._debounce_handle = None
         if self._debounce_step_task and not self._debounce_step_task.done():
             self._debounce_step_task.cancel()
             try:
@@ -248,40 +254,64 @@ class HeatingEngine:
             occ_set.add(wcal.presence_sensor_entity.strip())
         if wcal.illuminance_sensor_entity:
             occ_set.add(wcal.illuminance_sensor_entity.strip())
-        beta_fan_eid = (
-            (self.config.beta_booster.fan_entity or "").strip()
-            if self.config.beta_booster.enabled
-            else ""
-        )
         flow_sensor_eid = (self.config.entities.flow_temp_sensor or "").strip()
+        # Do NOT watch beta_fan_eid here to avoid self-echo triggers while calling fan.turn_on/off.
         watched = (
             "domestic_hot_water_burning" in eid_low
             or eid_low.startswith("water_heater.")
             or "cloud_connection" in eid_low
             or entity_id == self.config.entities.climate_entity
             or (bool(flow_sensor_eid) and entity_id == flow_sensor_eid)
-            or (bool(beta_fan_eid) and entity_id == beta_fan_eid)
             or entity_id in occ_set
         )
         if not watched:
+            return
+        self._schedule_debounced_step(1.5)
+
+    def _schedule_debounced_step(self, delay_sec: float = 1.5) -> None:
+        """Non-cancelling single-flight debounce: never abort an in-flight step_once()/call_service()."""
+        if self._stop_event.is_set():
             return
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        if self._debounce_step_task and not self._debounce_step_task.done():
-            self._debounce_step_task.cancel()
+        if self._step_lock.locked() or (
+            self._debounce_step_task is not None and not self._debounce_step_task.done()
+        ):
+            self._step_rerun_requested = True
+            return
+        if self._debounce_handle is not None:
+            self._debounce_handle.cancel()
+        self._debounce_handle = loop.call_later(delay_sec, self._launch_debounced_step)
+
+    def _launch_debounced_step(self) -> None:
+        self._debounce_handle = None
+        if self._stop_event.is_set():
+            return
+        if self._step_lock.locked() or (
+            self._debounce_step_task is not None and not self._debounce_step_task.done()
+        ):
+            self._step_rerun_requested = True
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
         self._debounce_step_task = loop.create_task(self._debounced_step())
 
     async def _debounced_step(self) -> None:
         try:
-            await asyncio.sleep(1.5)
             if not self._stop_event.is_set():
                 await self.step_once(force_telemetry=False)
         except asyncio.CancelledError:
             pass
         except Exception as exc:
             logger.debug("Debounced WS step failed: %s", exc)
+        finally:
+            if self._step_rerun_requested and not self._stop_event.is_set():
+                self._step_rerun_requested = False
+                self._schedule_debounced_step(1.5)
 
     def _restore_runtime_state_if_valid(self, now_utc: datetime) -> None:
         window_min = int(self.config.params.state_restore_window_minutes)
@@ -801,6 +831,15 @@ class HeatingEngine:
                 self.config.schedules,
                 self.config.override,
             )
+            approaching_preheat = is_approaching_preheat(
+                now_local,
+                self.config.schedules,
+                self.config.override,
+                current_temp=prev_weighted,
+                outdoor_temp=outdoor_temp,
+                params=self.config.params,
+                lead_minutes=20,
+            )
             bedtime_coast_local = resolve_next_bedtime_coast_start(now_local, self.config.schedules)
             bedtime_coast_utc = (
                 bedtime_coast_local.astimezone(timezone.utc) if bedtime_coast_local is not None else None
@@ -1016,6 +1055,13 @@ class HeatingEngine:
             sensor_lag_min = self.fusion.get_weighted_sensor_lag_minutes(now_utc, rooms)
             recent_burn_min = self.guard.get_recent_burn_minutes(now_utc, window_minutes=35)
             beta_cfg = self.config.beta_booster
+            deficit_c = (target_temp - weighted_temp) if weighted_temp is not None else 0.0
+            fan_assisting = bool(
+                beta_cfg.enabled
+                and beta_cfg.fan_enabled
+                and bool((beta_cfg.fan_entity or "").strip())
+                and self.fan_controller.is_actively_assisting
+            )
             pulse_active = bool(
                 beta_cfg.enabled
                 and beta_cfg.pulse_burst_enabled
@@ -1024,16 +1070,34 @@ class HeatingEngine:
                 and not wd_decision.open_loop_failsafe
                 and sched_phase not in ("early_coast", "ramp_down")
                 and not (commute_status.state == "eco_active" and not beta_cfg.allow_in_eco)
+                and not self.guard.in_soft_maintain
                 and weighted_temp is not None
-                and (target_temp - weighted_temp) >= beta_cfg.pulse_deficit_c - 1e-9
+                and (
+                    deficit_c >= beta_cfg.pulse_deficit_c - 1e-9
+                    or sched_phase == "preheat"
+                    or commute_status.arrival_boost_active
+                )
             )
             pulse_boost_c = float(beta_cfg.pulse_flow_boost_c) if pulse_active else 0.0
-            fan_assisting = bool(
-                beta_cfg.enabled
-                and beta_cfg.fan_enabled
-                and bool((beta_cfg.fan_entity or "").strip())
-                and self.fan_controller.is_actively_assisting
-            )
+            if (
+                not beta_cfg.enabled
+                or boiler.dhw_active
+                or wd_decision.open_loop_failsafe
+                or (commute_status.state == "eco_active" and not beta_cfg.allow_in_eco)
+            ):
+                flow_offset_c = 0.0
+            elif sched_phase in ("early_coast", "ramp_down"):
+                flow_offset_c = float(beta_cfg.ramp_down_fan_flow_offset_c) if fan_assisting else 0.0
+            elif pulse_active:
+                flow_offset_c = float(beta_cfg.pulse_flow_boost_c)
+            elif (
+                fan_assisting
+                and not self.guard.in_soft_maintain
+                and 0.0 < deficit_c < beta_cfg.pulse_deficit_c
+            ):
+                flow_offset_c = float(beta_cfg.fan_assist_flow_offset_c)
+            else:
+                flow_offset_c = 0.0
             suppress_lag_hold = bool(
                 beta_cfg.enabled
                 and beta_cfg.suppress_early_lag_hold_when_fan_on
@@ -1050,6 +1114,7 @@ class HeatingEngine:
                     weighted_temp=weighted_temp,
                     target_temp=target_temp,
                     suppress_lag_hold=suppress_lag_hold,
+                    approaching_preheat=approaching_preheat,
                 )
             )
 
@@ -1077,6 +1142,8 @@ class HeatingEngine:
                 failsafe_max_flow_temp=self.config.reliability.failsafe_max_flow_temp,
                 pulse_boost_c=pulse_boost_c,
                 fan_assisting=fan_assisting,
+                flow_offset_c=flow_offset_c,
+                soft_maintain_active=self.guard.in_soft_maintain,
             )
             if commute_status.arrival_boost_active and breakdown.active_driver_mode == "flow_temp":
                 boosted_flow = min(
@@ -1123,6 +1190,14 @@ class HeatingEngine:
                 weighted_from_simulation=all_primary_sim,
                 indoor_slope_c_per_h=slope_c_per_h,
                 suppress_lag_hold=suppress_lag_hold,
+                approaching_preheat=approaching_preheat,
+                daytime_soft_maintain_enabled=bool(
+                    beta_cfg.enabled and beta_cfg.daytime_soft_maintain_enabled
+                ),
+                daytime_overshoot_cut_c=beta_cfg.daytime_overshoot_cut_c,
+                daytime_maintain_flow_drop_c=beta_cfg.daytime_maintain_flow_drop_c,
+                daytime_maintain_min_flow_c=beta_cfg.daytime_maintain_min_flow_c,
+                daytime_maintain_max_flow_c=beta_cfg.daytime_maintain_max_flow_c,
             )
             if boiler.gateway_offline:
                 should_send = False
@@ -1243,17 +1318,27 @@ class HeatingEngine:
                 pulse_boost_c=pulse_boost_c,
                 suppress_lag_hold_active=suppress_lag_hold,
                 control_mode=self.config.ha.control_mode,
+                deficit_c=deficit_c,
+                night_schedule_active=night_sched_active,
+                soft_maintain_active=guard_status.soft_maintain_active,
+                soft_maintain_flow_temp=guard_status.soft_maintain_flow_temp,
+                flow_offset_c=flow_offset_c,
             )
             if fan_cmd and fan_cmd.get("entity_id"):
                 desired_fan_on = fan_cmd["service"] != "turn_off"
                 target_fan_pct = beta_status.target_speed_pct
+                is_gear_change = fan_cmd["service"] == "set_percentage"
                 if self.config.ha.control_mode == "active":
                     try:
                         await self.ha_client.call_service(
                             fan_cmd["domain"], fan_cmd["service"], fan_cmd["payload"]
                         )
                         self.fan_controller.mark_dispatched(
-                            now_utc, desired_fan_on, target_fan_pct, beta_status.reason
+                            now_utc,
+                            desired_fan_on,
+                            target_fan_pct,
+                            beta_status.reason,
+                            is_gear_change=is_gear_change,
                         )
                         beta_status.fan_on = desired_fan_on
                         beta_status.last_command_at = now_utc.isoformat()

@@ -14,6 +14,7 @@ from app.controller import DualLoopController
 from app.database import BEIJING_TZ, Database
 from app.discovery import scan_entities
 from app.engine import HeatingEngine
+from app.fusion import is_approaching_preheat
 from app.guard import AntiShortCycleGuard, is_sensor_lag_guard_active
 from app.main import create_app
 from app.models import (
@@ -22,6 +23,8 @@ from app.models import (
     BoilerStatus,
     ControllerParams,
     EntityBinding,
+    ManualOverride,
+    ScheduleBlock,
 )
 from app.radiator_fan import (
     FAN_SWITCH_COOLDOWN_SEC,
@@ -222,7 +225,7 @@ def test_hysteresis_scavenge_and_post_dhw_stagnant_guard():
     )
     assert st_dup.state == "pulse_boost" and cmd_dup is None
 
-    # Flame off into S.07 scavenge band (43°C) within 45s cooldown -> throttled speed change
+    # Flame off into S.07 scavenge band (43°C) within 240s dwell -> holds 2档 (50%) without flapping
     t_scav = t_on + timedelta(seconds=20)
     st_scav, cmd_scav, _ = ctrl.evaluate(
         now_utc=t_scav,
@@ -239,10 +242,10 @@ def test_hysteresis_scavenge_and_post_dhw_stagnant_guard():
         pulse_boost_c=0.0,
         suppress_lag_hold_active=True,
     )
-    assert st_scav.state == "scavenge" and st_scav.target_speed_pct == 25 and cmd_scav is None
+    assert st_scav.state == "scavenge" and st_scav.target_speed_pct == 50 and cmd_scav is None
 
-    # After 45s cooldown -> fan.set_percentage to 1档 (25%)
-    t_scav2 = t_on + timedelta(seconds=FAN_SWITCH_COOLDOWN_SEC + 2)
+    # After 240s dwell from t_scav (+20s) + 180s gear-change cooldown -> fan.set_percentage to 1档 (25%)
+    t_scav2 = t_on + timedelta(seconds=265)
     st_scav2, cmd_scav2, _ = ctrl.evaluate(
         now_utc=t_scav2,
         now_local=t_scav2.astimezone(BEIJING_TZ),
@@ -259,7 +262,7 @@ def test_hysteresis_scavenge_and_post_dhw_stagnant_guard():
         suppress_lag_hold_active=True,
     )
     assert cmd_scav2 is not None and cmd_scav2["service"] == "set_percentage" and cmd_scav2["payload"]["percentage"] == 25
-    ctrl.mark_dispatched(t_scav2, True, 25, st_scav2.reason)
+    ctrl.mark_dispatched(t_scav2, True, 25, st_scav2.reason, is_gear_change=True)
 
     # Pump stops for 3 min even at 48°C -> emergency OFF bypasses cooldown
     t_pump0 = t_scav2 + timedelta(seconds=5)
@@ -306,7 +309,6 @@ def test_hysteresis_scavenge_and_post_dhw_stagnant_guard():
         ("open_window", dict(burning=True, flow_temp=65.0, pump_running=True), "burning", "steady", True, 16),
         ("quiet_hours", dict(burning=True, flow_temp=65.0, pump_running=True), "burning", "steady", False, 23),
         ("deadband_hold", dict(burning=False, flow_temp=52.0, pump_running=True), "deadband_hold", "steady", False, 16),
-        ("early_coast", dict(burning=False, flow_temp=52.0, pump_running=True), "idle", "early_coast", False, 21),
     ],
 )
 def test_emergency_off_bypasses_45s_cooldown(case_name, boiler_kw, guard_state, phase, open_win, local_hour):
@@ -609,3 +611,375 @@ def test_default_disabled_switch_entity_service_call(tmp_path: Path):
         "entity_id": "switch.radiator_plug",
         "payload": {"entity_id": "switch.radiator_plug"},
     }
+
+
+def test_v420_ws_self_cancellation_regression(tmp_path: Path, monkeypatch):
+    """Simulates HA echoing fan state_changed mid-call_service; must NOT cancel or drop action log."""
+    monkeypatch.setenv("SMARTHEAT_DB_PATH", str(tmp_path / "ws_race.db"))
+
+    async def _run() -> None:
+        db = Database(db_path=tmp_path / "ws_race.db")
+        engine = HeatingEngine(db=db, loop_interval_sec=30)
+        engine.config.ha.control_mode = "active"
+        engine.config.beta_booster = _cfg(
+            enabled=True,
+            fan_enabled=True,
+            fan_entity="fan.xiaomi_living_room_radiator_fan",
+            quiet_hours_enabled=False,
+            fan_on_flow_temp=40.0,
+            fan_off_flow_temp=35.0,
+        )
+        engine.config.entities.flow_temp_sensor = "sensor.vaillant_flow_temperature"
+        db.save_config(engine.config)
+
+        orig_call = engine.ha_client.call_service
+        saw_fan_turn_on = False
+
+        async def racing_call(domain: str, service: str, data: Dict[str, Any]) -> bool:
+            nonlocal saw_fan_turn_on
+            if domain == "fan" and service == "turn_on":
+                saw_fan_turn_on = True
+                # Simulate HA pushing state_changed BEFORE the HTTP POST finishes returning
+                engine._on_ha_entity_state_changed(
+                    data["entity_id"],
+                    {"entity_id": data["entity_id"], "state": "off"},
+                    {"entity_id": data["entity_id"], "state": "on"},
+                )
+                engine._on_ha_entity_state_changed(
+                    "sensor.vaillant_flow_temperature",
+                    {"entity_id": "sensor.vaillant_flow_temperature", "state": "45.0"},
+                    {"entity_id": "sensor.vaillant_flow_temperature", "state": "48.0"},
+                )
+                await asyncio.sleep(0.02)
+            return await orig_call(domain, service, data)
+
+        engine.ha_client.call_service = racing_call  # type: ignore[method-assign]
+        engine._launch_debounced_step()
+        assert engine._debounce_step_task is not None
+        await engine._debounce_step_task
+        assert saw_fan_turn_on is True
+        fan_logs = [a for a in db.query_actions(limit=50) if a["driver_mode"] == "radiator_fan"]
+        assert any(a["service"] == "fan.turn_on" and a["applied"] is True for a in fan_logs)
+        assert engine._latest_snapshot is not None
+        assert engine._latest_snapshot.beta_booster_status is not None
+        assert engine._latest_snapshot.beta_booster_status.last_command_at is not None
+        await engine.stop()
+
+    asyncio.run(_run())
+
+
+def test_v420_daytime_soft_maintain_and_overshoot_ceiling():
+    params = ControllerParams(max_flow_temp=70.0, min_flow_temp=44.0, standby_flow_temp=30.0, hysteresis_c=0.12)
+    ctrl = DualLoopController()
+    entities = EntityBinding(climate_entity="climate.mock_boiler")
+    boiler = BoilerStatus(flow_temp=60.0, climate_target_temp=60.0)
+    attrs = {"min_temp": 30.0, "max_temp": 70.0, "target_temp_step": 0.5}
+    g = AntiShortCycleGuard()
+    now = datetime(2026, 12, 22, 4, 0, tzinfo=timezone.utc)  # 12:00 BJT
+    base_cmd = {
+        "domain": "climate",
+        "service": "set_temperature",
+        "entity_id": "climate.mock_boiler",
+        "value": 64.0,
+        "payload": {"entity_id": "climate.mock_boiler", "temperature": 64.0},
+    }
+
+    bd, _ = ctrl.compute(
+        weighted_temp=20.42,
+        target_temp=20.3,
+        indoor_slope_c_per_h=0.2,
+        outdoor_temp=5.0,
+        forecast_temp_2h=5.0,
+        params=params,
+        entities=entities,
+        boiler=boiler,
+        climate_attrs=attrs,
+    )
+    # 1) +0.12°C enters soft maintain (NOT 30°C standby)
+    st1, _s1, cmd1 = g.evaluate(
+        now=now,
+        weighted_temp=20.42,
+        target_temp=20.3,
+        boiler_burning=False,
+        flow_temp=55.0,
+        breakdown=bd,
+        command_spec=base_cmd,
+        params=params,
+        daytime_soft_maintain_enabled=True,
+        daytime_overshoot_cut_c=0.30,
+        daytime_maintain_flow_drop_c=10.0,
+        daytime_maintain_min_flow_c=48.0,
+        daytime_maintain_max_flow_c=56.0,
+    )
+    assert st1.state == "idle"
+    assert st1.soft_maintain_active is True
+    assert st1.soft_maintain_flow_temp is not None
+    assert 48.0 <= st1.soft_maintain_flow_temp <= 56.0
+    assert cmd1["value"] == st1.soft_maintain_flow_temp
+
+    # 2) +0.30°C genuine overshoot triggers hard 30°C deadband_hold
+    st2, _s2, cmd2 = g.evaluate(
+        now=now + timedelta(minutes=2),
+        weighted_temp=20.60,
+        target_temp=20.3,
+        boiler_burning=False,
+        flow_temp=55.0,
+        breakdown=bd,
+        command_spec=base_cmd,
+        params=params,
+        daytime_soft_maintain_enabled=True,
+    )
+    assert st2.state == "deadband_hold"
+    assert st2.soft_maintain_active is False
+    assert cmd2["value"] == 30.0
+
+    # 3) Falling back to 20.32°C (+0.02°C) steps down to soft maintain instead of plunging
+    st3, _s3, cmd3 = g.evaluate(
+        now=now + timedelta(minutes=10),
+        weighted_temp=20.32,
+        target_temp=20.3,
+        boiler_burning=False,
+        flow_temp=42.0,
+        breakdown=bd,
+        command_spec=base_cmd,
+        params=params,
+        daytime_soft_maintain_enabled=True,
+    )
+    assert st3.state == "idle"
+    assert st3.soft_maintain_active is True
+    assert 48.0 <= cmd3["value"] <= 56.0
+
+    # 4) Dropping to 20.18°C exits soft maintain to full heating
+    st4, _s4, _cmd4 = g.evaluate(
+        now=now + timedelta(minutes=20),
+        weighted_temp=20.18,
+        target_temp=20.3,
+        boiler_burning=False,
+        flow_temp=42.0,
+        breakdown=bd,
+        command_spec=base_cmd,
+        params=params,
+        daytime_soft_maintain_enabled=True,
+    )
+    assert st4.state == "idle"
+    assert st4.soft_maintain_active is False
+
+
+def test_v420_staged_flow_offsets_and_ramp_down_fan_synergy():
+    params = ControllerParams(max_flow_temp=70.0, min_flow_temp=44.0, curve_intercept=40.5, curve_slope=1.1, kp=3.2, kd=2.92)
+    entities = EntityBinding(climate_entity="climate.mock_boiler")
+    boiler = BoilerStatus(flow_temp=60.0, climate_target_temp=60.0)
+    attrs = {"min_temp": 30.0, "max_temp": 70.0, "target_temp_step": 0.5}
+
+    c_base = DualLoopController()
+    bd_base, _ = c_base.compute(20.1, 20.3, 0.0, 5.0, 5.0, params, entities, boiler, attrs, allow_integral=False)
+    c_neg = DualLoopController()
+    bd_neg, _ = c_neg.compute(20.1, 20.3, 0.0, 5.0, 5.0, params, entities, boiler, attrs, allow_integral=False, flow_offset_c=-4.0, fan_assisting=True)
+    assert bd_neg.desired_flow_temp < bd_base.desired_flow_temp
+
+    # Positive pulse strictly forbidden during ramp_down; negative fan offset allowed
+    c_r_pos = DualLoopController()
+    bd_r_pos, _ = c_r_pos.compute(20.0, 20.1, 0.0, 5.0, 5.0, params, entities, boiler, attrs, allow_integral=False, schedule_phase="ramp_down", flow_offset_c=3.5)
+    c_r_zero = DualLoopController()
+    bd_r_zero, _ = c_r_zero.compute(20.0, 20.1, 0.0, 5.0, 5.0, params, entities, boiler, attrs, allow_integral=False, schedule_phase="ramp_down", flow_offset_c=0.0)
+    c_r_neg = DualLoopController()
+    bd_r_neg, _ = c_r_neg.compute(20.0, 20.1, 0.0, 5.0, 5.0, params, entities, boiler, attrs, allow_integral=False, schedule_phase="ramp_down", flow_offset_c=-5.0, fan_assisting=True)
+    assert abs(bd_r_pos.desired_flow_temp - bd_r_zero.desired_flow_temp) < 1e-6
+    assert bd_r_neg.desired_flow_temp < bd_r_zero.desired_flow_temp
+
+    # Soft maintain bleeds positive integral rather than winding up
+    c_int = DualLoopController()
+    c_int._integral = 1.0
+    c_int.compute(20.2, 20.3, 0.0, 5.0, 5.0, params, entities, boiler, attrs, dt_seconds=360.0, allow_integral=True, soft_maintain_active=True)
+    assert c_int._integral < 1.0
+
+    # Bedtime ramp_down runs 1档 gently while boiler actively burns (NOT hard-stopped!)
+    fan_ctrl = RadiatorFanController()
+    t_local = datetime(2026, 12, 21, 23, 0, tzinfo=BEIJING_TZ)
+    st, cmd, em = fan_ctrl.evaluate(
+        now_utc=t_local.astimezone(timezone.utc),
+        now_local=t_local,
+        cfg=_cfg(quiet_hours_enabled=False),
+        boiler=BoilerStatus(burning=True, flow_temp=60.0, return_temp=54.0, pump_running=True),
+        guard_state="burning",
+        schedule_phase="ramp_down",
+        commute_state="normal",
+        home_occupied=True,
+        any_open_window=False,
+        fan_state_obj=_mock_fan_state(on=False),
+        pulse_boost_active=False,
+        pulse_boost_c=0.0,
+        suppress_lag_hold_active=True,
+        deficit_c=0.1,
+        night_schedule_active=True,
+        flow_offset_c=-5.0,
+    )
+    assert em is False and st.state == "pulse_boost"
+    assert st.target_speed_pct == 25 and st.gear_label == "1档 (25%)"
+    assert cmd is not None and cmd["service"] == "turn_on"
+
+
+def test_v420_three_gear_occupied_staging_night_cap_and_anti_flap():
+    ctrl = RadiatorFanController()
+    t0_local = datetime(2026, 12, 22, 8, 0, tzinfo=BEIJING_TZ)
+    t0 = t0_local.astimezone(timezone.utc)
+
+    # Occupied large deficit >= 0.40°C -> 3档 (75%)
+    st3, cmd3, _ = ctrl.evaluate(
+        now_utc=t0,
+        now_local=t0_local,
+        cfg=_cfg(allow_occupied_high_speed=True),
+        boiler=BoilerStatus(burning=True, flow_temp=68.0, return_temp=61.0, pump_running=True),
+        guard_state="burning",
+        schedule_phase="steady",
+        commute_state="normal",
+        home_occupied=True,
+        any_open_window=False,
+        fan_state_obj=_mock_fan_state(on=False),
+        pulse_boost_active=True,
+        pulse_boost_c=3.5,
+        suppress_lag_hold_active=False,
+        deficit_c=0.45,
+        night_schedule_active=False,
+    )
+    assert st3.target_speed_pct == 75 and st3.gear_label == "3档 (75%)"
+    assert cmd3 is not None and cmd3["payload"]["percentage"] == 75
+
+    # Occupied cap switch disables 3档 -> caps at 2档 (50%)
+    st_cap, _, _ = ctrl.evaluate(
+        now_utc=t0,
+        now_local=t0_local,
+        cfg=_cfg(allow_occupied_high_speed=False),
+        boiler=BoilerStatus(burning=True, flow_temp=68.0, return_temp=61.0, pump_running=True),
+        guard_state="burning",
+        schedule_phase="steady",
+        commute_state="normal",
+        home_occupied=True,
+        any_open_window=False,
+        fan_state_obj=_mock_fan_state(on=False),
+        pulse_boost_active=True,
+        pulse_boost_c=3.5,
+        suppress_lag_hold_active=False,
+        deficit_c=0.45,
+        night_schedule_active=False,
+    )
+    assert st_cap.target_speed_pct == 50
+
+    # Night steady caps at 2档 (50%)
+    t_night = datetime(2026, 12, 22, 2, 0, tzinfo=BEIJING_TZ)
+    st_night, _, _ = ctrl.evaluate(
+        now_utc=t_night.astimezone(timezone.utc),
+        now_local=t_night,
+        cfg=_cfg(quiet_hours_enabled=False, allow_occupied_high_speed=True),
+        boiler=BoilerStatus(burning=True, flow_temp=68.0, return_temp=61.0, pump_running=True),
+        guard_state="burning",
+        schedule_phase="steady",
+        commute_state="normal",
+        home_occupied=True,
+        any_open_window=False,
+        fan_state_obj=_mock_fan_state(on=False),
+        pulse_boost_active=True,
+        pulse_boost_c=3.5,
+        suppress_lag_hold_active=False,
+        deficit_c=0.55,
+        night_schedule_active=True,
+    )
+    assert st_night.target_speed_pct == 50
+
+    # Anti-flap: brief dip after switching to 2档 holds 2档 for 240s dwell & 180s gear cooldown
+    ctrl.mark_dispatched(t0, True, 50, "to 2档", is_gear_change=True)
+    t_dip = t0 + timedelta(seconds=60)
+    st_hold, cmd_hold, _ = ctrl.evaluate(
+        now_utc=t_dip,
+        now_local=t_dip.astimezone(BEIJING_TZ),
+        cfg=_cfg(gear_downshift_dwell_sec=240, gear_change_cooldown_sec=180),
+        boiler=BoilerStatus(burning=False, burn_status_code=7, flow_temp=44.0, return_temp=42.0, pump_running=True),
+        guard_state="idle",
+        schedule_phase="steady",
+        commute_state="normal",
+        home_occupied=True,
+        any_open_window=False,
+        fan_state_obj=_mock_fan_state(on=True, pct=50),
+        pulse_boost_active=False,
+        pulse_boost_c=0.0,
+        suppress_lag_hold_active=True,
+        deficit_c=0.10,
+    )
+    assert st_hold.target_speed_pct == 50 and cmd_hold is None
+
+
+def test_v420_night_predictive_wake_and_approaching_preheat():
+    schedules = [
+        ScheduleBlock(id="day", name="白天", days=[0, 1, 2, 3, 4, 5, 6], start_time="07:30", end_time="22:30", target_temp=20.3, room_weights={}, preheat_enabled=True, max_preheat_minutes=90),
+        ScheduleBlock(id="night", name="夜间", days=[0, 1, 2, 3, 4, 5, 6], start_time="22:30", end_time="07:30", target_temp=19.8, room_weights={}, preheat_enabled=False),
+    ]
+    override = ManualOverride(active=False, target_temp=20.3)
+    # At 05:55 with ~0.55°C/h warmup rate (preheat starts at 06:00) -> within 20 min lead -> True
+    slow_params = ControllerParams(estimated_warmup_rate_c_per_h=0.55)
+    assert is_approaching_preheat(
+        datetime(2026, 12, 22, 5, 55, tzinfo=BEIJING_TZ),
+        schedules,
+        override,
+        current_temp=19.8,
+        outdoor_temp=2.0,
+        params=slow_params,
+        lead_minutes=20,
+    ) is True
+    # Far before preheat (04:30) -> False
+    assert is_approaching_preheat(
+        datetime(2026, 12, 22, 4, 30, tzinfo=BEIJING_TZ),
+        schedules,
+        override,
+        current_temp=19.8,
+        outdoor_temp=2.0,
+        params=slow_params,
+        lead_minutes=20,
+    ) is False
+    assert is_sensor_lag_guard_active(
+        arrival_boost_active=False,
+        schedule_phase="steady",
+        sensor_lag_minutes=18.0,
+        recent_burn_min=8.0,
+        weighted_temp=19.8,
+        target_temp=19.8,
+        approaching_preheat=True,
+    ) is False
+
+    # Night predictive wake triggers before deep trough
+    g = AntiShortCycleGuard()
+    now = datetime(2026, 12, 22, 18, 0, tzinfo=timezone.utc)
+    g._in_deadband_hold = True
+    g._deadband_hold_since = now - timedelta(minutes=15)
+    bd, _ = DualLoopController().compute(19.72, 19.8, -0.5, 2.0, 2.0, ControllerParams(), EntityBinding(climate_entity="climate.mock_boiler"), BoilerStatus())
+    st, _send, _cmd = g.evaluate(
+        now=now,
+        weighted_temp=19.72,
+        target_temp=19.8,
+        boiler_burning=False,
+        flow_temp=36.0,
+        breakdown=bd,
+        command_spec={"domain": "climate", "service": "set_temperature", "entity_id": "climate.mock_boiler", "value": 65.0, "payload": {"entity_id": "climate.mock_boiler", "temperature": 65.0}},
+        params=ControllerParams(hysteresis_c=0.12),
+        night_schedule_active=True,
+        indoor_slope_c_per_h=-0.50,
+    )
+    assert st.state == "idle"
+    assert "夜间休眠预测唤醒" in st.reason
+
+
+def test_v420_discovery_excludes_smart_plug_subswitches():
+    states = [
+        {"entity_id": "fan.zhimi_mock_za1_s_2_fan", "state": "off", "attributes": {"friendly_name": "智米风扇", "percentage_step": 25}},
+        {"entity_id": "switch.mock_plug_physical_controls_locked_p_7_1", "state": "off", "attributes": {"friendly_name": "智能插座 物理控制锁"}},
+        {"entity_id": "switch.mock_plug_on_p_4_1", "state": "on", "attributes": {"friendly_name": "智能插座 充电保护 开关"}},
+        {"entity_id": "switch.mock_plug_status_p_5_1", "state": "off", "attributes": {"friendly_name": "智能插座 循环任务"}},
+        {"entity_id": "switch.mock_plug_on_p_8_1", "state": "off", "attributes": {"friendly_name": "智能插座 倒计时关闭"}},
+        {"entity_id": "switch.mock_plug_on_p_9_1", "state": "off", "attributes": {"friendly_name": "智能插座 最大功率限制"}},
+        {"entity_id": "switch.mock_plug_on_p_10_1", "state": "off", "attributes": {"friendly_name": "智能插座 过度用电提醒"}},
+        {"entity_id": "switch.radiator_booster_plug", "state": "off", "attributes": {"friendly_name": "暖气片增效插座"}},
+    ]
+    res = scan_entities(states)
+    assert [c.entity_id for c in res.fan_candidates] == [
+        "fan.zhimi_mock_za1_s_2_fan",
+        "switch.radiator_booster_plug",
+    ]

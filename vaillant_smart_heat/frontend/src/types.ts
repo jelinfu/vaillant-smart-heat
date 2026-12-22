@@ -272,6 +272,17 @@ export interface BetaBoosterConfig {
   quiet_hours_enabled: boolean;
   quiet_start: string;
   quiet_end: string;
+  daytime_soft_maintain_enabled?: boolean;
+  daytime_overshoot_cut_c?: number;
+  daytime_maintain_flow_drop_c?: number;
+  daytime_maintain_min_flow_c?: number;
+  daytime_maintain_max_flow_c?: number;
+  fan_assist_flow_offset_c?: number;
+  ramp_down_fan_flow_offset_c?: number;
+  allow_occupied_high_speed?: boolean;
+  high_speed_deficit_c?: number;
+  gear_downshift_dwell_sec?: number;
+  gear_change_cooldown_sec?: number;
 }
 
 export interface BetaBoosterStatus {
@@ -285,6 +296,9 @@ export interface BetaBoosterStatus {
   pulse_boost_active: boolean;
   pulse_boost_c: number;
   suppress_lag_hold_active: boolean;
+  soft_maintain_active?: boolean;
+  soft_maintain_flow_temp?: number | null;
+  flow_offset_c?: number;
   reason: string;
   last_command_at?: string | null;
   last_action_summary?: string | null;
@@ -334,6 +348,8 @@ export interface GuardStatus {
   post_dhw_recovery_remaining_sec?: number;
   deficit_relaxed?: boolean;
   deficit_duration_min?: number;
+  soft_maintain_active?: boolean;
+  soft_maintain_flow_temp?: number | null;
   trv_choking_alert: boolean;
   trv_alert_message?: string | null;
   reason: string;

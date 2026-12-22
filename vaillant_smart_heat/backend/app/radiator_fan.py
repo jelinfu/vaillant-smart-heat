@@ -134,6 +134,9 @@ class RadiatorFanController:
         self._last_action_summary: Optional[str] = None
         self._last_dispatched_on: Optional[bool] = None
         self._last_dispatched_pct: Optional[int] = None
+        self._last_heating_gear_pct: Optional[int] = None
+        self._downshift_pending_since: Optional[datetime] = None
+        self._last_gear_change_at: Optional[datetime] = None
         self._last_shadow_sig: Optional[Tuple[bool, int]] = None
         self._test_until: Optional[datetime] = None
         self._test_entity: Optional[str] = None
@@ -151,6 +154,9 @@ class RadiatorFanController:
         self._last_command_at = None
         self._last_dispatched_on = None
         self._last_dispatched_pct = None
+        self._last_heating_gear_pct = None
+        self._downshift_pending_since = None
+        self._last_gear_change_at = None
         self._last_shadow_sig = None
         self._test_until = None
         self._test_entity = None
@@ -180,12 +186,21 @@ class RadiatorFanController:
         desired_on: bool,
         target_pct: int,
         summary: str,
+        is_gear_change: bool = False,
     ) -> None:
         self._last_command_at = now_utc
         self._last_command_iso = now_utc.isoformat()
         self._last_action_summary = summary
         self._last_dispatched_on = desired_on
         self._last_dispatched_pct = target_pct if desired_on else 0
+        if desired_on:
+            self._last_heating_gear_pct = target_pct
+            if is_gear_change or self._last_gear_change_at is None:
+                self._last_gear_change_at = now_utc
+        else:
+            self._last_heating_gear_pct = None
+            self._downshift_pending_since = None
+            self._last_gear_change_at = None
 
     def mark_shadow_logged(self, now_utc: datetime, desired_on: bool, target_pct: int, summary: str) -> None:
         self._last_shadow_sig = (desired_on, target_pct if desired_on else 0)
@@ -195,6 +210,8 @@ class RadiatorFanController:
     def _clear_heating_memory(self) -> None:
         self._was_heating_on = False
         self._pump_stopped_at = None
+        self._downshift_pending_since = None
+        self._last_heating_gear_pct = None
 
     def evaluate(
         self,
@@ -213,6 +230,11 @@ class RadiatorFanController:
         pulse_boost_c: float,
         suppress_lag_hold_active: bool,
         control_mode: str = "active",
+        deficit_c: float = 0.0,
+        night_schedule_active: bool = False,
+        soft_maintain_active: bool = False,
+        soft_maintain_flow_temp: Optional[float] = None,
+        flow_offset_c: float = 0.0,
     ) -> Tuple[BetaBoosterStatus, Optional[Dict[str, Any]], bool]:
         """Evaluate desired fan synergy state and optional HA command.
 
@@ -329,11 +351,6 @@ class RadiatorFanController:
             state = "idle_silent"
             emergency_off = True
             reason = "离家节能期已禁用风扇联动，保持停风"
-        elif schedule_phase in ("early_coast", "ramp_down"):
-            self._clear_heating_memory()
-            state = "deep_sleep"
-            emergency_off = True
-            reason = "睡前滑行降温阶段，停风锁温"
         elif flow_temp is None:
             self._clear_heating_memory()
             state = "idle_silent"
@@ -380,24 +397,75 @@ class RadiatorFanController:
                     self._was_heating_on = True
                     state = "pulse_boost"
                     desired_on = True
-                    if commute_state == "preheating_home" or (
+                    if schedule_phase in ("early_coast", "ramp_down"):
+                        requested_pct = cfg.normal_speed_pct
+                        reason = f"睡前降坡轻风协同贴坡（出水 {flow_temp:.1f}°C）"
+                    elif soft_maintain_active:
+                        requested_pct = cfg.normal_speed_pct
+                        mt = f"{soft_maintain_flow_temp:.1f}°C" if soft_maintain_flow_temp is not None else f"{flow_temp:.1f}°C"
+                        reason = f"白天温和保温轻风散温（保温 {mt} / 实时 {flow_temp:.1f}°C）"
+                    elif commute_state == "preheating_home" or (
                         schedule_phase == "preheat" and home_occupied is False
                     ):
                         requested_pct = cfg.preheat_unoccupied_speed_pct
                         reason = f"无人预热强吹速热（出水 {flow_temp:.1f}°C）"
-                    elif pulse_boost_active or commute_state == "arrival_boost" or schedule_phase == "preheat":
+                    elif cfg.allow_occupied_high_speed and not night_schedule_active and (
+                        deficit_c >= cfg.high_speed_deficit_c - 1e-9
+                        or (schedule_phase == "preheat" and deficit_c >= 0.25 - 1e-9)
+                    ):
+                        requested_pct = cfg.preheat_unoccupied_speed_pct
+                        reason = (
+                            f"晨间预热 3档 速热（出水 {flow_temp:.1f}°C）"
+                            if schedule_phase == "preheat"
+                            else f"大温差极速升温吹风（欠温 {deficit_c:.2f}°C / 出水 {flow_temp:.1f}°C）"
+                        )
+                    elif (
+                        pulse_boost_active
+                        or deficit_c >= 0.20 - 1e-9
+                        or commute_state == "arrival_boost"
+                        or schedule_phase == "preheat"
+                    ):
                         requested_pct = cfg.boost_speed_pct
                         reason = f"脉冲速热增效吹风（出水 {flow_temp:.1f}°C）"
                     else:
                         requested_pct = cfg.normal_speed_pct
                         reason = f"采暖稳态轻风散温（出水 {flow_temp:.1f}°C）"
+
+                    if night_schedule_active and schedule_phase == "steady":
+                        requested_pct = min(requested_pct, cfg.boost_speed_pct)
+                    if (
+                        not cfg.allow_occupied_high_speed
+                        and home_occupied is not False
+                        and commute_state != "preheating_home"
+                    ):
+                        requested_pct = min(requested_pct, cfg.boost_speed_pct)
             else:
                 # Hysteresis band: fan_off_flow_temp < flow_temp < fan_on_flow_temp
                 if self._was_heating_on:
-                    state = "scavenge"
-                    desired_on = True
-                    requested_pct = cfg.normal_speed_pct
-                    reason = f"S.07 余热榨取续转（出水 {flow_temp:.1f}°C，>{cfg.fan_off_flow_temp:.1f}°C）"
+                    if self._downshift_pending_since is None:
+                        self._downshift_pending_since = now_utc
+                    dwell_elapsed = (now_utc - self._downshift_pending_since).total_seconds()
+                    if (
+                        not soft_maintain_active
+                        and schedule_phase not in ("early_coast", "ramp_down")
+                        and self._last_heating_gear_pct is not None
+                        and self._last_heating_gear_pct > cfg.normal_speed_pct
+                        and cfg.gear_downshift_dwell_sec > 0
+                        and dwell_elapsed < float(cfg.gear_downshift_dwell_sec)
+                    ):
+                        state = "scavenge"
+                        desired_on = True
+                        requested_pct = self._last_heating_gear_pct
+                        rem_dwell = max(1, int(cfg.gear_downshift_dwell_sec - dwell_elapsed))
+                        reason = (
+                            f"S.07 余热榨取稳档驻留（出水 {flow_temp:.1f}°C，"
+                            f"降档驻留剩 {rem_dwell}s 防抽风）"
+                        )
+                    else:
+                        state = "scavenge"
+                        desired_on = True
+                        requested_pct = cfg.normal_speed_pct
+                        reason = f"S.07 余热榨取续转（出水 {flow_temp:.1f}°C，>{cfg.fan_off_flow_temp:.1f}°C）"
                 else:
                     state = "idle_silent"
                     desired_on = False
@@ -409,11 +477,35 @@ class RadiatorFanController:
         supports_pct = domain == "fan"
         if desired_on:
             snapped_pct, gear_label, step, supports_pct = snap_fan_speed(requested_pct, attrs, domain)
+            # Apply downshift dwell across non-emergency gear drops (e.g. 3->2 or 2->1) to eliminate flapping
+            if (
+                available
+                and actual_on is True
+                and supports_pct
+                and actual_pct is not None
+                and snapped_pct < actual_pct
+                and not soft_maintain_active
+                and schedule_phase not in ("early_coast", "ramp_down")
+                and cfg.gear_downshift_dwell_sec > 0
+            ):
+                if self._downshift_pending_since is None:
+                    self._downshift_pending_since = now_utc
+                dwell_elapsed = (now_utc - self._downshift_pending_since).total_seconds()
+                if dwell_elapsed < float(cfg.gear_downshift_dwell_sec):
+                    held_pct, held_label, step, supports_pct = snap_fan_speed(actual_pct, attrs, domain)
+                    snapped_pct = held_pct
+                    gear_label = held_label
+                    rem_dwell = max(1, int(cfg.gear_downshift_dwell_sec - dwell_elapsed))
+                    reason = f"{reason}（降档驻留剩 {rem_dwell}s）"
+            elif state != "scavenge":
+                self._downshift_pending_since = None
             reason = f"{reason} · {gear_label}"
+        else:
+            self._downshift_pending_since = None
 
         self._active_assist = bool(desired_on and state in ("pulse_boost", "scavenge"))
 
-        # 6) Dedup & cooldown
+        # 6) Dedup & cooldown (separate 180s gear-change cooldown vs 45s switch cooldown vs 0s emergency OFF)
         cmd_out: Optional[Dict[str, Any]] = None
         if not available:
             if control_mode == "active":
@@ -434,16 +526,24 @@ class RadiatorFanController:
 
             if control_mode == "active":
                 if not already_matches:
+                    is_gear_change = bool(desired_on and actual_on is True and supports_pct)
+                    ref_ts = (
+                        (self._last_gear_change_at or self._last_command_at)
+                        if is_gear_change
+                        else self._last_command_at
+                    )
+                    cooldown_limit = (
+                        float(cfg.gear_change_cooldown_sec)
+                        if is_gear_change
+                        else FAN_SWITCH_COOLDOWN_SEC
+                    )
                     in_cooldown = (
                         not emergency_off
-                        and self._last_command_at is not None
-                        and (now_utc - self._last_command_at).total_seconds() < FAN_SWITCH_COOLDOWN_SEC
+                        and ref_ts is not None
+                        and (now_utc - ref_ts).total_seconds() < cooldown_limit
                     )
                     if in_cooldown:
-                        rem_cd = max(
-                            1,
-                            int(FAN_SWITCH_COOLDOWN_SEC - (now_utc - self._last_command_at).total_seconds()),
-                        )
+                        rem_cd = max(1, int(cooldown_limit - (now_utc - ref_ts).total_seconds()))
                         reason = f"{reason}（切档防抖冷却剩 {rem_cd}s）"
                     else:
                         cmd_out = build_fan_service_call(
@@ -467,6 +567,9 @@ class RadiatorFanController:
             pulse_boost_active=pulse_boost_active,
             pulse_boost_c=round(pulse_boost_c, 1) if pulse_boost_active else 0.0,
             suppress_lag_hold_active=suppress_lag_hold_active,
+            soft_maintain_active=soft_maintain_active,
+            soft_maintain_flow_temp=soft_maintain_flow_temp,
+            flow_offset_c=round(flow_offset_c, 1),
             reason=reason,
             last_command_at=self._last_command_iso,
             last_action_summary=self._last_action_summary,

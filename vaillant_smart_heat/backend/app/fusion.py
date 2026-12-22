@@ -304,6 +304,51 @@ def is_night_schedule_block(
     return False
 
 
+def is_approaching_preheat(
+    now_local: datetime,
+    schedules: List[ScheduleBlock],
+    override: ManualOverride,
+    current_temp: Optional[float] = None,
+    outdoor_temp: Optional[float] = None,
+    params: Optional[ControllerParams] = None,
+    lead_minutes: int = 20,
+) -> bool:
+    """Return True when the upcoming warmer block's smart preheat will start within lead_minutes."""
+    if override.active or not schedules:
+        return False
+    now_min = now_local.hour * 60 + now_local.minute
+    weekday = now_local.weekday()
+    matched_block: Optional[ScheduleBlock] = None
+    for blk in schedules:
+        if _block_matches_time(blk, weekday, now_min):
+            matched_block = blk
+            break
+    if matched_block is None:
+        return False
+    next_info = _find_next_distinct_block(now_local, schedules, matched_block)
+    if next_info is None:
+        return False
+    next_blk, mins_to_next = next_info
+    if (
+        not next_blk.preheat_enabled
+        or next_blk.target_temp <= matched_block.target_temp
+        or next_blk.max_preheat_minutes <= 0
+    ):
+        return False
+    block_delta = next_blk.target_temp - matched_block.target_temp
+    room_delta = (next_blk.target_temp - current_temp) if current_temp is not None else 0.0
+    ref_deficit = max(block_delta, room_delta)
+    warmup_rate = params.estimated_warmup_rate_c_per_h if params else 1.2
+    t_out = outdoor_temp if outdoor_temp is not None else 5.0
+    cold_factor = max(0.85, min(1.45, 1.0 + max(0.0, (10.0 - t_out) * 0.025)))
+    eff_rate = max(0.35, warmup_rate / cold_factor)
+    required_min = min(
+        next_blk.max_preheat_minutes,
+        max(15, int(math.ceil((ref_deficit / eff_rate) * 60.0)) + 10),
+    )
+    return mins_to_next <= required_min + max(0, int(lead_minutes))
+
+
 def resolve_next_bedtime_coast_start(
     now_local: datetime,
     schedules: List[ScheduleBlock],

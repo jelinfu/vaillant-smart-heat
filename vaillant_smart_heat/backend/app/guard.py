@@ -33,6 +33,7 @@ def is_sensor_lag_guard_active(
     weighted_temp: Optional[float],
     target_temp: float,
     suppress_lag_hold: bool = False,
+    approaching_preheat: bool = False,
 ) -> bool:
     """Return True when BLE step-reporting lag (12..35 min) should pause upward bumps / positive I / early hold.
 
@@ -42,6 +43,7 @@ def is_sensor_lag_guard_active(
     """
     if (
         suppress_lag_hold
+        or approaching_preheat
         or arrival_boost_active
         or schedule_phase in ("early_coast", "ramp_down", "preheat")
         or sensor_lag_minutes < SENSOR_LAG_MIN_MINUTES
@@ -73,6 +75,8 @@ class AntiShortCycleGuard:
         self._last_command_deadband: Optional[bool] = None
         self._forced_hold_state: Optional[bool] = None  # True=keep heat, False=keep off
         self._in_deadband_hold: bool = False
+        self._in_soft_maintain: bool = False
+        self._last_command_soft_maintain: Optional[bool] = None
         self._last_dhw_active: bool = False
         self._last_dhw_ended_at: Optional[datetime] = None
         self._dhw_active_since: Optional[datetime] = None
@@ -97,6 +101,10 @@ class AntiShortCycleGuard:
     @property
     def in_deadband_hold(self) -> bool:
         return self._in_deadband_hold
+
+    @property
+    def in_soft_maintain(self) -> bool:
+        return self._in_soft_maintain
 
     @staticmethod
     def _set_flow_payload(cmd: Dict[str, Any], value: float) -> None:
@@ -130,6 +138,8 @@ class AntiShortCycleGuard:
             "deficit_since": _dt(self._deficit_since),
             "last_burning_delta_t": self._last_burning_delta_t,
             "deadband_hold_since": _dt(self._deadband_hold_since),
+            "in_soft_maintain": self._in_soft_maintain,
+            "last_command_soft_maintain": self._last_command_soft_maintain,
         }
 
     def restore_state(self, data: Dict[str, Any], now_utc: datetime) -> None:
@@ -150,6 +160,9 @@ class AntiShortCycleGuard:
 
         if "in_deadband_hold" in data:
             self._in_deadband_hold = bool(data["in_deadband_hold"])
+        self._in_soft_maintain = bool(data.get("in_soft_maintain", False)) and not self._in_deadband_hold
+        sm_raw = data.get("last_command_soft_maintain")
+        self._last_command_soft_maintain = bool(sm_raw) if sm_raw is not None else None
         self._deadband_hold_since = _parse_dt(data.get("deadband_hold_since")) if self._in_deadband_hold else None
         if self._in_deadband_hold and self._deadband_hold_since is None:
             self._deadband_hold_since = now_utc
@@ -299,6 +312,12 @@ class AntiShortCycleGuard:
         weighted_from_simulation: bool = False,
         indoor_slope_c_per_h: Optional[float] = None,
         suppress_lag_hold: bool = False,
+        approaching_preheat: bool = False,
+        daytime_soft_maintain_enabled: bool = False,
+        daytime_overshoot_cut_c: float = 0.30,
+        daytime_maintain_flow_drop_c: float = 10.0,
+        daytime_maintain_min_flow_c: float = 48.0,
+        daytime_maintain_max_flow_c: float = 56.0,
     ) -> Tuple[GuardStatus, bool, Dict[str, Any]]:
         """Decide whether to emit a gateway command and report safety/TRV diagnostics."""
         self.update_dhw_state(
@@ -423,6 +442,7 @@ class AntiShortCycleGuard:
             wake_margin = min(DAY_WAKE_MARGIN_CAP_C, params.hysteresis_c)
         was_in_hold = self._in_deadband_hold
         eco_predictive_wake = False
+        night_predictive_wake = False
 
         sensor_lag_guard = is_sensor_lag_guard_active(
             arrival_boost_active=arrival_boost_active,
@@ -432,21 +452,64 @@ class AntiShortCycleGuard:
             weighted_temp=weighted_temp,
             target_temp=target_temp,
             suppress_lag_hold=suppress_lag_hold,
+            approaching_preheat=approaching_preheat,
         )
         est_unreported_rise = min(0.22, recent_burn_min * 0.018) if sensor_lag_guard else 0.0
         lag_triggered_hold = False
+        soft_maintain_scope = bool(
+            daytime_soft_maintain_enabled
+            and not eco_active
+            and not night_schedule_active
+            and schedule_phase == "steady"
+            and not open_loop_failsafe
+            and not arrival_boost_active
+        )
+        overshoot_cut = max(upper_deadband + 0.05, float(daytime_overshoot_cut_c))
 
         if open_loop_failsafe:
             # Force-release 30°C deadband lock when all primary sensors are frozen/blind
             self._in_deadband_hold = False
+            self._in_soft_maintain = False
         elif schedule_phase in ("early_coast", "ramp_down"):
+            self._in_soft_maintain = False
             if not weighted_from_simulation and (
                 t_in >= target_temp + 0.1 or (t_in >= floor_t + 0.15 and t_in >= target_temp - 0.5)
             ):
                 self._in_deadband_hold = True
             elif t_in <= floor_t - 0.1 or t_in <= target_temp - 0.55:
                 self._in_deadband_hold = False
+        elif soft_maintain_scope:
+            if not weighted_from_simulation and t_in >= target_temp + overshoot_cut - 1e-9:
+                # Hard 30°C ceiling only on genuine overshoot (e.g. sunny afternoon)
+                self._in_deadband_hold = True
+                self._in_soft_maintain = False
+            elif self._in_deadband_hold:
+                if t_in <= target_temp - wake_margin + 1e-9:
+                    self._in_deadband_hold = False
+                    self._in_soft_maintain = False
+                elif t_in <= target_temp + 0.02 + 1e-9:
+                    # Step down from hard 30°C standby into warm maintain instead of letting radiators freeze
+                    self._in_deadband_hold = False
+                    self._in_soft_maintain = True
+            else:
+                if not weighted_from_simulation and t_in >= target_temp + upper_deadband - 1e-9:
+                    self._in_soft_maintain = True
+                elif (
+                    sensor_lag_guard
+                    and not self._in_soft_maintain
+                    and not weighted_from_simulation
+                    and not ch_burning
+                    and not (
+                        indoor_slope_c_per_h is not None
+                        and indoor_slope_c_per_h <= -ECO_PREDICT_MIN_SLOPE_C_PER_H
+                    )
+                    and (t_in + est_unreported_rise) >= target_temp + upper_deadband - 1e-9
+                ):
+                    self._in_soft_maintain = True
+                elif t_in <= target_temp - wake_margin + 1e-9:
+                    self._in_soft_maintain = False
         else:
+            self._in_soft_maintain = False
             if (arrival_boost_active and t_in < target_temp - 0.1) or (
                 schedule_phase == "preheat" and t_in < target_temp + 0.05 - 1e-9
             ):
@@ -469,7 +532,7 @@ class AntiShortCycleGuard:
             elif t_in <= target_temp - wake_margin + 1e-9:
                 self._in_deadband_hold = False
             elif (
-                eco_active
+                (eco_active or night_schedule_active)
                 and self._in_deadband_hold
                 and not weighted_from_simulation
                 and not ch_burning
@@ -481,7 +544,10 @@ class AntiShortCycleGuard:
             ):
                 # Predictive wake: radiators need ~15 min to re-warm, so ignite before the trough
                 self._in_deadband_hold = False
-                eco_predictive_wake = True
+                if night_schedule_active:
+                    night_predictive_wake = True
+                else:
+                    eco_predictive_wake = True
             elif self._last_command_at is None and not self._in_deadband_hold and not weighted_from_simulation:
                 if (
                     current_gateway_target is not None
@@ -523,7 +589,14 @@ class AntiShortCycleGuard:
                 f"离家节能预测唤醒：室温 {t_in:.1f}°C 正以 {indoor_slope_c_per_h:.2f}°C/h 下降，"
                 f"预计 {int(ECO_PREDICT_LEAD_MIN)} 分钟内跌破 {target_temp - wake_margin:.2f}°C，提前恢复供热"
             )
+        elif night_predictive_wake:
+            reason = (
+                f"夜间休眠预测唤醒：室温 {t_in:.1f}°C 正以 {indoor_slope_c_per_h:.2f}°C/h 下降，"
+                f"预计 {int(ECO_PREDICT_LEAD_MIN)} 分钟内跌破 {target_temp - wake_margin:.2f}°C，提前恢复供热"
+            )
         final_command = dict(command_spec)
+        soft_maintain_active = bool(want_heat and self._in_soft_maintain)
+        soft_maintain_flow_temp: Optional[float] = None
 
         if not want_heat:
             guard_state = "deadband_hold"
@@ -560,6 +633,18 @@ class AntiShortCycleGuard:
                 reason = f"当前室温 {t_in:.1f}°C 已进入死区上限（目标 {target_temp:.1f}°C），维持低负荷保温"
             else:
                 reason = f"当前室温 {t_in:.1f}°C 已进入死区上限（目标 {target_temp:.1f}°C），维持低负荷保温"
+        elif soft_maintain_active and breakdown.active_driver_mode == "flow_temp":
+            hw_min = boiler_min_flow_temp if boiler_min_flow_temp is not None else 20.0
+            lo = max(hw_min, float(daytime_maintain_min_flow_c))
+            hi = min(params.max_flow_temp, max(lo, float(daytime_maintain_max_flow_c)))
+            raw_maintain = breakdown.feedforward_flow_temp - float(daytime_maintain_flow_drop_c)
+            maintain_val = round(max(lo, min(hi, raw_maintain)) * 2.0) / 2.0
+            soft_maintain_flow_temp = maintain_val
+            self._set_flow_payload(final_command, maintain_val)
+            reason = (
+                f"白天已达标（{t_in:.1f}°C / 目标 {target_temp:.1f}°C），切温和保温水温 {maintain_val:.1f}°C 防锯齿"
+                f"（过冲 +{overshoot_cut:.2f}°C 兜底 30°C）"
+            )
 
         # Command throttle / deduplication
         throttled = False
@@ -605,6 +690,9 @@ class AntiShortCycleGuard:
             mode_switch = (
                 self._last_command_deadband is not None
                 and self._last_command_deadband != self._in_deadband_hold
+            ) or (
+                self._last_command_soft_maintain is not None
+                and self._last_command_soft_maintain != self._in_soft_maintain
             )
             post_burn_lock_sec = max(900, params.command_min_interval_sec * 3)
             since_burn_end = (
@@ -757,6 +845,8 @@ class AntiShortCycleGuard:
             deficit_duration_min=deficit_duration_min,
             sensor_lag_guard_active=sensor_lag_guard,
             sensor_lag_minutes=max(0, int(round(sensor_lag_minutes))),
+            soft_maintain_active=soft_maintain_active,
+            soft_maintain_flow_temp=soft_maintain_flow_temp,
             trv_choking_alert=trv_alert,
             trv_alert_message=trv_msg,
             reason=reason,
@@ -767,3 +857,4 @@ class AntiShortCycleGuard:
         self._last_command_at = now
         self._last_command_value = value
         self._last_command_deadband = self._in_deadband_hold
+        self._last_command_soft_maintain = self._in_soft_maintain

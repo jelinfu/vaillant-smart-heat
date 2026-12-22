@@ -115,8 +115,10 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
               }`}
             >
               <Fan className="h-3 w-3" />
-              {beta.state === 'pulse_boost'
-                ? `风冷增效 ${beta.gear_label ?? `${beta.target_speed_pct}%`}`
+              {beta.soft_maintain_active && beta.soft_maintain_flow_temp != null
+                ? `温和保温 ${beta.soft_maintain_flow_temp.toFixed(1)}°C${beta.fan_on ? ` · ${beta.gear_label ?? `${beta.target_speed_pct}%`}` : ''}`
+                : beta.state === 'pulse_boost'
+                ? `${(beta.flow_offset_c ?? 0) < 0 ? '风冷减压' : '风冷增效'} ${beta.gear_label ?? `${beta.target_speed_pct}%`}`
                 : beta.state === 'scavenge'
                 ? `余热榨取 ${beta.gear_label ?? `${beta.target_speed_pct}%`}`
                 : beta.state === 'test'
@@ -124,7 +126,11 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
                 : beta.state === 'deep_sleep'
                 ? '冷机停风'
                 : '风扇待命'}
-              {beta.pulse_boost_active ? ` · 脉冲 +${beta.pulse_boost_c.toFixed(1)}°C` : ''}
+              {!beta.soft_maintain_active && (beta.flow_offset_c ?? 0) !== 0
+                ? ` · ${(beta.flow_offset_c ?? 0) > 0 ? '+' : ''}${(beta.flow_offset_c ?? 0).toFixed(1)}°C`
+                : beta.pulse_boost_active
+                ? ` · 脉冲 +${beta.pulse_boost_c.toFixed(1)}°C`
+                : ''}
             </span>
           </div>
         )}

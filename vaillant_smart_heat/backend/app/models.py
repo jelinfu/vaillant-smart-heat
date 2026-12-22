@@ -344,7 +344,7 @@ class BetaBoosterConfig(BaseModel):
 
     enabled: bool = False
     pulse_burst_enabled: bool = True
-    pulse_deficit_c: float = Field(default=0.20, ge=0.05, le=1.5)
+    pulse_deficit_c: float = Field(default=0.35, ge=0.05, le=1.5)
     pulse_flow_boost_c: float = Field(default=3.5, ge=0.0, le=10.0)
     suppress_early_lag_hold_when_fan_on: bool = True
     fan_enabled: bool = True
@@ -359,11 +359,24 @@ class BetaBoosterConfig(BaseModel):
     quiet_hours_enabled: bool = True
     quiet_start: str = "22:00"
     quiet_end: str = "07:00"
+    daytime_soft_maintain_enabled: bool = True
+    daytime_overshoot_cut_c: float = Field(default=0.30, ge=0.15, le=0.80)
+    daytime_maintain_flow_drop_c: float = Field(default=10.0, ge=4.0, le=20.0)
+    daytime_maintain_min_flow_c: float = Field(default=48.0, ge=40.0, le=58.0)
+    daytime_maintain_max_flow_c: float = Field(default=56.0, ge=46.0, le=64.0)
+    fan_assist_flow_offset_c: float = Field(default=-4.0, ge=-10.0, le=0.0)
+    ramp_down_fan_flow_offset_c: float = Field(default=-5.0, ge=-12.0, le=0.0)
+    allow_occupied_high_speed: bool = True
+    high_speed_deficit_c: float = Field(default=0.40, ge=0.25, le=1.20)
+    gear_downshift_dwell_sec: int = Field(default=240, ge=0, le=900)
+    gear_change_cooldown_sec: int = Field(default=180, ge=45, le=600)
 
     @model_validator(mode="after")
     def _validate_thresholds_and_hours(self) -> "BetaBoosterConfig":
         if self.fan_off_flow_temp >= self.fan_on_flow_temp:
             raise ValueError("风扇停机水温阈值 (fan_off_flow_temp) 必须小于启动水温阈值 (fan_on_flow_temp)")
+        if self.daytime_maintain_min_flow_c >= self.daytime_maintain_max_flow_c:
+            raise ValueError("白天保温水温下限必须小于上限（如 48.0°C < 56.0°C）")
         if not _HHMM_RE.match(self.quiet_start):
             raise ValueError("静音开始时间 (quiet_start) 须为 HH:MM 格式（00:00–23:59）")
         if not _HHMM_RE.match(self.quiet_end):
@@ -393,6 +406,9 @@ class BetaBoosterStatus(BaseModel):
     pulse_boost_active: bool = False
     pulse_boost_c: float = 0.0
     suppress_lag_hold_active: bool = False
+    soft_maintain_active: bool = False
+    soft_maintain_flow_temp: Optional[float] = None
+    flow_offset_c: float = 0.0
     reason: str = ""
     last_command_at: Optional[str] = None
     last_action_summary: Optional[str] = None
@@ -450,6 +466,8 @@ class GuardStatus(BaseModel):
     deficit_duration_min: int = 0
     sensor_lag_guard_active: bool = False
     sensor_lag_minutes: int = 0
+    soft_maintain_active: bool = False
+    soft_maintain_flow_temp: Optional[float] = None
     trv_choking_alert: bool = False
     trv_alert_message: Optional[str] = None
     reason: str = ""

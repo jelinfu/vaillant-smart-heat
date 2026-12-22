@@ -163,6 +163,18 @@ FAN_SWITCH_EXCLUDE_KEYWORDS = (
     "屏幕",
     "sleep",
     "睡眠",
+    "physical_controls_locked",
+    "物理控制锁",
+    "充电保护",
+    "循环任务",
+    "倒计时",
+    "countdown",
+    "功率限制",
+    "power_limit",
+    "过度用电",
+    "overload",
+    "用电提醒",
+    "status_p_",
 )
 FAN_SWITCH_INCLUDE_KEYWORDS = (
     "fan",
