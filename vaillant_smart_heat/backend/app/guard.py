@@ -443,6 +443,7 @@ class AntiShortCycleGuard:
         was_in_hold = self._in_deadband_hold
         eco_predictive_wake = False
         night_predictive_wake = False
+        day_predictive_wake = False
 
         sensor_lag_guard = is_sensor_lag_guard_active(
             arrival_boost_active=arrival_boost_active,
@@ -532,7 +533,7 @@ class AntiShortCycleGuard:
             elif t_in <= target_temp - wake_margin + 1e-9:
                 self._in_deadband_hold = False
             elif (
-                (eco_active or night_schedule_active)
+                schedule_phase == "steady"
                 and self._in_deadband_hold
                 and not weighted_from_simulation
                 and not ch_burning
@@ -546,8 +547,10 @@ class AntiShortCycleGuard:
                 self._in_deadband_hold = False
                 if night_schedule_active:
                     night_predictive_wake = True
-                else:
+                elif eco_active:
                     eco_predictive_wake = True
+                else:
+                    day_predictive_wake = True
             elif self._last_command_at is None and not self._in_deadband_hold and not weighted_from_simulation:
                 if (
                     current_gateway_target is not None
@@ -593,6 +596,11 @@ class AntiShortCycleGuard:
             reason = (
                 f"夜间休眠预测唤醒：室温 {t_in:.1f}°C 正以 {indoor_slope_c_per_h:.2f}°C/h 下降，"
                 f"预计 {int(ECO_PREDICT_LEAD_MIN)} 分钟内跌破 {target_temp - wake_margin:.2f}°C，提前恢复供热"
+            )
+        elif day_predictive_wake:
+            reason = (
+                f"白天休眠预测唤醒：室温 {t_in:.1f}°C 正以 {indoor_slope_c_per_h:.2f}°C/h 下降，"
+                f"预计 {int(ECO_PREDICT_LEAD_MIN)} 分钟内跌破 {target_temp - wake_margin:.2f}°C，提前恢复供热防锯齿"
             )
         final_command = dict(command_spec)
         soft_maintain_active = bool(want_heat and self._in_soft_maintain)

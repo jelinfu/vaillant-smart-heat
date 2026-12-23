@@ -351,7 +351,8 @@ class BetaBoosterConfig(BaseModel):
     fan_entity: Optional[str] = None
     target_room_id: str = "entryway"
     fan_on_flow_temp: float = Field(default=46.0, ge=35.0, le=65.0)
-    fan_off_flow_temp: float = Field(default=40.0, ge=30.0, le=60.0)
+    fan_off_flow_temp: float = Field(default=38.0, ge=30.0, le=60.0)
+    fan_low_flow_confirm_sec: int = Field(default=150, ge=0, le=300)
     normal_speed_pct: int = Field(default=25, ge=1, le=100)
     boost_speed_pct: int = Field(default=50, ge=1, le=100)
     preheat_unoccupied_speed_pct: int = Field(default=75, ge=1, le=100)
@@ -359,15 +360,15 @@ class BetaBoosterConfig(BaseModel):
     quiet_hours_enabled: bool = True
     quiet_start: str = "22:00"
     quiet_end: str = "07:00"
-    daytime_soft_maintain_enabled: bool = True
+    daytime_soft_maintain_enabled: bool = False
     daytime_overshoot_cut_c: float = Field(default=0.30, ge=0.15, le=0.80)
     daytime_maintain_flow_drop_c: float = Field(default=10.0, ge=4.0, le=20.0)
     daytime_maintain_min_flow_c: float = Field(default=48.0, ge=40.0, le=58.0)
     daytime_maintain_max_flow_c: float = Field(default=56.0, ge=46.0, le=64.0)
-    fan_assist_flow_offset_c: float = Field(default=-4.0, ge=-10.0, le=0.0)
+    fan_assist_flow_offset_c: float = Field(default=0.0, ge=-10.0, le=0.0)
     ramp_down_fan_flow_offset_c: float = Field(default=-5.0, ge=-12.0, le=0.0)
     allow_occupied_high_speed: bool = True
-    high_speed_deficit_c: float = Field(default=0.40, ge=0.25, le=1.20)
+    high_speed_deficit_c: float = Field(default=0.28, ge=0.25, le=1.20)
     gear_downshift_dwell_sec: int = Field(default=240, ge=0, le=900)
     gear_change_cooldown_sec: int = Field(default=180, ge=45, le=600)
 

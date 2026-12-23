@@ -265,6 +265,7 @@ export interface BetaBoosterConfig {
   target_room_id: string;
   fan_on_flow_temp: number;
   fan_off_flow_temp: number;
+  fan_low_flow_confirm_sec?: number;
   normal_speed_pct: number;
   boost_speed_pct: number;
   preheat_unoccupied_speed_pct: number;

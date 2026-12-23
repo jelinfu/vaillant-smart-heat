@@ -29,7 +29,8 @@ export const DEFAULT_BETA_BOOSTER: BetaBoosterConfig = {
   fan_entity: null,
   target_room_id: 'entryway',
   fan_on_flow_temp: 46.0,
-  fan_off_flow_temp: 40.0,
+  fan_off_flow_temp: 38.0,
+  fan_low_flow_confirm_sec: 150,
   normal_speed_pct: 25,
   boost_speed_pct: 50,
   preheat_unoccupied_speed_pct: 75,
@@ -37,15 +38,15 @@ export const DEFAULT_BETA_BOOSTER: BetaBoosterConfig = {
   quiet_hours_enabled: true,
   quiet_start: '22:00',
   quiet_end: '07:00',
-  daytime_soft_maintain_enabled: true,
+  daytime_soft_maintain_enabled: false,
   daytime_overshoot_cut_c: 0.3,
   daytime_maintain_flow_drop_c: 10.0,
   daytime_maintain_min_flow_c: 48.0,
   daytime_maintain_max_flow_c: 56.0,
-  fan_assist_flow_offset_c: -4.0,
+  fan_assist_flow_offset_c: 0.0,
   ramp_down_fan_flow_offset_c: -5.0,
   allow_occupied_high_speed: true,
-  high_speed_deficit_c: 0.4,
+  high_speed_deficit_c: 0.28,
   gear_downshift_dwell_sec: 240,
   gear_change_cooldown_sec: 180,
 };
@@ -135,7 +136,7 @@ export const BetaBoosterSection: React.FC<BetaBoosterSectionProps> = ({
 
   const handleSave = async () => {
     if (form.fan_off_flow_temp >= form.fan_on_flow_temp) {
-      onToast('err', '停机水温必须小于启动水温（例如停机 40.0°C < 启动 46.0°C）');
+      onToast('err', '停机水温必须小于启动水温（例如停机 38.0°C < 启动 46.0°C）');
       return;
     }
     const minM = form.daytime_maintain_min_flow_c ?? 48;
@@ -235,10 +236,10 @@ export const BetaBoosterSection: React.FC<BetaBoosterSectionProps> = ({
         <div>
           <h3 className="flex items-center gap-2 text-sm font-semibold text-[#FFF9F0]">
             <Fan className="h-4 w-4 text-[#FFD5A0]" />
-            暖气片风冷增效与智能保温（v4.2）
+            暖气片风冷增效与智能保温（v4.2.1）
           </h3>
           <p className="mt-0.5 text-xs text-[#E6D2BA]/70">
-            白天二段式温和保温防锯齿 + 分阶段风冷曲线 + 睡前降坡轻风协同 + 三档防抽风阶梯；DHW / 冷机 / 静音毫秒级急停
+            白天 30°C 零耗气待机 + 斜率预测唤醒 + 稳态偏置解耦 + 睡前降坡轻风协同 + 三档防抽风与低温防抖；DHW / 冷机 / 静音 0s 急停
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -454,7 +455,7 @@ export const BetaBoosterSection: React.FC<BetaBoosterSectionProps> = ({
             max={60}
             step={0.5}
             value={form.fan_off_flow_temp}
-            onChange={(e) => setForm({ ...form, fan_off_flow_temp: Number(e.target.value) || 40 })}
+            onChange={(e) => setForm({ ...form, fan_off_flow_temp: Number(e.target.value) || 38 })}
             className="mt-1 w-full rounded-xl glass-input px-2.5 py-1.5 text-xs tabular-nums"
           />
         </div>
@@ -487,12 +488,12 @@ export const BetaBoosterSection: React.FC<BetaBoosterSectionProps> = ({
       {/* Daytime 2-stage soft maintain & fan curve offsets */}
       <div className="mt-3 rounded-2xl glass-well p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-xs font-medium text-[#FFF9F0]">白天二段式温和保温与风冷专属曲线</div>
+          <div className="text-xs font-medium text-[#FFF9F0]">白天温和保温（高级可选）与风冷曲线</div>
           <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[#FFD5A0]">
-            <span>启用白天达标温和保温（过冲才切 30°C）</span>
+            <span>启用白天达标温和保温（高最小功率炉型建议关闭，改用 30°C 待机+白天预测唤醒）</span>
             <input
               type="checkbox"
-              checked={form.daytime_soft_maintain_enabled ?? true}
+              checked={form.daytime_soft_maintain_enabled ?? false}
               onChange={(e) =>
                 setForm({ ...form, daytime_soft_maintain_enabled: e.target.checked })
               }
@@ -564,7 +565,7 @@ export const BetaBoosterSection: React.FC<BetaBoosterSectionProps> = ({
               min={-10}
               max={0}
               step={0.5}
-              value={form.fan_assist_flow_offset_c ?? -4}
+              value={form.fan_assist_flow_offset_c ?? 0}
               onChange={(e) =>
                 setForm({ ...form, fan_assist_flow_offset_c: Number(e.target.value) })
               }
@@ -608,17 +609,17 @@ export const BetaBoosterSection: React.FC<BetaBoosterSectionProps> = ({
               type="number"
               min={0.25}
               max={1.2}
-              step={0.05}
-              value={form.high_speed_deficit_c ?? 0.4}
+              step={0.01}
+              value={form.high_speed_deficit_c ?? 0.28}
               onChange={(e) =>
-                setForm({ ...form, high_speed_deficit_c: Number(e.target.value) || 0.4 })
+                setForm({ ...form, high_speed_deficit_c: Number(e.target.value) || 0.28 })
               }
               className="w-20 rounded-xl glass-input px-2 py-1 text-right text-xs tabular-nums"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5 rounded-2xl glass-well p-3">
+        <div className="grid grid-cols-3 gap-2.5 rounded-2xl glass-well p-3">
           <div>
             <label className="block text-[11px] text-[#E6D2BA]/65">降档驻留防抽风 (秒)</label>
             <input
@@ -643,6 +644,20 @@ export const BetaBoosterSection: React.FC<BetaBoosterSectionProps> = ({
               value={form.gear_change_cooldown_sec ?? 180}
               onChange={(e) =>
                 setForm({ ...form, gear_change_cooldown_sec: Number(e.target.value) || 180 })
+              }
+              className="mt-1 w-full rounded-xl glass-input px-2 py-1.5 text-xs tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-[#E6D2BA]/65">低温停风确认防抖 (秒)</label>
+            <input
+              type="number"
+              min={0}
+              max={300}
+              step={30}
+              value={form.fan_low_flow_confirm_sec ?? 150}
+              onChange={(e) =>
+                setForm({ ...form, fan_low_flow_confirm_sec: Number(e.target.value) })
               }
               className="mt-1 w-full rounded-xl glass-input px-2 py-1.5 text-xs tabular-nums"
             />

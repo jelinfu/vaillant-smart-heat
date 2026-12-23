@@ -136,6 +136,7 @@ class RadiatorFanController:
         self._last_dispatched_pct: Optional[int] = None
         self._last_heating_gear_pct: Optional[int] = None
         self._downshift_pending_since: Optional[datetime] = None
+        self._low_flow_pending_since: Optional[datetime] = None
         self._last_gear_change_at: Optional[datetime] = None
         self._last_shadow_sig: Optional[Tuple[bool, int]] = None
         self._test_until: Optional[datetime] = None
@@ -156,6 +157,7 @@ class RadiatorFanController:
         self._last_dispatched_pct = None
         self._last_heating_gear_pct = None
         self._downshift_pending_since = None
+        self._low_flow_pending_since = None
         self._last_gear_change_at = None
         self._last_shadow_sig = None
         self._test_until = None
@@ -211,6 +213,7 @@ class RadiatorFanController:
         self._was_heating_on = False
         self._pump_stopped_at = None
         self._downshift_pending_since = None
+        self._low_flow_pending_since = None
         self._last_heating_gear_pct = None
 
     def evaluate(
@@ -356,12 +359,37 @@ class RadiatorFanController:
             state = "idle_silent"
             reason = "暂无锅炉实时出水温度，保守停风等待"
         elif flow_temp <= cfg.fan_off_flow_temp + 1e-9:
-            self._clear_heating_memory()
-            state = "deep_sleep"
-            emergency_off = True
-            reason = f"出水温度 {flow_temp:.1f}°C ≤ {cfg.fan_off_flow_temp:.1f}°C，冷暖气片立即停风"
+            ch_circulating = bool(boiler.burning or boiler.pump_running is True or boiler.burn_status_code == 7)
+            deep_cold = flow_temp <= (cfg.fan_off_flow_temp - 4.0) + 1e-9
+            can_defer_low_flow = bool(
+                self._was_heating_on
+                and ch_circulating
+                and not deep_cold
+                and cfg.fan_low_flow_confirm_sec > 0
+            )
+            if can_defer_low_flow:
+                if self._low_flow_pending_since is None:
+                    self._low_flow_pending_since = now_utc
+                elapsed_low = (now_utc - self._low_flow_pending_since).total_seconds()
+                if elapsed_low < float(cfg.fan_low_flow_confirm_sec):
+                    state = "scavenge"
+                    desired_on = True
+                    requested_pct = self._last_heating_gear_pct or cfg.normal_speed_pct
+                    rem_low = max(1, int(float(cfg.fan_low_flow_confirm_sec) - elapsed_low))
+                    reason = f"出水暂降至 {flow_temp:.1f}°C（泵循环确认剩 {rem_low}s 防眨眼停启）"
+                else:
+                    self._clear_heating_memory()
+                    state = "deep_sleep"
+                    emergency_off = True
+                    reason = f"出水温度 {flow_temp:.1f}°C ≤ {cfg.fan_off_flow_temp:.1f}°C 持续满 {int(cfg.fan_low_flow_confirm_sec)}s，确认停风"
+            else:
+                self._clear_heating_memory()
+                state = "deep_sleep"
+                emergency_off = True
+                reason = f"出水温度 {flow_temp:.1f}°C ≤ {cfg.fan_off_flow_temp:.1f}°C，冷暖气片立即停风"
         else:
             # 5) Active heating & residual scavenge hysteresis
+            self._low_flow_pending_since = None
             ch_circulating = bool(boiler.burning or boiler.pump_running is True or boiler.burn_status_code == 7)
             pump_known_stopped = bool(not boiler.burning and boiler.pump_running is False)
             post_dhw_stagnant = bool(
@@ -409,9 +437,9 @@ class RadiatorFanController:
                     ):
                         requested_pct = cfg.preheat_unoccupied_speed_pct
                         reason = f"无人预热强吹速热（出水 {flow_temp:.1f}°C）"
-                    elif cfg.allow_occupied_high_speed and not night_schedule_active and (
-                        deficit_c >= cfg.high_speed_deficit_c - 1e-9
-                        or (schedule_phase == "preheat" and deficit_c >= 0.25 - 1e-9)
+                    elif cfg.allow_occupied_high_speed and (
+                        (schedule_phase == "preheat" and deficit_c >= 0.25 - 1e-9)
+                        or (not night_schedule_active and deficit_c >= cfg.high_speed_deficit_c - 1e-9)
                     ):
                         requested_pct = cfg.preheat_unoccupied_speed_pct
                         reason = (

@@ -51,6 +51,7 @@ from .notifier import AlertNotifier
 from .radiator_fan import (
     RadiatorFanController,
     build_fan_service_call,
+    is_in_quiet_hours,
     parse_fan_actual_state,
     snap_fan_speed,
 )
@@ -1062,6 +1063,15 @@ class HeatingEngine:
                 and bool((beta_cfg.fan_entity or "").strip())
                 and self.fan_controller.is_actively_assisting
             )
+            fan_synergy_configured = bool(
+                beta_cfg.enabled
+                and beta_cfg.fan_enabled
+                and bool((beta_cfg.fan_entity or "").strip())
+                and not (
+                    beta_cfg.quiet_hours_enabled
+                    and is_in_quiet_hours(now_local, beta_cfg.quiet_start, beta_cfg.quiet_end)
+                )
+            )
             pulse_active = bool(
                 beta_cfg.enabled
                 and beta_cfg.pulse_burst_enabled
@@ -1087,11 +1097,11 @@ class HeatingEngine:
             ):
                 flow_offset_c = 0.0
             elif sched_phase in ("early_coast", "ramp_down"):
-                flow_offset_c = float(beta_cfg.ramp_down_fan_flow_offset_c) if fan_assisting else 0.0
+                flow_offset_c = float(beta_cfg.ramp_down_fan_flow_offset_c) if fan_synergy_configured else 0.0
             elif pulse_active:
                 flow_offset_c = float(beta_cfg.pulse_flow_boost_c)
             elif (
-                fan_assisting
+                fan_synergy_configured
                 and not self.guard.in_soft_maintain
                 and 0.0 < deficit_c < beta_cfg.pulse_deficit_c
             ):
@@ -1319,7 +1329,7 @@ class HeatingEngine:
                 suppress_lag_hold_active=suppress_lag_hold,
                 control_mode=self.config.ha.control_mode,
                 deficit_c=deficit_c,
-                night_schedule_active=night_sched_active,
+                night_schedule_active=(night_sched_active and sched_phase == "steady"),
                 soft_maintain_active=guard_status.soft_maintain_active,
                 soft_maintain_flow_temp=guard_status.soft_maintain_flow_temp,
                 flow_offset_c=flow_offset_c,
