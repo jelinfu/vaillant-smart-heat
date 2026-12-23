@@ -1,21 +1,21 @@
 import type {
   AppConfig,
-  BetaBoosterConfig,
   ControlActionLog,
   ControlMode,
   ControlSnapshot,
-  ControllerParams,
   DiscoveredEntities,
   EntityBinding,
   GasBillingConfig,
   HAConfig,
+  HeatingSystemProfile,
   HydronicBalanceReport,
   LearningSnapshot,
+  OccupancyConfig,
   ReliabilityConfig,
+  ReplayReport,
   ScheduleBlock,
   TelemetryPoint,
   WeatherForecastResponse,
-  WorkCalendarConfig,
 } from './types';
 
 function getAppBaseHref(): string {
@@ -64,8 +64,10 @@ export const api = {
     }),
   saveEntities: (body: EntityBinding) =>
     request<AppConfig>('./api/config/entities', { method: 'PUT', body: JSON.stringify(body) }),
-  saveParams: (body: ControllerParams) =>
-    request<AppConfig>('./api/config/params', { method: 'PUT', body: JSON.stringify(body) }),
+  saveProfile: (body: HeatingSystemProfile) =>
+    request<AppConfig>('./api/config/profile', { method: 'PUT', body: JSON.stringify(body) }),
+  resetExpertOverrides: () =>
+    request<AppConfig>('./api/config/profile/reset-overrides', { method: 'POST' }),
   setOverride: (active: boolean, target_temp: number, duration_minutes = 120, reason = '手动快速调温') =>
     request<AppConfig>('./api/override', {
       method: 'POST',
@@ -82,8 +84,8 @@ export const api = {
     request<{ ok: boolean; message: string }>('./api/notify/test', { method: 'POST' }),
   saveSchedules: (schedules: ScheduleBlock[]) =>
     request<AppConfig>('./api/schedules', { method: 'PUT', body: JSON.stringify(schedules) }),
-  saveWorkCalendar: (body: WorkCalendarConfig) =>
-    request<AppConfig>('./api/config/work-calendar', { method: 'PUT', body: JSON.stringify(body) }),
+  saveOccupancy: (body: OccupancyConfig) =>
+    request<AppConfig>('./api/config/occupancy', { method: 'PUT', body: JSON.stringify(body) }),
   syncWorkCalendar: () => request<ControlSnapshot>('./api/commute/sync', { method: 'POST' }),
   triggerComingHome: () => request<ControlSnapshot>('./api/commute/coming-home', { method: 'POST' }),
   cancelArrivalBoost: () => request<ControlSnapshot>('./api/commute/cancel-boost', { method: 'POST' }),
@@ -91,11 +93,10 @@ export const api = {
     request<AppConfig>('./api/config/gas-billing', { method: 'PUT', body: JSON.stringify(body) }),
   saveReliabilityConfig: (body: ReliabilityConfig) =>
     request<AppConfig>('./api/config/reliability', { method: 'PUT', body: JSON.stringify(body) }),
-  saveBetaBooster: (body: BetaBoosterConfig) =>
-    request<AppConfig>('./api/config/beta-booster', { method: 'PUT', body: JSON.stringify(body) }),
-  testBetaBooster: (body: {
-    action: 'start' | 'stop';
+  testRoomFan: (body: {
+    room_id?: string | null;
     fan_entity?: string | null;
+    action: 'start' | 'stop';
     speed_pct?: number | null;
     duration_sec?: number;
   }) =>
@@ -108,9 +109,14 @@ export const api = {
       percentage_step?: number | null;
       duration_sec?: number;
       message: string;
-    }>('./api/beta-booster/test', {
+    }>('./api/fans/test', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+  runReplay: (hours: number, candidate_profile: HeatingSystemProfile) =>
+    request<ReplayReport>('./api/replay', {
+      method: 'POST',
+      body: JSON.stringify({ hours, candidate_profile }),
     }),
   triggerReliabilityReload: (target: 'sensors' | 'boiler') =>
     request<{ ok: boolean; entity_id?: string; message: string }>(
@@ -138,11 +144,11 @@ export const api = {
       { method: 'POST' }
     ),
   applyLearning: (id: number) =>
-    request<ControllerParams>(`./api/learning/apply/${id}`, { method: 'POST' }),
+    request<HeatingSystemProfile>(`./api/learning/apply/${id}`, { method: 'POST' }),
   dismissLearning: (id: number) =>
     request<{ ok: boolean }>(`./api/learning/dismiss/${id}`, { method: 'POST' }),
   rollbackLearning: (id: number) =>
-    request<ControllerParams>(`./api/learning/rollback/${id}`, { method: 'POST' }),
+    request<HeatingSystemProfile>(`./api/learning/rollback/${id}`, { method: 'POST' }),
   getWeatherForecast: (refresh = false) =>
     request<WeatherForecastResponse>(
       refresh ? './api/weather/forecast?refresh=true' : './api/weather/forecast'
@@ -167,25 +173,18 @@ export function connectStatusSocket(onMessage: (snap: ControlSnapshot) => void):
 
     socket.onmessage = (ev) => {
       try {
-        const data = JSON.parse(ev.data) as ControlSnapshot;
-        onMessage(data);
+        onMessage(JSON.parse(ev.data) as ControlSnapshot);
       } catch {
         // ignore invalid frame
       }
     };
 
     socket.onclose = () => {
-      if (ws === socket) {
-        ws = null;
-      }
-      if (!closed) {
-        retryTimer = window.setTimeout(connect, 3000);
-      }
+      if (ws === socket) ws = null;
+      if (!closed) retryTimer = window.setTimeout(connect, 3000);
     };
 
-    socket.onerror = () => {
-      socket.close();
-    };
+    socket.onerror = () => socket.close();
   };
 
   const reconnectNow = () => {
@@ -204,25 +203,17 @@ export function connectStatusSocket(onMessage: (snap: ControlSnapshot) => void):
     connect();
   };
 
-  const handleVisibilityChange = () => {
-    if (document.visibilityState === 'visible') {
-      reconnectNow();
-    }
+  const onVis = () => {
+    if (document.visibilityState === 'visible') reconnectNow();
   };
-
-  const handleOnline = () => {
-    reconnectNow();
-  };
-
-  document.addEventListener('visibilitychange', handleVisibilityChange);
-  window.addEventListener('online', handleOnline);
-
+  document.addEventListener('visibilitychange', onVis);
+  window.addEventListener('online', reconnectNow);
   connect();
 
   return () => {
     closed = true;
-    document.removeEventListener('visibilitychange', handleVisibilityChange);
-    window.removeEventListener('online', handleOnline);
+    document.removeEventListener('visibilitychange', onVis);
+    window.removeEventListener('online', reconnectNow);
     if (retryTimer !== null) window.clearTimeout(retryTimer);
     ws?.close();
   };

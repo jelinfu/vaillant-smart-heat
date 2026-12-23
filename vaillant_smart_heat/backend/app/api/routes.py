@@ -1,35 +1,34 @@
-"""FastAPI REST and WebSocket endpoints for Vaillant SmartHeat."""
+"""FastAPI REST and WebSocket endpoints for Vaillant SmartHeat V5."""
 
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 
-from ..database import BEIJING_TZ
-from ..version import APP_VERSION
 from ..models import (
     AppConfig,
-    BetaBoosterConfig,
-    BetaBoosterTestRequest,
     ControlModeRequest,
     ControlSnapshot,
-    ControllerParams,
     DHWControlRequest,
     DiscoveredEntities,
     EntityBinding,
+    FanTestRequest,
     GasBillingConfig,
     HAConfig,
+    HeatingSystemProfile,
     HydronicBalanceReport,
     LearningSnapshot,
+    OccupancyConfig,
     OverrideRequest,
     ReliabilityConfig,
+    ReplayReport,
+    ReplayRequest,
     ScheduleBlock,
     WeatherForecastResponse,
-    WorkCalendarConfig,
 )
+from ..version import APP_VERSION
 
 router = APIRouter(prefix="/api", tags=["smartheat"])
 
@@ -77,9 +76,14 @@ async def put_entities(body: EntityBinding, engine: Any = Depends(get_engine)) -
     return await engine.update_entities(body)
 
 
-@router.put("/config/params", response_model=AppConfig)
-async def put_params(body: ControllerParams, engine: Any = Depends(get_engine)) -> AppConfig:
-    return await engine.update_params(body)
+@router.put("/config/profile", response_model=AppConfig)
+async def put_profile(body: HeatingSystemProfile, engine: Any = Depends(get_engine)) -> AppConfig:
+    return await engine.update_profile(body)
+
+
+@router.post("/config/profile/reset-overrides", response_model=AppConfig)
+async def post_reset_overrides(engine: Any = Depends(get_engine)) -> AppConfig:
+    return await engine.reset_expert_overrides()
 
 
 @router.post("/override", response_model=AppConfig)
@@ -121,8 +125,7 @@ async def discovery_scan(engine: Any = Depends(get_engine)) -> DiscoveredEntitie
 @router.get("/discovery/notify-services")
 async def discovery_notify_services(engine: Any = Depends(get_engine)) -> Dict[str, List[str]]:
     try:
-        services = await engine.list_notify_services()
-        return {"services": services}
+        return {"services": await engine.list_notify_services()}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"获取通知服务失败: {exc}") from exc
 
@@ -142,9 +145,9 @@ async def put_schedules(body: List[ScheduleBlock], engine: Any = Depends(get_eng
     return await engine.update_schedules(body)
 
 
-@router.put("/config/work-calendar", response_model=AppConfig)
-async def put_work_calendar(body: WorkCalendarConfig, engine: Any = Depends(get_engine)) -> AppConfig:
-    return await engine.update_work_calendar(body)
+@router.put("/config/occupancy", response_model=AppConfig)
+async def put_occupancy(body: OccupancyConfig, engine: Any = Depends(get_engine)) -> AppConfig:
+    return await engine.update_occupancy(body)
 
 
 @router.post("/commute/sync", response_model=ControlSnapshot)
@@ -172,19 +175,14 @@ async def put_reliability(body: ReliabilityConfig, engine: Any = Depends(get_eng
     return await engine.update_reliability_config(body)
 
 
-@router.put("/config/beta-booster", response_model=AppConfig)
-async def put_beta_booster(body: BetaBoosterConfig, engine: Any = Depends(get_engine)) -> AppConfig:
-    return await engine.update_beta_booster(body)
+@router.post("/fans/test")
+async def post_fan_test(body: FanTestRequest, engine: Any = Depends(get_engine)) -> Dict[str, Any]:
+    return await engine.test_room_fan(body)
 
 
-@router.post("/beta-booster/test")
-async def post_beta_booster_test(body: BetaBoosterTestRequest, engine: Any = Depends(get_engine)) -> Dict[str, Any]:
-    return await engine.test_beta_booster(
-        action=body.action,
-        fan_entity=body.fan_entity,
-        speed_pct=body.speed_pct,
-        duration_sec=body.duration_sec,
-    )
+@router.post("/replay", response_model=ReplayReport)
+async def post_replay(body: ReplayRequest, engine: Any = Depends(get_engine)) -> ReplayReport:
+    return engine.run_replay(body)
 
 
 @router.post("/reliability/reload")
@@ -211,9 +209,9 @@ async def get_telemetry(
     engine: Any = Depends(get_engine),
 ) -> Dict[str, Any]:
     if scope == "today":
-        now_bj = datetime.now(timezone.utc).astimezone(BEIJING_TZ)
+        now_bj = engine.clock.now_beijing()
         midnight_bj = now_bj.replace(hour=0, minute=0, second=0, microsecond=0)
-        since_utc = midnight_bj.astimezone(timezone.utc).isoformat()
+        since_utc = midnight_bj.astimezone(engine.clock.now_utc().tzinfo).isoformat()
         rows = engine.db.query_telemetry_since(since_utc)
         return {"hours": hours, "scope": "today", "count": len(rows), "items": rows}
     hours = max(1, min(168, hours))
@@ -250,8 +248,8 @@ async def trigger_learning(
     return engine.run_learning(apply_changes=apply_changes)
 
 
-@router.post("/learning/apply/{snapshot_id}", response_model=ControllerParams)
-async def apply_learning(snapshot_id: int, engine: Any = Depends(get_engine)) -> ControllerParams:
+@router.post("/learning/apply/{snapshot_id}", response_model=HeatingSystemProfile)
+async def apply_learning(snapshot_id: int, engine: Any = Depends(get_engine)) -> HeatingSystemProfile:
     updated = engine.apply_learning(snapshot_id)
     if updated is None:
         raise HTTPException(status_code=404, detail="未找到对应的学习快照记录")
@@ -260,14 +258,13 @@ async def apply_learning(snapshot_id: int, engine: Any = Depends(get_engine)) ->
 
 @router.post("/learning/dismiss/{snapshot_id}")
 async def dismiss_learning(snapshot_id: int, engine: Any = Depends(get_engine)) -> Dict[str, bool]:
-    ok = engine.dismiss_learning(snapshot_id)
-    if not ok:
+    if not engine.dismiss_learning(snapshot_id):
         raise HTTPException(status_code=404, detail="未找到对应的学习快照记录")
     return {"ok": True}
 
 
-@router.post("/learning/rollback/{snapshot_id}", response_model=ControllerParams)
-async def rollback_learning(snapshot_id: int, engine: Any = Depends(get_engine)) -> ControllerParams:
+@router.post("/learning/rollback/{snapshot_id}", response_model=HeatingSystemProfile)
+async def rollback_learning(snapshot_id: int, engine: Any = Depends(get_engine)) -> HeatingSystemProfile:
     restored = engine.rollback_learning(snapshot_id)
     if restored is None:
         raise HTTPException(status_code=404, detail="未找到对应的学习快照记录")
@@ -304,7 +301,6 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             if sender in done:
                 await websocket.send_json(sender.result())
             if receiver in done:
-                # Client ping or message; ignore unless closed
                 _ = receiver.result()
     except WebSocketDisconnect:
         pass

@@ -14,7 +14,7 @@ import {
 import { api, connectStatusSocket } from './api';
 import { useBeijingClock } from './hooks/useBeijingClock';
 import { Dashboard } from './pages/Dashboard';
-import type { AppConfig, ControlMode, ControlSnapshot, GasBillingConfig, ScheduleBlock, WorkCalendarConfig } from './types';
+import type { AppConfig, ControlMode, ControlSnapshot, GasBillingConfig, OccupancyConfig, ScheduleBlock } from './types';
 
 const Schedule = lazy(() => import('./pages/Schedule').then((m) => ({ default: m.Schedule })));
 const Analytics = lazy(() => import('./pages/Analytics').then((m) => ({ default: m.Analytics })));
@@ -173,8 +173,8 @@ export function App() {
     }
   };
 
-  const handleSaveWorkCalendar = async (wc: WorkCalendarConfig) => {
-    const cfg = await api.saveWorkCalendar(wc);
+  const handleSaveOccupancy = async (occ: OccupancyConfig) => {
+    const cfg = await api.saveOccupancy(occ);
     setConfig(cfg);
     const st = await api.getStatus();
     setSnapshot(st);
@@ -199,7 +199,7 @@ export function App() {
     { key: 'setup', label: '连接与实体向导', shortLabel: '设置', icon: <Settings2 className="h-4 w-4" /> },
   ];
 
-  const thermalState = snapshot?.guard?.state === 'deadband_hold' ? 'standby' : 'burning';
+  const thermalState = snapshot?.thermal?.state === 'standby_coast' ? 'standby' : 'burning';
 
   return (
     <div
@@ -230,7 +230,7 @@ export function App() {
               <h1 className="truncate text-sm font-bold tracking-wide text-[#FFF9F0] sm:text-base">
                 威能智能供暖 <span className="hidden font-normal text-[#FFD5A0]/95 sm:inline">SmartHeat</span>
                 <span className="glass-pill ml-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium text-[#FFD5A0]">
-                  V4.2.1
+                  V5.0.0
                 </span>
               </h1>
               <div className="flex items-center gap-1.5 text-[11px] text-[#E6D2BA]/75">
@@ -349,22 +349,22 @@ export function App() {
               <Schedule
                 schedules={config.schedules}
                 rooms={config.entities.rooms}
-                warmupRate={config.params.estimated_warmup_rate_c_per_h ?? 1.2}
+                warmupRate={config.profile.estimated_warmup_rate_c_per_h ?? 1.2}
                 outdoorTemp={snapshot.outdoor_temp}
-                params={config.params}
                 thermalModel={snapshot.thermal_model}
                 gasBillingSummary={snapshot.gas_billing_summary}
-                workCalendar={config.work_calendar}
-                commuteStatus={snapshot.commute_status}
+                occupancy={config.occupancy}
+                occupancyStatus={snapshot.occupancy_status}
                 onSave={handleSaveSchedules}
-                onSaveWorkCalendar={handleSaveWorkCalendar}
+                onSaveOccupancy={handleSaveOccupancy}
                 onSyncWorkCalendar={handleSyncWorkCalendar}
               />
             )}
             {tab === 'analytics' && (
               <Analytics
                 snapshot={snapshot}
-                autoApplyLearning={config.params.auto_apply_learning ?? false}
+                profile={config.profile}
+                autoApplyLearning={config.profile.auto_apply_learning ?? false}
                 gasBilling={config.gas_billing}
                 onSaveGasBilling={handleSaveGasBilling}
                 onRefresh={loadInitial}

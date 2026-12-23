@@ -1,10 +1,12 @@
 # Local runtime data & SQLite databases (never commit)
 data/
+data_sandbox/
 **/data/
 *.db
 *.db-wal
 *.db-shm
 *.log
+.session_archive/
 
 # Python virtualenvs & caches
 .venv/

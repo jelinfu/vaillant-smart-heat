@@ -33,13 +33,14 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
   onNudgeDhwTemp,
   onToggleDhwMode,
 }) => {
-  const { boiler, controller, guard } = snapshot;
-  const beta = snapshot.beta_booster_status;
+  const { boiler, strategy, thermal } = snapshot;
+  const fans = (snapshot.fans ?? []).filter((f) => f.enabled && f.state !== 'disabled');
+  const activeFans = fans.filter((f) => f.fan_on);
   const billing = snapshot.gas_billing_summary;
-  const isActiveFlow = snapshot.control_mode === 'active' && controller.active_driver_mode === 'flow_temp';
-  const isStandbyHold = isActiveFlow && guard.state === 'deadband_hold';
+  const isActiveFlow = snapshot.control_mode === 'active' && strategy.active_driver_mode === 'flow_temp';
+  const isStandbyHold = isActiveFlow && thermal.state === 'standby_coast';
   const dispatchedValue =
-    snapshot.last_applied_output ?? boiler.flow_setpoint ?? controller.recommended_command_value;
+    snapshot.last_applied_output ?? boiler.flow_setpoint ?? strategy.recommended_command_value;
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -70,7 +71,7 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
             <div>
               <h3 className="text-sm font-semibold text-[#FFF9F0]">威能锅炉实况</h3>
               <p className="text-xs text-[#E6D2BA]/70">
-                {DRIVER_LABELS[controller.active_driver_mode] ?? controller.active_driver_mode}
+                {DRIVER_LABELS[strategy.active_driver_mode] ?? strategy.active_driver_mode}
               </p>
             </div>
           </div>
@@ -103,34 +104,21 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
           </span>
         </div>
 
-        {beta?.active && (
+        {fans.length > 0 && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <span
               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                beta.state === 'pulse_boost' || beta.state === 'test'
+                activeFans.length > 0
                   ? 'border-[#ffce8c]/40 bg-amber-400/15 text-[#FFD5A0]'
-                  : beta.state === 'scavenge'
-                  ? 'border-sky-200/35 bg-sky-400/15 text-[#BEE4F5]'
                   : 'border-[#ffe8cc]/[0.14] bg-[#fff0dc]/[0.06] text-[#E6D2BA]/80'
               }`}
             >
               <Fan className="h-3 w-3" />
-              {beta.soft_maintain_active && beta.soft_maintain_flow_temp != null
-                ? `温和保温 ${beta.soft_maintain_flow_temp.toFixed(1)}°C${beta.fan_on ? ` · ${beta.gear_label ?? `${beta.target_speed_pct}%`}` : ''}`
-                : beta.state === 'pulse_boost'
-                ? `${(beta.flow_offset_c ?? 0) < 0 ? '风冷减压' : '风冷增效'} ${beta.gear_label ?? `${beta.target_speed_pct}%`}`
-                : beta.state === 'scavenge'
-                ? `余热榨取 ${beta.gear_label ?? `${beta.target_speed_pct}%`}`
-                : beta.state === 'test'
-                ? `试转中 ${beta.gear_label ?? `${beta.target_speed_pct}%`}`
-                : beta.state === 'deep_sleep'
-                ? '冷机停风'
-                : '风扇待命'}
-              {!beta.soft_maintain_active && (beta.flow_offset_c ?? 0) !== 0
-                ? ` · ${(beta.flow_offset_c ?? 0) > 0 ? '+' : ''}${(beta.flow_offset_c ?? 0).toFixed(1)}°C`
-                : beta.pulse_boost_active
-                ? ` · 脉冲 +${beta.pulse_boost_c.toFixed(1)}°C`
-                : ''}
+              {activeFans.length > 0
+                ? `暖气风扇助吹中 (${activeFans.length}/${fans.length} 房间)：${activeFans
+                    .map((f) => `${f.room_name} ${f.gear_label ?? `${f.target_speed_pct}%`}`)
+                    .join(' · ')}`
+                : `暖气风扇待命（${fans.length} 个房间已接入 · 单向协同）`}
             </span>
           </div>
         )}
@@ -355,44 +343,44 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
           </span>
           <span className={`text-sm font-bold tabular-nums ${isStandbyHold ? 'text-[#A8E8CA]' : 'text-[#FFD5A0]'}`}>
             {snapshot.control_mode === 'active'
-              ? `${dispatchedValue} ${isStandbyHold ? '°C 待机滑行' : controller.recommended_command_unit}`
-              : `${controller.recommended_command_value} ${controller.recommended_command_unit}`}
+              ? `${dispatchedValue} ${isStandbyHold ? '°C 待机滑行' : strategy.recommended_command_unit}`
+              : `${strategy.recommended_command_value} ${strategy.recommended_command_unit}`}
           </span>
         </div>
         <div className="mt-2.5 grid grid-cols-4 gap-1.5 text-center">
           <div className="rounded-xl border border-[#ffe8cc]/[0.10] bg-[#fff4e6]/[0.045] px-1.5 py-1.5 sm:px-2">
             <div className="text-[10px] text-[#E6D2BA]/65">前馈补偿</div>
-            <div className="font-mono tabular-nums text-[#FFF9F0]">{controller.feedforward_flow_temp}°</div>
+            <div className="font-mono tabular-nums text-[#FFF9F0]">{strategy.feedforward_flow_temp}°</div>
           </div>
           <div className="rounded-xl border border-[#ffe8cc]/[0.10] bg-[#fff4e6]/[0.045] px-1.5 py-1.5 sm:px-2">
             <div className="text-[10px] text-[#E6D2BA]/65">比例 P</div>
-            <div className="font-mono tabular-nums text-[#FFF9F0]">{controller.p_term >= 0 ? `+${controller.p_term}` : controller.p_term}</div>
+            <div className="font-mono tabular-nums text-[#FFF9F0]">{strategy.p_term >= 0 ? `+${strategy.p_term}` : strategy.p_term}</div>
           </div>
           <div className="rounded-xl border border-[#ffe8cc]/[0.10] bg-[#fff4e6]/[0.045] px-1.5 py-1.5 sm:px-2">
             <div className="text-[10px] text-[#E6D2BA]/65">积分 I</div>
-            <div className="font-mono tabular-nums text-[#FFF9F0]">{controller.i_term >= 0 ? `+${controller.i_term}` : controller.i_term}</div>
+            <div className="font-mono tabular-nums text-[#FFF9F0]">{strategy.i_term >= 0 ? `+${strategy.i_term}` : strategy.i_term}</div>
           </div>
           <div className="rounded-xl border border-[#ffe8cc]/[0.10] bg-[#fff4e6]/[0.045] px-1.5 py-1.5 sm:px-2">
             <div className="text-[10px] text-[#E6D2BA]/65">斜率阻尼 D</div>
             <div className="font-mono tabular-nums text-[#BEE4F5]">
-              {controller.d_term < 0 ? `+${Math.abs(controller.d_term)}` : `-${controller.d_term}`}
+              {strategy.d_term < 0 ? `+${Math.abs(strategy.d_term)}` : `-${strategy.d_term}`}
             </div>
           </div>
         </div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] tabular-nums text-[#E6D2BA]/72">
           <span>
-            近1小时采暖点火：{guard.cycles_last_hour} 次
+            近1小时采暖点火：{thermal.cycles_last_hour} 次
             <span className="ml-1 text-[10px] text-[#D8C2AA]/58">
-              ({guard.cycle_count_source === 'hardware' ? '硬件计数' : '软件消抖'})
+              (下限 {strategy.min_active_floor_temp.toFixed(0)}°C)
             </span>
           </span>
           <span>
             {snapshot.control_mode === 'shadow'
               ? '观察模式：仅计算不下发'
               : isStandbyHold
-              ? `算法理论值：${controller.recommended_command_value}°C（待机已拦截）`
-              : `算法理论值：${controller.recommended_command_value}${
-                  controller.active_driver_mode === 'flow_temp' ? '°C' : ''
+              ? `算法理论值：${strategy.recommended_command_value}°C（待机已拦截）`
+              : `算法理论值：${strategy.recommended_command_value}${
+                  strategy.active_driver_mode === 'flow_temp' ? '°C' : ''
                 }`}
           </span>
         </div>

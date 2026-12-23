@@ -6,7 +6,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from .fusion import _block_matches_time
+from .schedule_engine import _block_matches_time
 from .models import ScheduleBlock
 
 BEIJING_TZ = timezone(timedelta(hours=8))

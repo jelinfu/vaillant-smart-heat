@@ -5,8 +5,13 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR"
 
 ADDON_DIR="${ROOT_DIR}/vaillant_smart_heat"
-export SMARTHEAT_DATA_DIR="${ROOT_DIR}/data"
-export SMARTHEAT_FRONTEND_DIST="${ADDON_DIR}/frontend/dist"
+if [ "${1:-}" = "--sandbox" ]; then
+  export SMARTHEAT_DATA_DIR="${ROOT_DIR}/data_sandbox"
+  echo "[SmartHeat] 以独立离线演示沙盒目录启动：${SMARTHEAT_DATA_DIR}"
+else
+  export SMARTHEAT_DATA_DIR="${SMARTHEAT_DATA_DIR:-${ROOT_DIR}/data}"
+fi
+export SMARTHEAT_FRONTEND_DIST="${SMARTHEAT_FRONTEND_DIST:-${ADDON_DIR}/frontend/dist}"
 
 if [ ! -d "${ADDON_DIR}/backend/.venv" ]; then
   echo "[SmartHeat] 正在创建 Python 虚拟环境并安装依赖..."

@@ -10,19 +10,17 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { api } from '../api';
-import { AdvancedParamsSection } from '../components/setup/AdvancedParamsSection';
-import { BetaBoosterSection, DEFAULT_BETA_BOOSTER } from '../components/setup/BetaBoosterSection';
 import { ReliabilitySection } from '../components/setup/ReliabilitySection';
 import { analyzeRoomEntityImpact, RoomSensorsSection } from '../components/setup/RoomSensorsSection';
+import { SystemProfileSection } from '../components/setup/SystemProfileSection';
 import type {
   AppConfig,
-  BetaBoosterConfig,
-  ControllerParams,
   ControlSnapshot,
   DiscoveredEntities,
   DriverModeChoice,
   EntityBinding,
   HAConfig,
+  HeatingSystemProfile,
   ReliabilityConfig,
 } from '../types';
 
@@ -35,7 +33,7 @@ interface SetupWizardProps {
 export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRefresh }) => {
   const [ha, setHa] = useState<HAConfig>(config.ha);
   const [entities, setEntities] = useState<EntityBinding>(config.entities);
-  const [params, setParams] = useState<ControllerParams>(config.params);
+  const [profile, setProfile] = useState<HeatingSystemProfile>(config.profile);
   const [scanResult, setScanResult] = useState<DiscoveredEntities | null>(null);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -66,15 +64,21 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
     }
   };
 
-  const handleSaveBetaBooster = async (next: BetaBoosterConfig, successText?: string) => {
+  const handleTestFan = async (fanReq: {
+    room_id: string;
+    fan_entity: string;
+    action: 'start' | 'stop';
+    speed_pct?: number;
+    duration_sec?: number;
+  }) => {
     setBusy(true);
     setToast(null);
     try {
-      await api.saveBetaBooster(next);
+      const res = await api.testRoomFan(fanReq);
+      showToast(res.message, res.ok);
       await onRefresh();
-      showToast(successText ?? 'Beta 脉冲速热与风扇联动配置已保存');
     } catch (e: unknown) {
-      showToast(e instanceof Error ? e.message : '保存 Beta 配置失败', false);
+      showToast(e instanceof Error ? e.message : '风扇控制测试失败', false);
     } finally {
       setBusy(false);
     }
@@ -86,7 +90,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
       prevConfigJsonRef.current = incoming;
       setHa(config.ha);
       setEntities(config.entities);
-      setParams(config.params);
+      setProfile(config.profile);
     }
   }, [config]);
 
@@ -209,15 +213,33 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
     await executeSaveEntities();
   };
 
-  const handleSaveParams = async () => {
+  const handleSaveProfile = async () => {
     setBusy(true);
     setToast(null);
     try {
-      await api.saveParams(params);
-      showToast('算法控制与防频繁启停保护参数已更新。', true);
+      await api.saveProfile(profile);
+      showToast('锅炉物理画像、舒适预设与覆盖参数已保存并生效。', true);
       await onRefresh();
     } catch (e: unknown) {
-      showToast(e instanceof Error ? e.message : '保存失败', false);
+      showToast(e instanceof Error ? e.message : '保存画像失败', false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetOverrides = async () => {
+    if (!window.confirm('确定清空全部专家参数手动覆盖并恢复当前预设推荐值吗？')) {
+      return;
+    }
+    setBusy(true);
+    setToast(null);
+    try {
+      const updated = await api.resetExpertOverrides();
+      setProfile(updated.profile);
+      showToast('已清空全部手动覆盖，恢复推荐预设值。', true);
+      await onRefresh();
+    } catch (e: unknown) {
+      showToast(e instanceof Error ? e.message : '重置覆盖项失败', false);
     } finally {
       setBusy(false);
     }
@@ -697,8 +719,10 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           savedRooms={config.entities.rooms}
           scanResult={scanResult}
           onlyEnabledRooms={onlyEnabledRooms}
+          busy={busy}
           onToggleOnlyEnabled={setOnlyEnabledRooms}
           onChangeRooms={(nextRooms) => setEntities((prev) => ({ ...prev, rooms: nextRooms }))}
+          onTestFan={handleTestFan}
         />
       </div>
 
@@ -726,23 +750,13 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
         />
       )}
 
-      <BetaBoosterSection
-        config={config.beta_booster ?? DEFAULT_BETA_BOOSTER}
-        snapshot={snapshot}
-        scanResult={scanResult}
-        rooms={entities.rooms}
-        busy={busy}
-        onSave={handleSaveBetaBooster}
-        onToast={(type, text) => showToast(text, type === 'ok')}
-        onRefresh={onRefresh}
-      />
-
-      <AdvancedParamsSection
-        params={params}
+      <SystemProfileSection
+        profile={profile}
         snapshot={snapshot}
         busy={busy}
-        onChange={setParams}
-        onSave={handleSaveParams}
+        onChange={setProfile}
+        onSave={handleSaveProfile}
+        onResetOverrides={handleResetOverrides}
         onToast={showToast}
       />
 

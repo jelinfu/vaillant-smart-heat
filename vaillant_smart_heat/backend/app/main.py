@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api.routes import router as api_router
+from .clock import Clock
 from .database import Database
 from .engine import HeatingEngine
 from .version import APP_VERSION
@@ -25,10 +26,14 @@ def _resolve_frontend_dist() -> Path:
     return Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 
 
-def create_app(db_path: Optional[Path] = None, start_background: bool = True) -> FastAPI:
-    """Application factory supporting both runtime server and pytest."""
-    db = Database(db_path=db_path)
-    engine = HeatingEngine(db=db, loop_interval_sec=30)
+def create_app(
+    db_path: Optional[Path] = None,
+    start_background: bool = True,
+    clock: Optional[Clock] = None,
+) -> FastAPI:
+    """Application factory supporting runtime server, replay, and deterministic tests."""
+    db = Database(db_path=db_path, clock=clock)
+    engine = HeatingEngine(db=db, loop_interval_sec=30, clock=clock)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -83,4 +88,14 @@ def create_app(db_path: Optional[Path] = None, start_background: bool = True) ->
     return app
 
 
-app = create_app()
+_default_app: Optional[FastAPI] = None
+
+
+def __getattr__(name: str) -> FastAPI:
+    """Lazily create default ASGI app so importing create_app has zero filesystem side effects."""
+    global _default_app
+    if name == "app":
+        if _default_app is None:
+            _default_app = create_app()
+        return _default_app
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

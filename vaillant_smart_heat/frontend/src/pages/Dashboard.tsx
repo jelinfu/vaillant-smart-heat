@@ -7,6 +7,7 @@ import {
   Car,
   Clock,
   Droplets,
+  Fan,
   Minus,
   Plus,
   RotateCcw,
@@ -32,10 +33,20 @@ interface DashboardProps {
   busy: boolean;
 }
 
-const GUARD_LABELS: Record<string, { text: string; tone: string }> = {
-  idle: { text: '待机中', tone: 'bg-[#fff0dc]/[0.08] text-[#F5E8D8] border-[#ffe8cc]/[0.18]' },
-  burning: { text: '稳态燃烧中', tone: 'bg-amber-400/18 text-[#FFD5A0] border-[#ffce8c]/42' },
-  deadband_hold: { text: '死区保温待机', tone: 'bg-emerald-400/16 text-[#A8E8CA] border-[#91e0bc]/36' },
+const THERMAL_LABELS: Record<string, { text: string; tone: string }> = {
+  standby_coast: { text: '零耗气待机休眠', tone: 'bg-emerald-400/16 text-[#A8E8CA] border-[#91e0bc]/36' },
+  preheat_boost: { text: '智能预热快拉', tone: 'bg-amber-400/22 text-[#FFE1B3] border-[#ffce8c]/48' },
+  active_burn: { text: '高穿透稳态燃烧', tone: 'bg-amber-400/18 text-[#FFD5A0] border-[#ffce8c]/42' },
+  dhw_recover: { text: '洗浴切阀柔和恢复', tone: 'bg-sky-400/16 text-[#BEE4F5] border-sky-200/35' },
+  open_loop_failsafe: { text: '气候补偿保底防冻', tone: 'bg-indigo-400/18 text-indigo-200 border-indigo-300/38' },
+};
+
+const FAN_BADGE_LABELS: Record<string, { text: string; cls: string }> = {
+  active_assist: { text: '助吹中', cls: 'border-[#ffce8c]/38 bg-amber-400/16 text-[#FFD5A0]' },
+  scavenge: { text: '余热榨取', cls: 'border-sky-200/35 bg-sky-400/15 text-[#BEE4F5]' },
+  emergency_stop: { text: '急停保护', cls: 'border-rose-300/35 bg-rose-500/14 text-rose-200' },
+  test: { text: '试转中', cls: 'border-[#ffce8c]/40 bg-amber-400/18 text-[#FFD5A0]' },
+  idle_silent: { text: '风扇待命', cls: 'border-[#ffe8cc]/[0.14] bg-[#fff0dc]/[0.06] text-[#E6D2BA]/75' },
 };
 
 function handleGlassPointerMove(e: React.PointerEvent<HTMLElement>) {
@@ -57,9 +68,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onHeroClockVisibilityChange,
   busy,
 }) => {
-  const { boiler, controller, guard, rooms } = snapshot;
-  const commute = snapshot.commute_status;
-  const guardBadge = GUARD_LABELS[guard.state] ?? GUARD_LABELS.idle;
+  const { boiler, strategy, thermal, rooms } = snapshot;
+  const occupancy = snapshot.occupancy_status;
+  const thermalBadge =
+    thermal.state === 'active_burn' && strategy.boiler_type === 'condensing_modulating'
+      ? { text: '连续低温燃烧', tone: THERMAL_LABELS.active_burn.tone }
+      : THERMAL_LABELS[thermal.state] ?? THERMAL_LABELS.standby_coast;
   const slopeSign = snapshot.indoor_slope_c_per_h >= 0 ? '+' : '';
   const weightedDisplay =
     snapshot.weighted_temp !== null && snapshot.weighted_temp !== undefined
@@ -220,7 +234,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   };
 
   const allFaults = [...(boiler.boiler_faults ?? []), ...(boiler.gateway_faults ?? [])];
-  const isStandbyHold = guard.state === 'deadband_hold';
+  const isStandbyHold = thermal.state === 'standby_coast';
   const comfortProgressPct =
     snapshot.weighted_temp !== null && snapshot.weighted_temp !== undefined
       ? Math.max(15, Math.min(100, 100 - Math.max(0, displayedTarget - snapshot.weighted_temp) * 35))
@@ -267,12 +281,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
       )}
 
       {/* TRV Choking Diagnostic Banner */}
-      {guard.trv_choking_alert && (
+      {thermal.trv_choking_alert && (
         <div className="flex items-start gap-3 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-rose-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" />
           <div className="text-sm leading-relaxed">
             <div className="font-semibold text-rose-200">暖气片水路/机械温控阀异常预警</div>
-            <p className="mt-0.5 text-rose-100/90">{guard.trv_alert_message}</p>
+            <p className="mt-0.5 text-rose-100/90">{thermal.trv_alert_message}</p>
           </div>
         </div>
       )}
@@ -319,12 +333,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
       )}
 
       {/* Apple Calendar Link Expiry / Sync Warning */}
-      {commute?.enabled && commute.calendar_warning && (
+      {occupancy?.enabled && occupancy.calendar_warning && (
         <div className="flex items-start gap-3 rounded-2xl border border-amber-300/35 bg-amber-400/12 p-4 text-amber-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl">
           <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
           <div className="text-sm leading-relaxed">
             <div className="font-semibold text-amber-200">排班日历订阅提醒</div>
-            <p className="mt-0.5 text-amber-100/90">{commute.calendar_warning}</p>
+            <p className="mt-0.5 text-amber-100/90">{occupancy.calendar_warning}</p>
           </div>
         </div>
       )}
@@ -359,9 +373,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </span>
               )}
             </div>
-            <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium shadow-[inset_0_1px_0_rgba(255,248,236,0.18)] ${guardBadge.tone}`}>
+            <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium shadow-[inset_0_1px_0_rgba(255,248,236,0.18)] ${thermalBadge.tone}`}>
               <ShieldCheck className="h-3.5 w-3.5" />
-              {guardBadge.text}
+              {thermalBadge.text}
             </span>
           </div>
 
@@ -371,13 +385,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
           )}
 
-          {commute?.enabled && (
+          {occupancy?.enabled && (
             <div className="glass-well mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-xs">
               <div className="flex items-center gap-2 text-[#F5E8D8]/90">
                 <CalendarClock className="h-3.5 w-3.5 shrink-0 text-[#FFD5A0]" />
-                <span>{commute.detail}</span>
+                <span>{occupancy.detail}</span>
               </div>
-              {commute.state === 'eco_active' && onComingHome && (
+              {occupancy.mode === 'away_eco' && onComingHome && (
                 <button
                   type="button"
                   disabled={busy}
@@ -387,7 +401,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   <Car className="h-3.5 w-3.5" /> 准备回家
                 </button>
               )}
-              {(commute.arrival_boost_active || commute.coming_home_active) && onCancelBoost && (
+              {(occupancy.arrival_boost_active || occupancy.coming_home_active) && onCancelBoost && (
                 <button
                   type="button"
                   disabled={busy}
@@ -452,7 +466,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   {snapshot.indoor_slope_c_per_h.toFixed(2)} °C/h
                 </span>
                 <span className="glass-pill rounded-full px-2.5 py-1 tabular-nums">
-                  30分钟预测：<strong className="text-[#FFD5A0]">{controller.trend_prediction_30m.toFixed(1)}°C</strong>
+                  30分钟预测：<strong className="text-[#FFD5A0]">{strategy.trend_prediction_30m.toFixed(1)}°C</strong>
                 </span>
                 <span className="glass-pill rounded-full px-2.5 py-1 tabular-nums">
                   室外 {snapshot.outdoor_temp !== null && snapshot.outdoor_temp !== undefined ? `${snapshot.outdoor_temp.toFixed(1)}°C` : '--'}
@@ -512,24 +526,37 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <div className="flex items-center gap-2">
               <span
                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                  isStandbyHold ? 'bg-[#70CAA1]' : guard.state === 'burning' ? 'bg-[#F4A34A]' : 'bg-[#D8C2AA]/60'
+                  isStandbyHold ? 'bg-[#70CAA1]' : thermal.state === 'active_burn' || thermal.state === 'preheat_boost' ? 'bg-[#F4A34A]' : thermal.state === 'dhw_recover' ? 'bg-[#7CC4E8]' : 'bg-[#A5B4FC]'
                 }`}
               />
               <span>
-                <span className="font-medium text-[#E6D2BA]/70">保护状态：</span>
-                {guard.reason}
+                <span className="font-medium text-[#E6D2BA]/70">热力学状态：</span>
+                {thermal.reason}
               </span>
             </div>
-            {(Boolean(guard.post_dhw_recovery_remaining_sec) || guard.deficit_relaxed) && (
+            {(Boolean(thermal.post_dhw_recovery_remaining_sec) ||
+              thermal.deficit_relaxed ||
+              thermal.sensor_lag_guard_active ||
+              thermal.predictive_wake_triggered) && (
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                {Boolean(guard.post_dhw_recovery_remaining_sec) && (
+                {Boolean(thermal.post_dhw_recovery_remaining_sec) && (
                   <span className="rounded-full border border-sky-200/35 bg-sky-400/15 px-2 py-0.5 text-[#BEE4F5]">
-                    浴后柔和恢复 · 剩 {Math.max(1, Math.ceil((guard.post_dhw_recovery_remaining_sec ?? 0) / 60))} 分钟
+                    浴后柔和恢复 · 剩 {Math.max(1, Math.ceil((thermal.post_dhw_recovery_remaining_sec ?? 0) / 60))} 分钟
                   </span>
                 )}
-                {guard.deficit_relaxed && (
+                {thermal.deficit_relaxed && (
                   <span className="rounded-full border border-[#ffce8c]/35 bg-amber-400/15 px-2 py-0.5 text-[#FFD5A0]">
-                    欠温 {guard.deficit_duration_min ?? 0} 分钟 · 已放宽节流至 1.0°C
+                    欠温 {thermal.deficit_duration_min ?? 0} 分钟 · 已放宽节流至 1.0°C
+                  </span>
+                )}
+                {thermal.sensor_lag_guard_active && (
+                  <span className="rounded-full border border-indigo-300/35 bg-indigo-400/15 px-2 py-0.5 text-indigo-200">
+                    传感器滞后保护 · {thermal.sensor_lag_minutes ?? 0} 分钟
+                  </span>
+                )}
+                {thermal.predictive_wake_triggered && (
+                  <span className="rounded-full border border-[#ffce8c]/35 bg-amber-400/15 px-2 py-0.5 text-[#FFD5A0]">
+                    斜率预判提前唤醒
                   </span>
                 )}
               </div>
@@ -665,10 +692,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     />
                   </div>
                   <div
-                    className="mt-1.5 flex items-center justify-between text-[11px] text-[#E6D2BA]/68"
+                    className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#E6D2BA]/68"
                     title={room.temp_entity}
                   >
-                    <span>
+                    <span className="truncate">
                       {room.stale
                         ? '传感器离线'
                         : room.open_window
@@ -681,6 +708,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         ? '仅作面板参考 · 不参与控温'
                         : '在线 · 参与加权控温'}
                     </span>
+                    {room.fan_status?.enabled && room.fan_status.state !== 'disabled' && (() => {
+                      const fb = FAN_BADGE_LABELS[room.fan_status.state] ?? FAN_BADGE_LABELS.idle_silent;
+                      return (
+                        <span
+                          title={room.fan_status.reason}
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${fb.cls}`}
+                        >
+                          <Fan className="h-2.5 w-2.5" />
+                          {room.fan_status.fan_on
+                            ? `${room.fan_status.gear_label ?? `${room.fan_status.target_speed_pct}%`}`
+                            : fb.text}
+                        </span>
+                      );
+                    })()}
                   </div>
                 </div>
               );

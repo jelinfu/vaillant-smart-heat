@@ -13,14 +13,13 @@ import {
 import { api } from '../api';
 import { CommutePresenceCard } from '../components/schedule/CommutePresenceCard';
 import type {
-  CommuteEcoStatus,
-  ControllerParams,
   EntityCandidate,
   GasBillingSummary,
+  OccupancyConfig,
+  OccupancyStatus,
   RoomSensorConfig,
   ScheduleBlock,
   WeatherForecastResponse,
-  WorkCalendarConfig,
 } from '../types';
 
 interface ScheduleProps {
@@ -28,13 +27,12 @@ interface ScheduleProps {
   rooms: RoomSensorConfig[];
   warmupRate?: number;
   outdoorTemp?: number | null;
-  params?: ControllerParams;
   thermalModel?: { heat_gain: number; loss_u: number };
   gasBillingSummary?: GasBillingSummary;
-  workCalendar?: WorkCalendarConfig;
-  commuteStatus?: CommuteEcoStatus;
+  occupancy?: OccupancyConfig;
+  occupancyStatus?: OccupancyStatus;
   onSave: (schedules: ScheduleBlock[]) => Promise<void>;
-  onSaveWorkCalendar?: (wc: WorkCalendarConfig) => Promise<void>;
+  onSaveOccupancy?: (occ: OccupancyConfig) => Promise<void>;
   onSyncWorkCalendar?: () => Promise<void>;
 }
 
@@ -161,23 +159,21 @@ function computeRoomShares(blk: ScheduleBlock, activeRooms: RoomSensorConfig[]):
   return shares;
 }
 
-const DEFAULT_WORK_CALENDAR: WorkCalendarConfig = {
+const DEFAULT_OCCUPANCY: OccupancyConfig = {
   enabled: false,
   ics_url: '',
   work_keywords: '班,值班',
   leave_early_minutes: 60,
   commute_minutes: 35,
   preheat_grace_minutes: 45,
-  eco_target_temp: 20.0,
+  eco_target_temp: 19.9,
   away_mode_scope: 'shift_only',
   away_debounce_minutes: 15,
-  home_occupancy_entity: null,
   home_occupancy_entities: [],
   presence_sensor_entity: null,
   illuminance_sensor_entity: null,
   light_on_lux_threshold: 25,
   light_off_lux_threshold: 15,
-  shift_departure_coast_enabled: false,
   shift_away_check_before_min: 30,
   sync_homekit_occupancy_switch: true,
   any_away_require_dark: true,
@@ -191,10 +187,10 @@ export const Schedule: React.FC<ScheduleProps> = ({
   warmupRate = 1.2,
   outdoorTemp,
   gasBillingSummary,
-  workCalendar,
-  commuteStatus,
+  occupancy,
+  occupancyStatus,
   onSave,
-  onSaveWorkCalendar,
+  onSaveOccupancy,
   onSyncWorkCalendar,
 }) => {
   const activeRooms = rooms.filter((r) => r.enabled);
@@ -204,10 +200,10 @@ export const Schedule: React.FC<ScheduleProps> = ({
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [forecast, setForecast] = useState<WeatherForecastResponse | null>(null);
-  const [calCfg, setCalCfg] = useState<WorkCalendarConfig>(
-    () => workCalendar ?? DEFAULT_WORK_CALENDAR
+  const [calCfg, setCalCfg] = useState<OccupancyConfig>(
+    () => occupancy ?? DEFAULT_OCCUPANCY
   );
-  const lastServerCalRef = useRef<string>(JSON.stringify(workCalendar ?? DEFAULT_WORK_CALENDAR));
+  const lastServerCalRef = useRef<string>(JSON.stringify(occupancy ?? DEFAULT_OCCUPANCY));
   const [occCandidates, setOccCandidates] = useState<EntityCandidate[]>([]);
   const [illuminanceCandidates, setIlluminanceCandidates] = useState<EntityCandidate[]>([]);
   const [calSaving, setCalSaving] = useState(false);
@@ -223,13 +219,13 @@ export const Schedule: React.FC<ScheduleProps> = ({
   }, [schedules]);
 
   useEffect(() => {
-    if (!workCalendar) return;
-    const incoming = JSON.stringify(workCalendar);
+    if (!occupancy) return;
+    const incoming = JSON.stringify(occupancy);
     if (incoming !== lastServerCalRef.current) {
       lastServerCalRef.current = incoming;
-      setCalCfg(workCalendar);
+      setCalCfg(occupancy);
     }
-  }, [workCalendar]);
+  }, [occupancy]);
 
   useEffect(() => {
     api.getWeatherForecast().then(setForecast).catch(() => {});
@@ -683,14 +679,14 @@ export const Schedule: React.FC<ScheduleProps> = ({
         })}
       </div>
 
-      {onSaveWorkCalendar && (
+      {onSaveOccupancy && (
         <CommutePresenceCard
           calCfg={calCfg}
           calDirty={calDirty}
           calSaving={calSaving}
           calSyncing={calSyncing}
           calMsg={calMsg}
-          commuteStatus={commuteStatus}
+          occupancyStatus={occupancyStatus}
           occCandidates={occCandidates}
           illuminanceCandidates={illuminanceCandidates}
           onChange={setCalCfg}
@@ -698,7 +694,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
             setCalSaving(true);
             setCalMsg(null);
             try {
-              await onSaveWorkCalendar(calCfg);
+              await onSaveOccupancy(calCfg);
               lastServerCalRef.current = JSON.stringify(calCfg);
               setCalMsg({ ok: true, text: '日历订阅与多人在室节能规则已保存生效。' });
             } catch (e: unknown) {

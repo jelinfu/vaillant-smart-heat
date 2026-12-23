@@ -85,7 +85,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
           outdoor_temp: p.outdoor_temp,
           flow_temp: p.flow_temp,
           dhw_active: Boolean(p.dhw_active),
-          eco_active: p.commute_state === 'eco_active',
+          eco_active: p.occupancy_mode === 'away_eco' || p.commute_state === 'eco_active',
           boiler_burning: Boolean(p.boiler_burning),
         };
       }),

@@ -7,7 +7,7 @@ import logging
 from typing import Any, Dict, List, Optional, Set
 
 from .ha_client import HAClient
-from .models import BoilerStatus, GuardStatus, HAConfig
+from .models import BoilerStatus, HAConfig, ThermalStatus
 
 logger = logging.getLogger("smartheat.notifier")
 
@@ -45,7 +45,7 @@ class AlertNotifier:
         ha_cfg: HAConfig,
         now_utc: datetime,
         rooms: List[Any],
-        guard_status: GuardStatus,
+        thermal_status: ThermalStatus,
         boiler: BoilerStatus,
         calendar_warning: Optional[str] = None,
     ) -> None:
@@ -80,12 +80,12 @@ class AlertNotifier:
                 f"{'、'.join(recovered)} 温湿度计已恢复数据上报，系统已自动切回真实传感器测温。",
                 now_utc,
             )
-        if guard_status.trv_choking_alert and guard_status.trv_alert_message:
+        if thermal_status.trv_choking_alert and thermal_status.trv_alert_message:
             await self.send_rate_limited_alert(
                 ha_cfg,
                 "trv_choking",
                 "威能智能供暖：暖气片水路预警",
-                guard_status.trv_alert_message,
+                thermal_status.trv_alert_message,
                 now_utc,
             )
         if boiler.gateway_offline:

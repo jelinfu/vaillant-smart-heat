@@ -1,7 +1,7 @@
 # 威能智能供暖系统 · Vaillant SmartHeat
 
 [![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fjelinfu%2Fvaillant-smart-heat)
-![Version](https://img.shields.io/badge/Version-v4.2.1-f59e0b?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v5.0.0-f59e0b?style=flat-square)
 ![Arch](https://img.shields.io/badge/HAOS%20Add--on-aarch64%20%7C%20amd64-03a9f4?style=flat-square)
 ![PWA](https://img.shields.io/badge/Mobile-PWA%20Ready-10b981?style=flat-square)
 
@@ -28,11 +28,12 @@
 - 内置本地燃气**一 / 二 / 三阶梯气价配置**，实时折算今日、昨日与本月采暖燃气量（`m³`）和电费级清晰度的人民币账单（`¥`）；
 - 支持随时输入燃气表实抄读数进行校准，并可在趋势页直接模拟「降 0.5°C 一周能省多少钱」。
 
-### 4. 室内外双闭环 + 硬件深度协同 + 自学习 2.0
-- **多房间分时段加权与挪动阻尼**：白天侧重客厅/书房、夜间侧重卧室，权重滑块 100% 自动平衡；开窗通风骤降或单房间传感器被手持挪动时自动隔离或阻尼限幅，防止锅炉盲目猛烧。
-- **双闭环防过冲 + 三通阀浴后柔和恢复**：叠加未来 2 小时天气前馈、7 天用气预估与室内升温斜率阻尼，在余热散尽前提前收火；针对两用炉生活热水优先切断暖气的物理机制，支持可配置**洗浴柔和恢复窗口**（冻结积分与防过冲限幅），彻底告别洗完澡后水温冲高锯齿；持续欠温（默认 `≥ 0.3°C` 满 `30 分钟`）时自适应放宽下发节流至 `1.0°C`。
-- **热状态持久化与硬件级防短循环**：优先读取 `vaillant_plus` 暴露的 `CH_startTimes` 硬件点火计数校准短循环（兼容软件 `<45s` 短火过滤），并将 PID 积分、死区状态与恢复窗口持久化至 SQLite，重启/升级 Add-on 在保留窗口内（默认 `120 分钟`）无缝接管。
-- **斜率/截距解耦自学习与安全审批**：结合多日室外温区分箱，仅在存在 `≥ 4°C` 跨温区偏差时调整 `curve_slope`，日常单温区偏移仅平移基础水温 `curve_intercept`；全部调优建议需人工点击 **「采纳并生效」** 才写入参数，且支持任意版本一键回滚。
+### 4. V5.0 双物理策略 + 统一 5 态机 + 闭环回放沙盒 + 自学习 3.0
+- **双锅炉物理策略 & 显式 5 态 `ThermalFSM`**：默认 `standard_radiator`（常规炉+暖气片：`64–70°C` 高穿透燃烧 + `30°C` 零耗气待机 + `15 分钟` 斜率预测唤醒），并支持一键切换 `condensing_modulating`（冷凝炉：`38–58°C` 连续低温调制）；内置三通阀浴后柔和恢复、开窗隔离、单传感器挪动阻尼与气候补偿保底防冻。
+- **多房间单向暖气片风扇协同**：按房间独立配置与试转（欠温分级、`0s` 急停、`150s` 低温确认、`180s/240s` 防抽风），仅强化本房间对流散热，绝不反向扰动锅炉水温设定。
+- **意图驱动画像 + 零隐藏上限专家覆盖抽屉**：日常仅需选择锅炉类型与三档舒适预设（柔和省气 / 均衡舒适 / 强劲穿透）；专家覆盖项直接生效且支持一键清空恢复推荐预设。
+- **历史闭环回放沙盒 & 结构化自学习 3.0**：在「趋势与自学习」页内置 `24/48/72h` What-If 回放对比，量化待机率、点火次数、`<64°C` 短循环时长与预计耗气变化；自学习 3.0 仅依据结构化遥测枚举校准曲线斜率、截距与预热速度，锁定死区与 `Kp/Kd` 并保留审批与一键回滚。
+- **原子无损 V4→V5 迁移与热状态持久化**：旧版升级自动原子备份 `smartheat.v4.bak.db`，并跨重启恢复状态机检查点与 `CH_startTimes` / 软件消抖点火计数。
 
 ### 5. 全系威能网关三模式自适应 · 实时事件驱动 PWA
 接入后自动扫描 Home Assistant 实体并匹配最佳驱动方式，通过 HA WebSocket 实时事件驱动（关键状态翻转 1.5s 防抖响应）与轻量分包 PWA（首屏极速加载、顶部/主卡滚动联动北京时间与同步活性锚点、复盘趋势图叠加洗浴/节能/燃烧事件底色图层），同时集成水泵、风机、eBUS 通信、缺水故障告警及生活热水 `0.5°C` 快捷控温：
@@ -52,7 +53,7 @@
 | 趋势与自学习 · 水力平衡 & 曲线复盘 | 连接与实体向导 · 自动扫描 & 三模式识别 |
 | :---: | :---: |
 | ![趋势与自学习](docs/images/analytics.png) | ![连接与实体向导](docs/images/setup.png) |
-| **深度复盘**：水力诊断、洗浴/节能/燃烧事件底色复盘与解耦自学习 2.0 | **零门槛上手**：一键扫描 HA 实体、热保护参数自定义与观察/接管切换 |
+| **深度复盘**：历史闭环回放沙盒、事件底色复盘与结构化自学习 3.0 | **零门槛上手**：锅炉物理画像与舒适预设、多房间单向风扇协同与观察/接管切换 |
 
 ---
 
@@ -60,14 +61,14 @@
 
 ```mermaid
 flowchart LR
-    A["小米/Aqara 多房间传感器"] --> B["开窗/挪动阻尼 + 加权室温"]
-    C["ICS 日历 + 多实体 OR 在室融合"] --> D["有效目标室温 (节能/预热/常驻)"]
-    E["室外温度 + 天气预报 + 硬件状态"] --> F["双闭环 PID + 浴后恢复 + 欠温放宽"]
+    A["小米/Aqara 多房间传感器"] --> B["SensorFusion (备路/开窗/挪动阻尼)"]
+    C["ICS 日历 + 多实体 OR 在室融合"] --> D["ScheduleEngine + OccupancyEngine"]
+    E["室外温度 + 天气预报 + 硬件状态"] --> F["统一 5 态 ThermalFSM + 双锅炉物理策略"]
     B --> F
     D --> F
-    F --> G["最小启停护栏 (CH_startTimes) + 持久化"]
-    G --> H["WS 事件驱动下发 (Mode A/B/C)"]
-    H --> I["SQLite 记录 -> 事件复盘 / 水力诊断 / 自学习 2.0"]
+    F --> G["Mode A/B/C 实时下发 + 重启热恢复"]
+    F -.单向协同.-> H["MultiRoomFanSynergy (独立房间风扇)"]
+    G --> I["SQLite 结构化遥测 -> 回放沙盒 / 水力诊断 / 自学习 3.0"]
 ```
 
 ---
@@ -93,6 +94,7 @@ flowchart LR
 <summary><b>数据持久化与旧版数据库迁移说明</b></summary>
 
 - 若此前通过源码或其它方式运行过 SmartHeat，可在首次启动本加载项前将原有的 `smartheat.db` 放入 HAOS 宿主机 `/share/vaillant-smart-heat/smartheat.db`，系统首次启动时会自动导入至 `/data/smartheat.db`。
+- 从 `V1–V4` 升级至 **`V5.0.0`** 时，启动流程会在执行任何表结构变更前先通过 SQLite 原子备份生成 `/data/smartheat.v4.bak.db`，再无损迁移实体、排程、风扇绑定（`beta_booster` → `RoomSensorConfig.fan`）、在室规则（`work_calendar` → `occupancy`）、阶梯气价与历史遥测，并自动清理旧版易引发短循环的死区/`Kp`/`Kd`/`min_flow_temp` 残留；如需回退 `:4.2.1` 或 `:4.1.3`，只需切回对应镜像并将 `smartheat.v4.bak.db` 还原为 `smartheat.db` 即可。
 - 此后所有排程、自学习记录、抄表校准与配置均持久化保存在 `/data/smartheat.db`，加载项重启或自动升级版本均不会丢失历史数据。
 
 </details>
@@ -103,7 +105,8 @@ flowchart LR
 ```bash
 git clone https://github.com/jelinfu/vaillant-smart-heat.git
 cd vaillant-smart-heat
-./start.sh
+./start.sh --sandbox   # 独立离线演示沙盒目录 data_sandbox（推荐）
+# 或 ./start.sh        # 使用默认 data/ 目录（亦尊重外部 SMARTHEAT_DATA_DIR）
 ```
 
 启动后浏览器访问 `http://localhost:8099`。首次启动默认处于 **「本地演示沙盒 + 观察模式（只算不下发）」**，不会控制真实锅炉，适合体验完整 UI、水力平衡诊断与 24 小时数字孪生推演。

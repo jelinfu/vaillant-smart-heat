@@ -1,17 +1,17 @@
 import React, { useState } from 'react';
 import { Calendar, Check, Home, Minus, Plus, RefreshCw, Save, SunMedium, Users, X } from 'lucide-react';
-import type { CommuteEcoStatus, EntityCandidate, WorkCalendarConfig } from '../../types';
+import type { EntityCandidate, OccupancyConfig, OccupancyStatus } from '../../types';
 
 interface CommutePresenceCardProps {
-  calCfg: WorkCalendarConfig;
+  calCfg: OccupancyConfig;
   calDirty: boolean;
   calSaving: boolean;
   calSyncing: boolean;
   calMsg: { ok: boolean; text: string } | null;
-  commuteStatus?: CommuteEcoStatus;
+  occupancyStatus?: OccupancyStatus;
   occCandidates: EntityCandidate[];
   illuminanceCandidates?: EntityCandidate[];
-  onChange: (next: WorkCalendarConfig) => void;
+  onChange: (next: OccupancyConfig) => void;
   onSave: () => Promise<void>;
   onSync?: () => Promise<void>;
 }
@@ -22,7 +22,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
   calSaving,
   calSyncing,
   calMsg,
-  commuteStatus,
+  occupancyStatus,
   occCandidates,
   illuminanceCandidates = [],
   onChange,
@@ -31,18 +31,13 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
 }) => {
   const [customEntity, setCustomEntity] = useState('');
 
-  const selectedEntities = (() => {
-    const list = calCfg.home_occupancy_entities ?? [];
-    if (list.length > 0) return list;
-    return calCfg.home_occupancy_entity ? [calCfg.home_occupancy_entity] : [];
-  })();
+  const selectedEntities = calCfg.home_occupancy_entities ?? [];
 
   const updateSelectedEntities = (nextList: string[]) => {
     const deduped = Array.from(new Set(nextList.map((s) => s.trim()).filter(Boolean)));
     onChange({
       ...calCfg,
       home_occupancy_entities: deduped,
-      home_occupancy_entity: deduped[0] ?? null,
     });
   };
 
@@ -120,9 +115,9 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         </div>
       )}
 
-      {commuteStatus?.calendar_warning && (
+      {occupancyStatus?.calendar_warning && (
         <div className="mt-3 rounded-xl border border-amber-300/35 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-300">
-          {commuteStatus.calendar_warning}
+          {occupancyStatus.calendar_warning}
         </div>
       )}
 
@@ -136,11 +131,11 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
           />
           <span className="font-medium">开启排班日历订阅 & 家庭离家节能联动</span>
         </label>
-        {commuteStatus && (
+        {occupancyStatus && (
           <span className="text-[11px] text-slate-400">
-            当前状态：<strong className="text-amber-300">{commuteStatus.detail}</strong>
-            {commuteStatus.home_occupied !== null && commuteStatus.home_occupied !== undefined && (
-              <> · 家中：{commuteStatus.home_occupied ? '有人' : '无人'}</>
+            当前状态：<strong className="text-amber-300">{occupancyStatus.detail}</strong>
+            {occupancyStatus.home_occupied !== null && occupancyStatus.home_occupied !== undefined && (
+              <> · 家中：{occupancyStatus.home_occupied ? '有人' : '无人'}</>
             )}
           </span>
         )}
@@ -194,7 +189,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
             <div className="mt-2.5 flex flex-wrap gap-2">
               {occCandidates.map((c) => {
                 const selected = selectedEntities.includes(c.entity_id);
-                const isOccupied = commuteStatus?.occupied_entities?.includes(c.entity_id);
+                const isOccupied = occupancyStatus?.occupied_entities?.includes(c.entity_id);
                 return (
                   <button
                     key={c.entity_id}
@@ -277,27 +272,26 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
               <SunMedium className="h-3.5 w-3.5 text-amber-400" />
               客厅「人在传感器 + 光照度」防宠物联合感知（可选）
             </div>
-            {commuteStatus?.presence_lux_state && commuteStatus.presence_lux_state !== 'disabled' && (
+            {occupancyStatus?.presence_lux_state && occupancyStatus.presence_lux_state !== 'disabled' && (
               <span
                 className={`rounded-md border px-2 py-0.5 text-[10px] ${
-                  commuteStatus.presence_lux_state === 'confirmed_human' ||
-                  commuteStatus.presence_lux_state === 'shift_checked_home' ||
-                  commuteStatus.presence_lux_state === 'short_outing_light_hold'
+                  occupancyStatus.presence_lux_state === 'confirmed_human' ||
+                  occupancyStatus.presence_lux_state === 'shift_checked_home' ||
+                  occupancyStatus.presence_lux_state === 'short_outing_light_hold'
                     ? 'border-emerald-300/30 bg-emerald-400/15 text-emerald-300'
-                    : commuteStatus.presence_lux_state === 'pet_filtered' ||
-                      commuteStatus.presence_lux_state === 'departure_coasting'
+                    : occupancyStatus.presence_lux_state === 'pet_filtered'
                     ? 'border-sky-300/30 bg-sky-400/15 text-sky-300'
-                    : commuteStatus.presence_lux_state === 'shift_missed_away_synced'
+                    : occupancyStatus.presence_lux_state === 'shift_missed_away_synced'
                     ? 'border-amber-300/35 bg-amber-400/15 text-amber-300'
                     : 'border-white/[0.13] bg-white/[0.09] text-slate-300'
                 }`}
               >
-                {commuteStatus.presence_lux_detail}
+                {occupancyStatus.presence_lux_detail}
               </span>
             )}
           </div>
           <p className="mt-1 text-[11px] text-slate-300/75">
-            按班表出门窗口智能协同：支持可选出门滑行、上班前 N 分钟人在与光照漏切核验（无人且关灯自动同步 HomeKit 切离家；有人或亮灯维持舒适）、离家防宠物暗光过滤，以及下班晚到保温宽限期。
+            按班表出门窗口智能协同：支持上班前 N 分钟人在与光照漏切核验（无人且关灯自动同步 HomeKit 切离家；有人或亮灯维持舒适）、离家防宠物暗光过滤，以及下班晚到保温宽限期。
           </p>
 
           <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
@@ -420,17 +414,6 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
             </div>
 
             <div className="flex flex-wrap gap-x-5 gap-y-2 pt-0.5 sm:col-span-2 lg:col-span-5">
-              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={calCfg.shift_departure_coast_enabled ?? false}
-                  onChange={(e) =>
-                    onChange({ ...calCfg, shift_departure_coast_enabled: e.target.checked })
-                  }
-                  className="h-3.5 w-3.5 accent-amber-500"
-                />
-                <span>出门时间起先 30°C 低温滑行（等待核验/HomeKit 切离家）</span>
-              </label>
               <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
                 <input
                   type="checkbox"
@@ -593,13 +576,13 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         </span>
       </div>
 
-      {commuteStatus && commuteStatus.upcoming_shifts.length > 0 && (
+      {occupancyStatus && occupancyStatus.upcoming_shifts.length > 0 && (
         <div className="mt-3 border-t border-white/[0.10] pt-3">
           <div className="mb-2 text-[11px] font-medium text-slate-300">
-            已解析到的近期排班日程（共 {commuteStatus.upcoming_shifts_count} 场）
+            已解析到的近期排班日程（共 {occupancyStatus.upcoming_shifts_count} 场）
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {commuteStatus.upcoming_shifts.slice(0, 6).map((sh) => {
+            {occupancyStatus.upcoming_shifts.slice(0, 6).map((sh) => {
               const s = new Date(sh.start_iso);
               const e = new Date(sh.end_iso);
               const dep = sh.depart_home_iso ? new Date(sh.depart_home_iso) : null;

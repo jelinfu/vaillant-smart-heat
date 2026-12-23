@@ -1,4 +1,8 @@
-"""Self-learning historical thermal model identification & bounded parameter tuning."""
+"""Self-Learning 3.0: structured-state RC identification & bounded curve calibration.
+
+Strictly refuses to mutate deadbands or Kp/Kd so learning can never induce short-cycling.
+Zero Chinese string matching on guard_reason.
+"""
 
 from __future__ import annotations
 
@@ -7,35 +11,30 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from .clock import Clock, SystemClock
 from .database import Database
-from .models import ControllerParams, LearningSnapshot
+from .models import HeatingSystemProfile, LearningSnapshot
 
 
 class SelfLearningEngine:
-    """Fits a 1st-order RC thermal model from historical telemetry and nudges controller params."""
+    """Identifies 1R1C house parameters and proposes approval-based curve & warmup calibration."""
 
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, clock: Optional[Clock] = None) -> None:
         self.db = db
+        self.clock: Clock = clock or SystemClock()
 
     @staticmethod
-    def _extract_tunable_dict(params: ControllerParams) -> Dict[str, float]:
+    def _extract_tunable_dict(profile: HeatingSystemProfile) -> Dict[str, float]:
         return {
-            "curve_slope": round(params.curve_slope, 3),
-            "curve_intercept": round(params.curve_intercept, 3),
-            "kd": round(params.kd, 3),
-            "kp": round(params.kp, 3),
-            "hysteresis_c": round(params.hysteresis_c, 3),
-            "estimated_warmup_rate_c_per_h": round(params.estimated_warmup_rate_c_per_h, 2),
-            "ki": round(params.ki, 2),
-            "max_flow_temp": round(params.max_flow_temp, 1),
+            "curve_slope": round(profile.curve_slope, 3),
+            "curve_intercept": round(profile.curve_intercept, 2),
+            "estimated_warmup_rate_c_per_h": round(profile.estimated_warmup_rate_c_per_h, 2),
         }
 
     @staticmethod
     def _estimate_thermal_rc(rows: List[Dict[str, Any]]) -> Tuple[float, float]:
-        """Identify (heat_gain_coeff, heat_loss_u) via ridge-regularized least squares."""
         xs: List[List[float]] = []
         ys: List[float] = []
-
         for i in range(1, len(rows)):
             prev = rows[i - 1]
             curr = rows[i]
@@ -47,13 +46,13 @@ class SelfLearningEngine:
                 continue
             try:
                 dt_h = (
-                    datetime.fromisoformat(curr["ts"]) - datetime.fromisoformat(prev["ts"])
+                    datetime.fromisoformat(str(curr["ts"]).replace("Z", "+00:00"))
+                    - datetime.fromisoformat(str(prev["ts"]).replace("Z", "+00:00"))
                 ).total_seconds() / 3600.0
             except ValueError:
                 continue
             if dt_h <= 0.01 or dt_h > 0.5:
                 continue
-
             dtemp_dt = (float(t_in_curr) - float(t_in_prev)) / dt_h
             if abs(dtemp_dt) > 3.0 or abs(float(t_in_curr) - float(t_in_prev)) > 1.2:
                 continue
@@ -68,22 +67,16 @@ class SelfLearningEngine:
 
         x_mat = np.array(xs, dtype=float)
         y_vec = np.array(ys, dtype=float)
-        # Ridge regularization (X^T X + lambda I) w = X^T y
         lam = 1e-2
-        xtx = x_mat.T @ x_mat + lam * np.eye(3)
-        w = np.linalg.solve(xtx, x_mat.T @ y_vec)
-
-        # Second-pass robust outlier trimming on residuals
+        w = np.linalg.solve(x_mat.T @ x_mat + lam * np.eye(3), x_mat.T @ y_vec)
         residuals = np.abs(y_vec - x_mat @ w)
         inliers = residuals <= 1.5
-        if int(np.sum(inliers)) >= 12 and int(np.sum(inliers)) < len(ys):
+        if 12 <= int(np.sum(inliers)) < len(ys):
             x_in = x_mat[inliers]
             y_in = y_vec[inliers]
             w = np.linalg.solve(x_in.T @ x_in + lam * np.eye(3), x_in.T @ y_in)
 
-        heat_gain = float(max(0.005, min(0.25, w[0])))
-        loss_u = float(max(0.005, min(0.20, w[1])))
-        return round(heat_gain, 4), round(loss_u, 4)
+        return round(float(max(0.005, min(0.25, w[0]))), 4), round(float(max(0.005, min(0.20, w[1]))), 4)
 
     @staticmethod
     def _extract_steady_metrics(
@@ -103,7 +96,10 @@ class SelfLearningEngine:
             wt = r.get("weighted_temp")
             tg = r.get("target_temp")
             out_t = r.get("outdoor_temp")
-            guard_txt = str(r.get("guard_reason") or "")
+            t_state = str(r.get("thermal_state") or "active_burn")
+            s_phase = str(r.get("schedule_phase") or "steady")
+            o_mode = str(r.get("occupancy_mode") or r.get("commute_state") or "disabled")
+
             row_ts: Optional[datetime] = None
             raw_ts = r.get("ts")
             if raw_ts:
@@ -123,11 +119,7 @@ class SelfLearningEngine:
                     ramp_peak_target = tg_val
                 elif tg_val <= prev_target - 0.15 and row_ts is not None:
                     cooldown_until = row_ts + timedelta(minutes=120)
-                    ramp_peak_target = (
-                        max(ramp_peak_target, prev_target)
-                        if ramp_peak_target is not None
-                        else prev_target
-                    )
+                    ramp_peak_target = max(ramp_peak_target, prev_target) if ramp_peak_target is not None else prev_target
                 elif tg_val < prev_target - 0.005:
                     if ramp_peak_target is None:
                         ramp_peak_target = prev_target
@@ -136,27 +128,27 @@ class SelfLearningEngine:
 
             in_step_cooldown = False
             if cooldown_until is not None and row_ts is not None:
-                if row_ts > cooldown_until or (
-                    wt is not None and tg is not None and float(wt) <= float(tg) + 0.15
-                ):
+                if row_ts > cooldown_until or (wt is not None and tg is not None and float(wt) <= float(tg) + 0.15):
                     cooldown_until = None
                     ramp_peak_target = float(tg) if tg is not None else None
                 else:
                     in_step_cooldown = True
 
-            is_eco_away = str(r.get("commute_state") or "") == "eco_active"
-            is_cooldown_coast = (
-                "滑行降温" in guard_txt
+            # Strictly structured enum filtering — zero text matching on guard_reason
+            is_excluded = (
+                t_state in ("dhw_recover", "open_loop_failsafe")
+                or s_phase in ("early_coast", "ramp_down")
+                or o_mode in ("away_eco", "eco_active")
                 or in_step_cooldown
-                or is_eco_away
                 or (prev_target is not None and tg is not None and float(tg) < prev_target - 0.01)
             )
-            if wt is not None and tg is not None and not is_cooldown_coast:
+            if wt is not None and tg is not None and not is_excluded:
                 diff = float(wt) - float(tg)
                 errors.append(diff)
                 overshoots.append(max(0.0, diff))
                 if out_t is not None and not r.get("dhw_active"):
                     regime_points.append((float(out_t), diff))
+
             if tg is not None:
                 prev_target = float(tg)
             b = bool(r.get("boiler_burning"))
@@ -166,8 +158,8 @@ class SelfLearningEngine:
 
         if len(rows) >= 2:
             try:
-                t0 = datetime.fromisoformat(rows[0]["ts"])
-                t1 = datetime.fromisoformat(rows[-1]["ts"])
+                t0 = datetime.fromisoformat(str(rows[0]["ts"]).replace("Z", "+00:00"))
+                t1 = datetime.fromisoformat(str(rows[-1]["ts"]).replace("Z", "+00:00"))
                 span_hours = max(1.0, (t1 - t0).total_seconds() / 3600.0)
             except ValueError:
                 span_hours = max(1.0, len(rows) / 12.0)
@@ -178,7 +170,6 @@ class SelfLearningEngine:
     def _analyze_outdoor_regime_bias(
         regime_points: List[Tuple[float, float]],
     ) -> Tuple[bool, float, float]:
-        """Determine whether outdoor span (>=4°C) justifies decoupled curve_slope tuning."""
         if len(regime_points) < 48:
             return False, 0.0, 0.0
         cold_8 = [pt for pt in regime_points if pt[0] < 8.0]
@@ -192,15 +183,10 @@ class SelfLearningEngine:
         if len(cold_pts) < 18 or len(mild_pts) < 18:
             return False, 0.0, 0.0
 
-        mean_cold_out = float(np.mean([p[0] for p in cold_pts]))
-        mean_mild_out = float(np.mean([p[0] for p in mild_pts]))
-        span_out = mean_mild_out - mean_cold_out
+        span_out = float(np.mean([p[0] for p in mild_pts])) - float(np.mean([p[0] for p in cold_pts]))
         if span_out < 4.0:
             return False, 0.0, round(span_out, 2)
-
-        mean_err_cold = float(np.mean([p[1] for p in cold_pts]))
-        mean_err_mild = float(np.mean([p[1] for p in mild_pts]))
-        slope_diff = mean_err_cold - mean_err_mild
+        slope_diff = float(np.mean([p[1] for p in cold_pts])) - float(np.mean([p[1] for p in mild_pts]))
         return abs(slope_diff) >= 0.25, round(slope_diff, 3), round(span_out, 2)
 
     def _filter_clean_window(
@@ -209,125 +195,100 @@ class SelfLearningEngine:
         since_ts: Optional[str],
     ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], bool]:
         rows = [r for r in all_rows if (r.get("data_quality") or "clean") == "clean"]
-        used_post_change_window = False
+        used_post = False
         if since_ts:
             post_rows = [r for r in rows if str(r.get("ts") or "") >= since_ts]
             if len(post_rows) >= 12:
                 try:
-                    pt0 = datetime.fromisoformat(post_rows[0]["ts"])
-                    pt1 = datetime.fromisoformat(post_rows[-1]["ts"])
+                    pt0 = datetime.fromisoformat(str(post_rows[0]["ts"]).replace("Z", "+00:00"))
+                    pt1 = datetime.fromisoformat(str(post_rows[-1]["ts"]).replace("Z", "+00:00"))
                     post_span_h = (pt1 - pt0).total_seconds() / 3600.0
                 except ValueError:
                     post_span_h = len(post_rows) / 12.0
                 if post_span_h >= 6.0:
                     rows = post_rows
                     all_rows = [r for r in all_rows if str(r.get("ts") or "") >= since_ts]
-                    used_post_change_window = True
-        return rows, all_rows, used_post_change_window
+                    used_post = True
+        return rows, all_rows, used_post
 
     def run_review(
         self,
-        params: ControllerParams,
+        profile: HeatingSystemProfile,
         hours: int = 24,
-        apply_changes: bool = True,
+        apply_changes: bool = False,
         since_ts: Optional[str] = None,
-    ) -> Tuple[LearningSnapshot, ControllerParams]:
-        """Evaluate historical comfort & efficiency and propose bounded iterative updates."""
+    ) -> Tuple[LearningSnapshot, HeatingSystemProfile]:
         all_rows = self.db.query_telemetry(hours=hours)
-        rows, all_rows, used_post_change_window = self._filter_clean_window(all_rows, since_ts)
+        rows, all_rows, used_post = self._filter_clean_window(all_rows, since_ts)
         excluded_count = max(0, len(all_rows) - len(rows))
-        old_dict = self._extract_tunable_dict(params)
+        old_dict = self._extract_tunable_dict(profile)
 
-        errors, overshoots, ignitions, span_hours, regime_points_24 = self._extract_steady_metrics(rows)
+        errors, overshoots, ignitions, span_hours, regime_24 = self._extract_steady_metrics(rows)
         multi_all = self.db.query_telemetry(hours=max(hours, 168))
         multi_rows, _, _ = self._filter_clean_window(multi_all, since_ts)
-        _, _, _, _, regime_points_multi = self._extract_steady_metrics(multi_rows)
-        regime_points = regime_points_multi if len(regime_points_multi) >= len(regime_points_24) else regime_points_24
-        can_tune_slope, slope_diff, out_span = self._analyze_outdoor_regime_bias(regime_points)
+        _, _, _, _, regime_multi = self._extract_steady_metrics(multi_rows)
+        regime_pts = regime_multi if len(regime_multi) >= len(regime_24) else regime_24
+        can_tune_slope, slope_diff, out_span = self._analyze_outdoor_regime_bias(regime_pts)
 
         rmse = float(np.sqrt(np.mean(np.square(errors)))) if errors else 0.0
         mean_bias = float(np.mean(errors)) if errors else 0.0
         max_overshoot = float(max(overshoots)) if overshoots else 0.0
         cycles_per_hour = round(ignitions / span_hours, 2)
-
         heat_gain, loss_u = self._estimate_thermal_rc(rows)
 
         comfort_score = max(0.0, min(100.0, round(100.0 - rmse * 45.0 - max_overshoot * 18.0, 1)))
         efficiency_score = max(0.0, min(100.0, round(100.0 - cycles_per_hour * 12.0 - max_overshoot * 15.0, 1)))
 
-        new_params = params.model_copy()
+        new_profile = profile.model_copy(deep=True)
         notes: List[str] = []
-        window_label = f"上次调参后的 {span_hours:.1f} 小时" if used_post_change_window else f"过去 {span_hours:.1f} 小时"
+        win_label = f"上次调参后的 {span_hours:.1f} 小时" if used_post else f"过去 {span_hours:.1f} 小时"
 
         if len(errors) < 12:
-            notes.append("有效温度记录还不够多（不足 1 小时），本次先做体检，参数保持不变。")
+            notes.append("有效稳态温度记录不足 1 小时，本次仅作体检，曲线参数保持不变。")
         else:
-            # 1. Steady-state bias -> adjust curve_intercept; decouple curve_slope unless outdoor regimes diverge
             if mean_bias < -0.25:
                 delta_int = min(1.2, max(0.3, abs(mean_bias) * 1.5))
-                new_params.curve_intercept = min(42.5, round(params.curve_intercept + delta_int, 2))
+                new_profile.curve_intercept = min(46.0, round(profile.curve_intercept + delta_int, 2))
                 if can_tune_slope and slope_diff <= -0.25:
-                    new_params.curve_slope = min(3.5, round(params.curve_slope * 1.04, 3))
+                    new_profile.curve_slope = min(3.5, round(profile.curve_slope * 1.04, 3))
                     notes.append(
-                        f"{window_label}室温平均比目标低 {abs(mean_bias):.2f}°C，"
-                        f"且跨温区样本（温差 {out_span:.1f}°C）显示天冷时偏低更明显，"
-                        f"建议将基础起步水温调高 {delta_int:.2f}°C 并同步加大天冷补温斜率。"
+                        f"{win_label}室温平均偏低 {abs(mean_bias):.2f}°C 且跨温区（{out_span:.1f}°C）显示天冷更明显，"
+                        f"建议上调曲线截距 +{delta_int:.2f}°C 并微增斜率。"
                     )
                 else:
                     notes.append(
-                        f"{window_label}室温平均比目标低 {abs(mean_bias):.2f}°C，"
-                        f"仅平移基础起步水温 +{delta_int:.2f}°C（保持天冷斜率 {params.curve_slope:.3f} 不变以避免窄温区误改斜率）。"
+                        f"{win_label}室温平均偏低 {abs(mean_bias):.2f}°C，建议仅平移曲线截距 +{delta_int:.2f}°C"
+                        f"（保持斜率 {profile.curve_slope:.3f} 不变）。"
                     )
             elif mean_bias > 0.30:
                 delta_int = min(1.2, max(0.3, mean_bias * 1.5))
-                new_params.curve_intercept = max(14.0, round(params.curve_intercept - delta_int, 2))
+                new_profile.curve_intercept = max(18.0, round(profile.curve_intercept - delta_int, 2))
                 if can_tune_slope and slope_diff >= 0.25:
-                    new_params.curve_slope = max(0.3, round(params.curve_slope * 0.96, 3))
+                    new_profile.curve_slope = max(0.3, round(profile.curve_slope * 0.96, 3))
                     notes.append(
-                        f"{window_label}室温平均比目标高 +{mean_bias:.2f}°C，"
-                        f"且跨温区样本（温差 {out_span:.1f}°C）显示天冷时偏热更明显，"
-                        f"建议将基础起步水温调低 {delta_int:.2f}°C 并同步调温和天冷补温斜率。"
+                        f"{win_label}室温平均偏高 +{mean_bias:.2f}°C 且跨温区（{out_span:.1f}°C）显示天冷偏热更明显，"
+                        f"建议下调曲线截距 -{delta_int:.2f}°C 并微降斜率。"
                     )
                 else:
                     notes.append(
-                        f"{window_label}室温平均比目标高 +{mean_bias:.2f}°C，"
-                        f"仅平移基础起步水温 -{delta_int:.2f}°C（保持天冷斜率 {params.curve_slope:.3f} 不变）。"
+                        f"{win_label}室温平均偏高 +{mean_bias:.2f}°C，建议仅平移曲线截距 -{delta_int:.2f}°C"
+                        f"（保持斜率 {profile.curve_slope:.3f} 不变）。"
                     )
             elif can_tune_slope and abs(slope_diff) >= 0.28:
                 if slope_diff <= -0.28:
-                    new_params.curve_slope = min(3.5, round(params.curve_slope * 1.04, 3))
+                    new_profile.curve_slope = min(3.5, round(profile.curve_slope * 1.04, 3))
                     notes.append(
-                        f"多日跨温区对比（室外温差 {out_span:.1f}°C）显示天冷时比温和天低 {abs(slope_diff):.2f}°C，"
-                        f"建议微调天冷补温斜率至 {new_params.curve_slope:.3f}（基准截距保持 {params.curve_intercept:.1f}°C 不变）。"
+                        f"多日跨温区对比（室外温差 {out_span:.1f}°C）显示天冷偏低 {abs(slope_diff):.2f}°C，"
+                        f"建议微调斜率至 {new_profile.curve_slope:.3f}。"
                     )
                 else:
-                    new_params.curve_slope = max(0.3, round(params.curve_slope * 0.96, 3))
+                    new_profile.curve_slope = max(0.3, round(profile.curve_slope * 0.96, 3))
                     notes.append(
-                        f"多日跨温区对比（室外温差 {out_span:.1f}°C）显示天冷时比温和天偏高 +{slope_diff:.2f}°C，"
-                        f"建议微降天冷补温斜率至 {new_params.curve_slope:.3f}（基准截距保持 {params.curve_intercept:.1f}°C 不变）。"
+                        f"多日跨温区对比（室外温差 {out_span:.1f}°C）显示天冷偏高 +{slope_diff:.2f}°C，"
+                        f"建议微降斜率至 {new_profile.curve_slope:.3f}。"
                     )
 
-            # 2. Overshoot suppression -> adjust Kd damping
-            if max_overshoot > 0.45:
-                new_params.kd = min(15.0, round(params.kd * 1.05 + 0.1, 2))
-                notes.append(
-                    f"期间出现过比目标高出 {max_overshoot:.2f}°C 的冲高情况，"
-                    "建议加强「提前收火刹车」力度，减少暖气余热冲过头。"
-                )
-            elif rmse < 0.22 and max_overshoot < 0.20 and mean_bias < -0.1:
-                new_params.kd = max(0.5, round(params.kd * 0.96, 2))
-                notes.append("控温很稳且几乎没有冲过头，建议稍微放松一点收火刹车力度，让升温更干脆。")
-
-            # 3. Frequent short-cycling -> soften Kp and widen hysteresis slightly (radiator healthy <= 3.8/h)
-            if cycles_per_hour > 3.8:
-                new_params.kp = max(1.0, round(params.kp * 0.95, 2))
-                new_params.hysteresis_c = min(0.8, round(params.hysteresis_c + 0.05, 2))
-                notes.append(
-                    f"锅炉每小时点火 {cycles_per_hour:.2f} 次略频繁，"
-                    f"建议把调节力度调柔和一点，并把保温死区放宽到 ±{new_params.hysteresis_c}°C。"
-                )
-
-            # 4. Calibrate observed positive indoor warm-up rate for Optimal Start pre-heating
+            # Calibrate positive warm-up rate for Optimal Start
             warmup_rates = [
                 float(r["indoor_slope_c_per_h"])
                 for r in rows
@@ -337,29 +298,37 @@ class SelfLearningEngine:
             ]
             if len(warmup_rates) >= 6:
                 obs_rate = float(np.median(warmup_rates))
-                blended_rate = max(0.3, min(3.0, round(0.8 * params.estimated_warmup_rate_c_per_h + 0.2 * obs_rate, 2)))
-                if abs(blended_rate - params.estimated_warmup_rate_c_per_h) >= 0.05:
-                    new_params.estimated_warmup_rate_c_per_h = blended_rate
-                    notes.append(f"按实际升温速度，把「晨间预热速度估算」校准为 {blended_rate:.2f}°C/h（决定早上提前多久开始预热）。")
+                blended = max(0.3, min(3.0, round(0.8 * profile.estimated_warmup_rate_c_per_h + 0.2 * obs_rate, 2)))
+                if abs(blended - profile.estimated_warmup_rate_c_per_h) >= 0.05:
+                    new_profile.estimated_warmup_rate_c_per_h = blended
+                    notes.append(f"按实测升温斜率，校准「预热升温速率」为 {blended:.2f}°C/h。")
+
+            # Diagnostic-only alert for high cycling (NEVER auto-widen deadband or soften Kp)
+            if cycles_per_hour > 3.8:
+                if profile.boiler_type == "standard_radiator":
+                    notes.append(
+                        f"诊断提示：点火频次达 {cycles_per_hour:.2f} 次/h 偏高；建议核查壁挂炉诊断菜单 d.02（推荐 35–38 min）"
+                        "及远端暖气片 TRV 是否全开，自学习已锁定死区与增益防止恶化。"
+                    )
+                else:
+                    notes.append(
+                        f"诊断提示：点火频次达 {cycles_per_hour:.2f} 次/h 偏高；建议检查水路循环或适当下调补偿曲线基准。"
+                    )
 
             if not notes:
                 notes.append(
-                    f"{window_label}控温很稳（平均误差仅 {rmse:.2f}°C，最高仅冲高 {max_overshoot:.2f}°C），当前参数已经很合适，无需调整。"
+                    f"{win_label}控温平稳（RMSE {rmse:.2f}°C，最大过冲 {max_overshoot:.2f}°C），当前画像与曲线无需调整。"
                 )
 
         if excluded_count > 0:
-            notes.append(f"（已自动剔除 {excluded_count} 条开窗/突变/离线采样，确保复盘不受干扰）")
+            notes.append(f"（已依据结构化状态剔除 {excluded_count} 条洗浴/开窗/异常采样）")
 
-        new_dict = self._extract_tunable_dict(new_params)
+        new_dict = self._extract_tunable_dict(new_profile)
         has_diff = any(old_dict.get(k) != new_dict.get(k) for k in new_dict)
-        if not has_diff:
-            status = "no_change"
-        elif apply_changes:
-            status = "applied"
-        else:
-            status = "pending"
+        status = "no_change" if not has_diff else ("applied" if apply_changes else "pending")
+
         snap = LearningSnapshot(
-            ts=datetime.now(timezone.utc).isoformat(),
+            ts=self.clock.now_utc().isoformat(),
             rmse=round(rmse, 3),
             max_overshoot=round(max_overshoot, 3),
             cycles_per_hour=cycles_per_hour,
@@ -370,12 +339,13 @@ class SelfLearningEngine:
             old_params=old_dict,
             new_params=new_dict,
             summary=" ".join(notes),
-            applied=bool(apply_changes),
+            applied=bool(apply_changes and has_diff),
             status=status,  # type: ignore[arg-type]
         )
+
         latest_list = self.db.query_learning_history(limit=1)
         prev = latest_list[0] if latest_list else None
-        is_duplicate = (
+        is_dup = (
             prev is not None
             and prev.id is not None
             and prev.status == status
@@ -383,28 +353,28 @@ class SelfLearningEngine:
             and prev.old_params == old_dict
             and prev.new_params == new_dict
         )
-        if is_duplicate:
+        if is_dup:
             assert prev is not None and prev.id is not None
             self.db.update_learning_snapshot(prev.id, snap)
             snap.id = prev.id
         else:
-            snap_id = self.db.insert_learning_snapshot(snap)
-            snap.id = snap_id
-        return snap, (new_params if apply_changes else params)
+            snap.id = self.db.insert_learning_snapshot(snap)
 
-    def apply_param_dict(self, params: ControllerParams, values: Dict[str, float]) -> ControllerParams:
-        """Apply a saved parameter dictionary back onto ControllerParams."""
-        updated = params.model_copy()
-        for key in (
-            "curve_slope",
-            "curve_intercept",
-            "kd",
-            "kp",
-            "hysteresis_c",
-            "estimated_warmup_rate_c_per_h",
-            "ki",
-            "max_flow_temp",
-        ):
+        return snap, (new_profile if (apply_changes and has_diff) else profile)
+
+    @staticmethod
+    def apply_param_dict(
+        profile: HeatingSystemProfile,
+        values: Dict[str, float],
+    ) -> HeatingSystemProfile:
+        """Apply ONLY approved curve/warmup fields with safe bounds; ignore deadband/Kp/Kd keys."""
+        bounds = {
+            "curve_slope": (0.2, 4.0),
+            "curve_intercept": (15.0, 48.0),
+            "estimated_warmup_rate_c_per_h": (0.3, 4.0),
+        }
+        updated = profile.model_copy(deep=True)
+        for key, (lo, hi) in bounds.items():
             if key in values:
-                setattr(updated, key, float(values[key]))
+                setattr(updated, key, max(lo, min(hi, float(values[key]))))
         return updated

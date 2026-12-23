@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from fastapi.testclient import TestClient
 
+from app.clock import VirtualClock
 from app.main import create_app
 from app.models import ScheduleBlock
 from app.weather import (
@@ -118,7 +119,8 @@ def test_fit_gas_coefficient_filters_outliers_and_computes_median():
 
 
 def test_api_weather_forecast_demo_mode(tmp_path):
-    app = create_app(db_path=tmp_path / "weather_api.db", start_background=False)
+    clock = VirtualClock(datetime(2026, 12, 22, 4, 0, tzinfo=BEIJING_TZ).astimezone())
+    app = create_app(db_path=tmp_path / "weather_api.db", start_background=False, clock=clock)
     client = TestClient(app)
 
     resp = client.get("/api/weather/forecast")
@@ -128,5 +130,5 @@ def test_api_weather_forecast_demo_mode(tmp_path):
     assert data["source"] == "daily"
     assert len(data["days"]) == 7
     assert data["days"][0]["is_today"] is True
-    today_bj = datetime.now(BEIJING_TZ).date().isoformat()
+    today_bj = clock.now_beijing().date().isoformat()
     assert data["days"][0]["date"] == today_bj

@@ -36,27 +36,6 @@ const LEARN_PARAM_LABELS: {
     downHint: '曲线更温和省气',
   },
   {
-    key: 'kd',
-    label: '提前收火刹车力度',
-    unit: '',
-    upHint: '更早收火，防止余热冲高',
-    downHint: '减少刹车，升温更干脆',
-  },
-  {
-    key: 'kp',
-    label: '控温响应灵敏度',
-    unit: '',
-    upHint: '纠偏更快',
-    downHint: '调节更柔和，减少反复启停',
-  },
-  {
-    key: 'hysteresis_c',
-    label: '保温静默死区',
-    unit: '°C',
-    upHint: '放宽死区，减少锅炉启停',
-    downHint: '控温更紧贴目标',
-  },
-  {
     key: 'estimated_warmup_rate_c_per_h',
     label: '晨间预热速度估算',
     unit: '°C/h',
@@ -99,8 +78,8 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
             <h2 className="text-base font-semibold text-white">历史热力学辨识 & 自学习迭代调优</h2>
             <p className="text-xs text-slate-400">
               {autoApplyLearning
-                ? '当前为自动应用模式：每日自动拟合微调曲线，每次变更均可一键回滚。'
-                : '当前为人工确认模式：每日自动分析并生成参数建议，需你确认采纳后才会生效（已解耦截距与跨温区斜率学习）。'}
+                ? '当前为自动应用模式：自学习 3.0 仅依据结构化遥测枚举校准曲线斜率、截距与预热速度，绝不修改死区或 PID 增益。'
+                : '当前为人工确认模式：自学习 3.0 仅依据结构化遥测枚举分析并生成曲线建议，需你确认采纳后生效。'}
             </p>
           </div>
         </div>

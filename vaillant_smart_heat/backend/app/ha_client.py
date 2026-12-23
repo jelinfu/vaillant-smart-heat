@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 import aiohttp
 
+from .clock import BEIJING_TZ, Clock, SystemClock
 from .models import HAConfig
 
 logger = logging.getLogger("smartheat.ha_client")
@@ -33,21 +34,24 @@ def preferred_socket_family(url: str) -> int:
 class DemoSimulator:
     """Physics-based virtual home with Vaillant boiler and Xiaomi/Aqara sensors."""
 
-    def __init__(self) -> None:
+    def __init__(self, clock: Optional[Clock] = None) -> None:
+        self.clock: Clock = clock or SystemClock()
         self.rng = random.Random(42)
-        self.flow_setpoint = 44.0
-        self.heating_curve = 1.15
-        self.climate_target = 21.0
+        self.flow_setpoint = 68.0
+        self.heating_curve = 1.10
+        self.climate_target = 20.8
         self.hvac_mode = "heat"
         self.dhw_mode = "on"
         self.dhw_setpoint = 42.0
-        self.radiator_fan_on = False
-        self.radiator_fan_pct = 0
+        self.fan_states: Dict[str, Tuple[bool, int]] = {
+            "fan.xiaomi_living_room_radiator_fan": (False, 0),
+            "fan.aqara_master_bedroom_radiator_fan": (False, 0),
+        }
         self.burning = True
         self.ch_start_count = 12
         self._was_burning = True
-        self.flow_temp = 43.2
-        self.return_temp = 35.8
+        self.flow_temp = 62.5
+        self.return_temp = 54.0
         self.pressure_bar = 1.6
         self.room_temps: Dict[str, float] = {
             "sensor.xiaomi_living_room_temperature": 20.6,
@@ -61,17 +65,18 @@ class DemoSimulator:
             "sensor.aqara_study_humidity": 42.8,
             "sensor.xiaomi_guest_bedroom_humidity": 46.1,
         }
-        self.last_step = datetime.now(timezone.utc)
+        self.last_step = self.clock.now_utc()
 
     def _outdoor_temps(self, now: datetime) -> Dict[str, float]:
-        local_hour = now.astimezone().hour + now.astimezone().minute / 60.0
+        local_dt = now.astimezone(BEIJING_TZ)
+        local_hour = local_dt.hour + local_dt.minute / 60.0
         t_out = 4.2 + 3.6 * math.sin((local_hour - 9.0) * math.pi / 12.0)
         t_2h = 4.2 + 3.6 * math.sin((local_hour - 7.0) * math.pi / 12.0)
         return {"now": round(t_out, 2), "2h": round(t_2h, 2)}
 
     def step(self, dt_seconds: float = 30.0) -> None:
         """Advance virtual home thermal state."""
-        now = datetime.now(timezone.utc)
+        now = self.clock.now_utc()
         dt_h = max(0.001, dt_seconds / 3600.0)
         temps = self._outdoor_temps(now)
         t_out = temps["now"]
@@ -116,12 +121,13 @@ class DemoSimulator:
         return {"ok": True, "message": "本地演示模拟引擎运行正常", "ha_version": "Demo-2026.1"}
 
     async def get_states(self) -> List[Dict[str, Any]]:
-        now = datetime.now(timezone.utc)
+        now = self.clock.now_utc()
         temps = self._outdoor_temps(now)
         forecast_list = []
         for h in range(1, 5):
             ft = now + timedelta(hours=h)
-            lh = ft.astimezone().hour + ft.astimezone().minute / 60.0
+            lft = ft.astimezone(BEIJING_TZ)
+            lh = lft.hour + lft.minute / 60.0
             f_val = 4.2 + 3.6 * math.sin((lh - 9.0) * math.pi / 12.0)
             forecast_list.append(
                 {"datetime": ft.isoformat(), "temperature": round(f_val, 1), "condition": "cloudy"}
@@ -231,14 +237,24 @@ class DemoSimulator:
             },
             {
                 "entity_id": "fan.xiaomi_living_room_radiator_fan",
-                "state": "on" if self.radiator_fan_on else "off",
+                "state": "on" if self.fan_states["fan.xiaomi_living_room_radiator_fan"][0] else "off",
                 "attributes": {
                     "friendly_name": "客厅暖气片增效风扇（模拟）",
-                    "percentage": self.radiator_fan_pct if self.radiator_fan_on else 0,
+                    "percentage": self.fan_states["fan.xiaomi_living_room_radiator_fan"][1] if self.fan_states["fan.xiaomi_living_room_radiator_fan"][0] else 0,
                     "percentage_step": 25,
                     "supported_features": 1,
                     "preset_modes": ["直吹风", "自然风"],
                     "preset_mode": "直吹风",
+                },
+            },
+            {
+                "entity_id": "fan.aqara_master_bedroom_radiator_fan",
+                "state": "on" if self.fan_states["fan.aqara_master_bedroom_radiator_fan"][0] else "off",
+                "attributes": {
+                    "friendly_name": "主卧暖气片增效风扇（模拟）",
+                    "percentage": self.fan_states["fan.aqara_master_bedroom_radiator_fan"][1] if self.fan_states["fan.aqara_master_bedroom_radiator_fan"][0] else 0,
+                    "percentage_step": 25,
+                    "supported_features": 1,
                 },
             },
             {
@@ -415,11 +431,11 @@ class DemoSimulator:
         return states
 
     async def get_weather_forecast(self, weather_entity: str) -> Optional[float]:
-        temps = self._outdoor_temps(datetime.now(timezone.utc))
+        temps = self._outdoor_temps(self.clock.now_utc())
         return temps["2h"]
 
     async def get_forecast_list(self) -> Tuple[Optional[List[Dict[str, Any]]], Optional[str]]:
-        now_local = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=8)))
+        now_local = self.clock.now_beijing()
         conditions = ["sunny", "partlycloudy", "cloudy", "rainy", "sunny", "snowy", "partlycloudy"]
         items: List[Dict[str, Any]] = []
         for i in range(7):
@@ -462,20 +478,19 @@ class DemoSimulator:
                 if "operation_mode" in data:
                     self.dhw_mode = str(data["operation_mode"])
             return True
-        if domain == "fan" and entity_id == "fan.xiaomi_living_room_radiator_fan":
+        if domain == "fan" and entity_id in self.fan_states:
+            cur_on, cur_pct = self.fan_states[entity_id]
             if service == "turn_off":
-                self.radiator_fan_on = False
-                self.radiator_fan_pct = 0
+                self.fan_states[entity_id] = (False, 0)
             elif service == "set_percentage":
                 pct = int(round(float(data.get("percentage", 25))))
-                self.radiator_fan_on = pct > 0
-                self.radiator_fan_pct = max(0, min(100, pct))
+                self.fan_states[entity_id] = (pct > 0, max(0, min(100, pct)))
             elif service == "turn_on":
-                self.radiator_fan_on = True
                 if "percentage" in data and data["percentage"] is not None:
-                    self.radiator_fan_pct = max(1, min(100, int(round(float(data["percentage"])))))
-                elif self.radiator_fan_pct <= 0:
-                    self.radiator_fan_pct = 25
+                    pct = max(1, min(100, int(round(float(data["percentage"])))))
+                else:
+                    pct = cur_pct if cur_pct > 0 else 25
+                self.fan_states[entity_id] = (True, pct)
             return True
         if domain in ("switch", "input_boolean") and service in ("turn_on", "turn_off"):
             return True
@@ -485,9 +500,10 @@ class DemoSimulator:
 class HAClient:
     """Home Assistant REST + WebSocket client with Supervisor fallback."""
 
-    def __init__(self, config: HAConfig) -> None:
+    def __init__(self, config: HAConfig, clock: Optional[Clock] = None) -> None:
         self.config = config
-        self.demo = DemoSimulator()
+        self.clock: Clock = clock or SystemClock()
+        self.demo = DemoSimulator(clock=self.clock)
         self._state_cache: Dict[str, Dict[str, Any]] = {}
         self._ws_task: Optional[asyncio.Task] = None
         self._ws_connected = False
@@ -497,7 +513,7 @@ class HAClient:
         self.on_state_change: Optional[
             Callable[[str, Optional[Dict[str, Any]], Dict[str, Any]], None]
         ] = None
-        self._stop_event = asyncio.Event()
+        self._stopped: bool = False
 
     def update_config(self, config: HAConfig) -> None:
         self.config = config
@@ -578,7 +594,7 @@ class HAClient:
             self._state_cache = {s["entity_id"]: s for s in states}
             return states
 
-        now_utc = datetime.now(timezone.utc)
+        now_utc = self.clock.now_utc()
         if (
             not force_refresh
             and self._ws_connected
@@ -597,7 +613,7 @@ class HAClient:
                     resp.raise_for_status()
                     states = await resp.json()
                     self._state_cache = {s["entity_id"]: s for s in states}
-                    self._last_full_sync_at = datetime.now(timezone.utc)
+                    self._last_full_sync_at = self.clock.now_utc()
                     return states
             except (aiohttp.ClientError, OSError):
                 if attempt == 0:
@@ -608,7 +624,7 @@ class HAClient:
 
     async def get_states_map(self, force_refresh: bool = False) -> Dict[str, Dict[str, Any]]:
         """Return {entity_id: state} with zero-copy cache hit while WebSocket is live."""
-        now_utc = datetime.now(timezone.utc)
+        now_utc = self.clock.now_utc()
         if (
             self.config.connection_mode == "ha"
             and not force_refresh
@@ -799,11 +815,11 @@ class HAClient:
     def start_ws_listener(self) -> None:
         """Start background WebSocket state_changed subscription."""
         if self._ws_task is None or self._ws_task.done():
-            self._stop_event.clear()
+            self._stopped = False
             self._ws_task = asyncio.create_task(self._ws_loop())
 
     async def stop_ws_listener(self) -> None:
-        self._stop_event.set()
+        self._stopped = True
         if self._ws_task and not self._ws_task.done():
             self._ws_task.cancel()
             try:
@@ -814,7 +830,7 @@ class HAClient:
 
     async def _ws_loop(self) -> None:
         backoff = 3
-        while not self._stop_event.is_set():
+        while not self._stopped:
             if self.config.connection_mode != "ha":
                 self._ws_connected = False
                 await asyncio.sleep(5)
@@ -841,7 +857,7 @@ class HAClient:
                         backoff = 3
                         await ws.send_json({"id": 1, "type": "subscribe_events", "event_type": "state_changed"})
                         async for ws_msg in ws:
-                            if self._stop_event.is_set():
+                            if self._stopped:
                                 break
                             if ws_msg.type == aiohttp.WSMsgType.TEXT:
                                 payload = ws_msg.json()

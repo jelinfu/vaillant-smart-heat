@@ -1,5 +1,16 @@
 # 更新日志 · Changelog
 
+## 5.0.0
+
+Clean-Slate V5.0 架构重写，彻底解耦 `v1.2.0 → v4.2.1` 演化积累的控制器/守卫/自学习耦合债务，以可验证的物理边界与确定性时间注入重建核心引擎：
+
+- **双锅炉物理策略 + 统一 5 态 `ThermalFSM`**：抽象 `BoilerStrategy`（`standard_radiator` 默认：有效运行钳位 `64–70°C` + `30°C` 零耗气待机 + `15 分钟` 全天斜率预测提前唤醒；`condensing_modulating`：`38–58°C` 连续低温调制），将原分散状态收敛为显式 5 态机（`standby_coast` / `preheat_boost` / `active_burn` / `dhw_recover` / `open_loop_failsafe`）。
+- **多房间单向暖气片风扇协同（`MultiRoomFanSynergy`）**：风扇正式从 Beta 毕业，按房间内嵌为 `RoomSensorConfig.fan`；各房间独立判定欠温档位、开窗与静音时段（`0s` 急停、`150s` 泵循环低温防眨眼确认、`180s/240s` 切档防抖、每房间 `15s` 试转），**严禁反向改写锅炉出水温度**。
+- **净化版 `OccupancyEngine` 与单一真源 `ScheduleEngine`**：保留 ICS 排班同步、预热与晚到宽限（`preheat_grace_minutes`）、多实体 OR 融合 + `15 min` 防抖、防宠物「人在 + 光照」确认与 HomeKit `input_boolean` 双向同步，移除旧版 `shift_departure_coast_enabled` 出门盲滑行。
+- **意图驱动画像 + 零隐藏上限专家覆盖抽屉 + 自学习 3.0**：配置页收敛为锅炉类型 + 三档舒适预设（`eco_gentle` / `balanced` / `fast_penetrate`），支持折叠专家覆盖抽屉与一键恢复推荐预设（覆盖项直接生效，无隐藏上限）；自学习 3.0 **仅读取结构化遥测枚举列**（彻底废除中文 `guard_reason` 字符串匹配），仅校准 `curve_slope` / `curve_intercept` / `estimated_warmup_rate_c_per_h`，锁定死区与 `Kp/Kd` 防止冲突恶化。
+- **确定性 `Clock` 注入 + 5 项黄金闭环回放 + 前端回放沙盒**：全后端消除直接 `datetime.now()` 调用（仅留 `clock.py`），内置 `ThermalReplayEngine` 与前端「复盘 → 历史闭环回放沙盒」（`POST /api/replay`）支持 `24/48/72h` What-If 策略对比与一键应用；新增 Python 3.9 事件循环兼容修复（`ha_client.py` / `engine.py` 移除构造期 `asyncio.Event` 与跨循环 `Lock` 绑定）。
+- **原子无损 V4 → V5 SQLite 迁移**：启动检测到旧版 DB 时先执行 `conn.backup()` 原子备份至 `smartheat.v4.bak.db`，再无损迁移 `beta_booster` / `work_calendar` / `params` / `gas_billing` 并回填历史结构化枚举列，保留随时回滚 `:4.2.1` / `:4.1.3` 能力。
+
 ## 4.2.1
 
 基于 `v4.2.0` 上线后 **22.3 小时纯净实测复盘**（剔除晾晒衣物覆盖暖气片 4 小时异常段；夜间 `00:00–07:00` 耗气降至历史新低 `2.34 kWh/h`，但白天因 `-4.0°C` 稳态偏置与 `53.5°C` 温和保温引发短循环自激），完成 4 项精修修复：

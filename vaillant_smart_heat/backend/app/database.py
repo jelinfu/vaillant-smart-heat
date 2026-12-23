@@ -1,4 +1,4 @@
-"""SQLite persistence layer for Vaillant SmartHeat."""
+"""Clean-slate V5 SQLite persistence layer for Vaillant SmartHeat."""
 
 from __future__ import annotations
 
@@ -12,17 +12,18 @@ import sqlite3
 import threading
 from typing import Any, Dict, Iterator, List, Optional
 
+from .clock import BEIJING_TZ, Clock, SystemClock
+from .migration import backup_v4_before_ddl_if_needed, migrate_v4_to_v5_if_needed
 from .models import (
     AppConfig,
-    ControllerParams,
     EntityBinding,
     HAConfig,
+    HeatingSystemProfile,
     LearningSnapshot,
     RoomSensorConfig,
+    SCHEMA_VERSION,
     ScheduleBlock,
 )
-
-BEIJING_TZ = timezone(timedelta(hours=8))
 
 
 def default_data_dir() -> Path:
@@ -36,7 +37,7 @@ def default_data_dir() -> Path:
 
 
 def build_default_config() -> AppConfig:
-    """Construct sensible default config with demo 4-room radiator setup."""
+    """Construct clean V5 default config with demo 4-room radiator setup."""
     rooms = [
         RoomSensorConfig(
             id="living_room",
@@ -91,7 +92,7 @@ def build_default_config() -> AppConfig:
             days=[0, 1, 2, 3, 4, 5, 6],
             start_time="07:30",
             end_time="22:00",
-            target_temp=21.0,
+            target_temp=20.8,
             room_weights={
                 "living_room": 0.55,
                 "study": 0.30,
@@ -109,7 +110,7 @@ def build_default_config() -> AppConfig:
             days=[0, 1, 2, 3, 4, 5, 6],
             start_time="22:00",
             end_time="07:30",
-            target_temp=19.5,
+            target_temp=19.8,
             room_weights={
                 "master_bedroom": 0.70,
                 "guest_bedroom": 0.20,
@@ -123,6 +124,7 @@ def build_default_config() -> AppConfig:
         ),
     ]
     return AppConfig(
+        schema_version=SCHEMA_VERSION,
         ha=HAConfig(
             connection_mode="demo",
             ha_url="http://homeassistant.local:8123",
@@ -131,14 +133,18 @@ def build_default_config() -> AppConfig:
         ),
         entities=entities,
         schedules=schedules,
-        params=ControllerParams(),
+        profile=HeatingSystemProfile(),
     )
 
 
 class Database:
-    """Thread-safe SQLite store for SmartHeat config, telemetry, actions, and learning."""
+    """Thread-safe SQLite store for V5 SmartHeat config, telemetry, actions, and learning."""
 
-    def __init__(self, db_path: Optional[Path] = None) -> None:
+    def __init__(
+        self,
+        db_path: Optional[Path] = None,
+        clock: Optional[Clock] = None,
+    ) -> None:
         if db_path is None:
             data_dir = default_data_dir()
             data_dir.mkdir(parents=True, exist_ok=True)
@@ -146,8 +152,10 @@ class Database:
         else:
             db_path.parent.mkdir(parents=True, exist_ok=True)
         self.db_path = db_path
+        self.clock: Clock = clock or SystemClock()
         self._lock = threading.RLock()
         self._conn: Optional[sqlite3.Connection] = None
+        self.migrated_from_v4: bool = False
         self._init_schema()
 
     def _ensure_conn(self) -> sqlite3.Connection:
@@ -184,6 +192,8 @@ class Database:
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
+            # Snapshot untouched V1-V4 DB BEFORE any CREATE/ALTER TABLE mutates columns
+            backup_v4_before_ddl_if_needed(self.db_path, conn)
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS kv_config (
@@ -212,7 +222,11 @@ class Database:
                     data_quality TEXT DEFAULT 'clean',
                     gas_today_kwh REAL,
                     dhw_active INTEGER DEFAULT 0,
-                    commute_state TEXT DEFAULT 'disabled'
+                    commute_state TEXT DEFAULT 'disabled',
+                    thermal_state TEXT,
+                    schedule_phase TEXT,
+                    occupancy_mode TEXT,
+                    fan_active_count INTEGER DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS idx_telemetry_ts ON telemetry(ts);
 
@@ -247,21 +261,15 @@ class Database:
                 );
                 """
             )
-            cols = {r["name"] for r in conn.execute("PRAGMA table_info(telemetry)").fetchall()}
-            if "data_quality" not in cols:
-                conn.execute("ALTER TABLE telemetry ADD COLUMN data_quality TEXT DEFAULT 'clean'")
-            if "gas_today_kwh" not in cols:
-                conn.execute("ALTER TABLE telemetry ADD COLUMN gas_today_kwh REAL")
-            if "dhw_active" not in cols:
-                conn.execute("ALTER TABLE telemetry ADD COLUMN dhw_active INTEGER DEFAULT 0")
-            if "commute_state" not in cols:
-                conn.execute("ALTER TABLE telemetry ADD COLUMN commute_state TEXT DEFAULT 'disabled'")
             learn_cols = {r["name"] for r in conn.execute("PRAGMA table_info(learning_history)").fetchall()}
             if "status" not in learn_cols:
                 conn.execute("ALTER TABLE learning_history ADD COLUMN status TEXT NOT NULL DEFAULT ''")
+            self.migrated_from_v4 = migrate_v4_to_v5_if_needed(
+                self.db_path, conn, now_utc=self.clock.now_utc()
+            )
 
     def load_config(self) -> AppConfig:
-        """Load persisted AppConfig or initialize defaults."""
+        """Load persisted V5 AppConfig or initialize defaults."""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT value_json FROM kv_config WHERE key = 'app_config'"
@@ -274,8 +282,9 @@ class Database:
         return AppConfig.model_validate(data)
 
     def save_config(self, cfg: AppConfig) -> None:
-        """Persist AppConfig as JSON."""
-        now = datetime.now(timezone.utc).isoformat()
+        """Persist V5 AppConfig as JSON."""
+        cfg.schema_version = SCHEMA_VERSION
+        now = self.clock.now_utc().isoformat()
         payload = cfg.model_dump_json()
         with self._connect() as conn:
             conn.execute(
@@ -288,9 +297,18 @@ class Database:
                 """,
                 (payload, now),
             )
+            conn.execute(
+                """
+                INSERT INTO kv_config (key, value_json, updated_at)
+                VALUES ('schema_version', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value_json = excluded.value_json,
+                    updated_at = excluded.updated_at
+                """,
+                (json.dumps(SCHEMA_VERSION), now),
+            )
 
     def _load_json_kv(self, key: str) -> Optional[Dict[str, Any]]:
-        """Load JSON object from kv_config by key."""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT value_json FROM kv_config WHERE key = ?",
@@ -305,8 +323,7 @@ class Database:
             return None
 
     def _save_json_kv(self, key: str, value: Dict[str, Any]) -> None:
-        """Persist JSON object into kv_config by key."""
-        now = datetime.now(timezone.utc).isoformat()
+        now = self.clock.now_utc().isoformat()
         payload = json.dumps(value, ensure_ascii=False)
         with self._connect() as conn:
             conn.execute(
@@ -321,56 +338,43 @@ class Database:
             )
 
     def _delete_kv(self, key: str) -> None:
-        """Delete entry from kv_config by key."""
         with self._connect() as conn:
             conn.execute("DELETE FROM kv_config WHERE key = ?", (key,))
 
     def load_gas_ledger(self) -> Optional[Dict[str, Any]]:
-        """Load persisted Beijing-time CH gas accumulation ledger from kv_config."""
         return self._load_json_kv("gas_ledger")
 
     def save_gas_ledger(self, ledger: Dict[str, Any]) -> None:
-        """Persist Beijing-time CH gas accumulation ledger into kv_config."""
         self._save_json_kv("gas_ledger", ledger)
 
     def delete_gas_ledger(self) -> None:
-        """Delete persisted Beijing-time CH gas accumulation ledger."""
         self._delete_kv("gas_ledger")
 
     def load_dhw_gas_ledger(self) -> Optional[Dict[str, Any]]:
-        """Load persisted Beijing-time DHW gas accumulation ledger from kv_config."""
         return self._load_json_kv("dhw_gas_ledger")
 
     def save_dhw_gas_ledger(self, ledger: Dict[str, Any]) -> None:
-        """Persist Beijing-time DHW gas accumulation ledger into kv_config."""
         self._save_json_kv("dhw_gas_ledger", ledger)
 
     def delete_dhw_gas_ledger(self) -> None:
-        """Delete persisted Beijing-time DHW gas accumulation ledger."""
         self._delete_kv("dhw_gas_ledger")
 
     def load_runtime_state(self) -> Optional[Dict[str, Any]]:
-        """Load persisted controller/guard warm-restart checkpoint from kv_config."""
-        return self._load_json_kv("runtime_controller_state")
+        return self._load_json_kv("runtime_fsm_state")
 
     def save_runtime_state(self, state: Dict[str, Any]) -> None:
-        """Persist controller/guard warm-restart checkpoint into kv_config."""
-        self._save_json_kv("runtime_controller_state", state)
+        self._save_json_kv("runtime_fsm_state", state)
 
     def delete_runtime_state(self) -> None:
-        """Delete persisted controller/guard warm-restart checkpoint."""
-        self._delete_kv("runtime_controller_state")
+        self._delete_kv("runtime_fsm_state")
 
     def load_offline_cache(self, name: str) -> Optional[Dict[str, Any]]:
-        """Load persisted offline resilience cache (e.g. shifts, weather) from kv_config."""
         return self._load_json_kv(f"offline_cache_{name}")
 
     def save_offline_cache(self, name: str, payload: Dict[str, Any]) -> None:
-        """Persist offline resilience cache into kv_config."""
         self._save_json_kv(f"offline_cache_{name}", payload)
 
     def load_params_updated_at(self) -> Optional[str]:
-        """Load the UTC ISO timestamp when controller params were last modified."""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT value_json FROM kv_config WHERE key = 'params_updated_at'"
@@ -384,8 +388,7 @@ class Database:
             return None
 
     def save_params_updated_at(self, ts_iso: str) -> None:
-        """Persist the UTC ISO timestamp when controller params were updated/applied."""
-        now = datetime.now(timezone.utc).isoformat()
+        now = self.clock.now_utc().isoformat()
         payload = json.dumps(ts_iso)
         with self._connect() as conn:
             conn.execute(
@@ -420,8 +423,12 @@ class Database:
         gas_today_kwh: Optional[float] = None,
         dhw_active: bool = False,
         commute_state: str = "disabled",
+        thermal_state: str = "active_burn",
+        schedule_phase: str = "steady",
+        occupancy_mode: str = "disabled",
+        fan_active_count: int = 0,
     ) -> None:
-        """Insert a single telemetry point."""
+        """Insert a single structured V5 telemetry row."""
         with self._connect() as conn:
             conn.execute(
                 """
@@ -430,8 +437,9 @@ class Database:
                     indoor_slope_c_per_h, flow_temp, return_temp, boiler_burning,
                     active_driver_mode, recommended_output, applied_output,
                     control_mode, room_temps_json, guard_reason, data_quality, gas_today_kwh,
-                    dhw_active, commute_state
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    dhw_active, commute_state, thermal_state, schedule_phase, occupancy_mode,
+                    fan_active_count
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     ts,
@@ -453,6 +461,10 @@ class Database:
                     gas_today_kwh,
                     1 if dhw_active else 0,
                     commute_state,
+                    thermal_state,
+                    schedule_phase,
+                    occupancy_mode,
+                    int(fan_active_count),
                 ),
             )
 
@@ -464,6 +476,10 @@ class Database:
             item["boiler_burning"] = bool(item["boiler_burning"])
             item["dhw_active"] = bool(item.get("dhw_active", 0))
             item["commute_state"] = str(item.get("commute_state") or "disabled")
+            item["thermal_state"] = str(item.get("thermal_state") or "active_burn")
+            item["schedule_phase"] = str(item.get("schedule_phase") or "steady")
+            item["occupancy_mode"] = str(item.get("occupancy_mode") or "disabled")
+            item["fan_active_count"] = int(item.get("fan_active_count") or 0)
             try:
                 item["room_temps"] = json.loads(item.pop("room_temps_json") or "{}")
             except json.JSONDecodeError:
@@ -472,12 +488,10 @@ class Database:
         return result
 
     def query_telemetry(self, hours: int = 24) -> List[Dict[str, Any]]:
-        """Query telemetry rows from the last N hours ordered chronologically."""
-        cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+        cutoff = (self.clock.now_utc() - timedelta(hours=hours)).isoformat()
         return self.query_telemetry_since(cutoff)
 
     def query_telemetry_since(self, since_iso: str) -> List[Dict[str, Any]]:
-        """Query telemetry rows from since_iso (inclusive) ordered chronologically."""
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM telemetry WHERE ts >= ? ORDER BY ts ASC",
@@ -486,8 +500,7 @@ class Database:
         return self._parse_telemetry_rows(rows)
 
     def query_gas_telemetry_history(self, days: int = 3) -> List[Dict[str, Any]]:
-        """Query recent telemetry gas_today_kwh samples ordered chronologically for ledger backfill."""
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, days))).isoformat()
+        cutoff = (self.clock.now_utc() - timedelta(days=max(1, days))).isoformat()
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT ts, gas_today_kwh FROM telemetry WHERE ts >= ? AND gas_today_kwh IS NOT NULL ORDER BY ts ASC",
@@ -496,8 +509,7 @@ class Database:
         return [dict(r) for r in rows]
 
     def query_daily_climate(self, days: int = 15) -> Dict[str, Dict[str, float]]:
-        """Per Beijing-day mean outdoor & target temperature from telemetry."""
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, days))).isoformat()
+        cutoff = (self.clock.now_utc() - timedelta(days=max(1, days))).isoformat()
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT ts, outdoor_temp, target_temp FROM telemetry "
@@ -533,7 +545,6 @@ class Database:
         return int(row["cnt"]) if row else 0
 
     def clear_demo_data(self) -> None:
-        """Remove synthetic demo telemetry and demo baseline learning entries."""
         with self._connect() as conn:
             conn.execute(
                 "DELETE FROM telemetry WHERE guard_reason LIKE '%观察模式演示数据%'"
@@ -543,16 +554,14 @@ class Database:
             )
 
     def clear_all_telemetry(self) -> None:
-        """Clear all telemetry, actions, learning history, gas ledgers, and runtime state for a fresh start."""
         with self._connect() as conn:
             conn.execute("DELETE FROM telemetry")
             conn.execute("DELETE FROM control_actions")
             conn.execute("DELETE FROM learning_history")
-            conn.execute("DELETE FROM kv_config WHERE key IN ('gas_ledger', 'dhw_gas_ledger', 'runtime_controller_state')")
+            conn.execute("DELETE FROM kv_config WHERE key IN ('gas_ledger', 'dhw_gas_ledger', 'runtime_fsm_state')")
 
     def prune_old_records(self, retention_days: int = 90) -> Dict[str, int]:
-        """Delete telemetry and control actions older than retention_days and trim old learning rows."""
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=max(7, retention_days))).isoformat()
+        cutoff = (self.clock.now_utc() - timedelta(days=max(7, retention_days))).isoformat()
         with self._connect() as conn:
             cur1 = conn.execute("DELETE FROM telemetry WHERE ts < ?", (cutoff,))
             cur2 = conn.execute("DELETE FROM control_actions WHERE ts < ?", (cutoff,))
@@ -588,7 +597,6 @@ class Database:
         applied: bool,
         reason: str,
     ) -> None:
-        """Record a control recommendation or executed HA service call."""
         with self._connect() as conn:
             conn.execute(
                 """
@@ -609,7 +617,6 @@ class Database:
             )
 
     def query_actions(self, limit: int = 50) -> List[Dict[str, Any]]:
-        """Return most recent control actions."""
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM control_actions ORDER BY id DESC LIMIT ?",
@@ -664,7 +671,6 @@ class Database:
         )
 
     def insert_learning_snapshot(self, snap: LearningSnapshot) -> int:
-        """Save a self-learning tuning record and return its row id."""
         status = self._resolve_learning_status(snap.status, snap.applied, snap.old_params, snap.new_params)
         with self._connect() as conn:
             cur = conn.execute(
@@ -694,7 +700,6 @@ class Database:
             return int(cur.lastrowid)
 
     def update_learning_snapshot(self, snapshot_id: int, snap: LearningSnapshot) -> None:
-        """Update an existing learning snapshot in place (used to deduplicate identical runs)."""
         status = self._resolve_learning_status(snap.status, snap.applied, snap.old_params, snap.new_params)
         with self._connect() as conn:
             conn.execute(
@@ -725,7 +730,6 @@ class Database:
             )
 
     def query_learning_history(self, limit: int = 30) -> List[LearningSnapshot]:
-        """Return historical learning optimization runs."""
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM learning_history ORDER BY id DESC LIMIT ?",
@@ -734,7 +738,6 @@ class Database:
         return [self._row_to_learning_snapshot(row) for row in rows]
 
     def get_learning_snapshot(self, snapshot_id: int) -> Optional[LearningSnapshot]:
-        """Fetch a specific learning snapshot by ID."""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM learning_history WHERE id = ?",
@@ -745,7 +748,6 @@ class Database:
         return self._row_to_learning_snapshot(row)
 
     def update_learning_status(self, snapshot_id: int, applied: bool, status: str) -> None:
-        """Update persisted approval/rollback status of a learning snapshot."""
         with self._connect() as conn:
             conn.execute(
                 "UPDATE learning_history SET applied = ?, status = ? WHERE id = ?",
@@ -753,37 +755,45 @@ class Database:
             )
 
     def seed_demo_data_if_empty(self) -> None:
-        """Populate 24 hours of realistic synthetic telemetry on first demo launch."""
+        """Populate 24 hours of realistic V5 high-penetration radiator demo telemetry."""
         if self.count_telemetry() > 0:
             return
-        now = datetime.now(timezone.utc)
+        now = self.clock.now_utc()
         rows = []
-        room_temp = 20.4
-        for step in range(288):  # 24h at 5-minute intervals
+        room_temp = 20.6
+        standby = False
+        for step in range(288):
             t = now - timedelta(minutes=5 * (287 - step))
-            local_hour = (t.astimezone().hour + t.astimezone().minute / 60.0)
-            outdoor = 4.5 + 3.5 * math.sin((local_hour - 9.0) * math.pi / 12.0)
-            forecast_2h = 4.5 + 3.5 * math.sin((local_hour - 7.0) * math.pi / 12.0)
-            is_day = 7.5 <= local_hour < 21.5
-            target = 21.2 if is_day else 19.8
+            local_dt = t.astimezone(BEIJING_TZ)
+            local_hour = local_dt.hour + local_dt.minute / 60.0
+            outdoor = 5.0 + 3.8 * math.sin((local_hour - 9.0) * math.pi / 12.0)
+            forecast_2h = 5.0 + 3.8 * math.sin((local_hour - 7.0) * math.pi / 12.0)
+            is_day = 7.5 <= local_hour < 22.0
+            target = 20.8 if is_day else 19.8
 
-            # Simulate closed-loop warm radiator inertia
-            err = target - room_temp
-            desired_flow = max(34.0, min(60.0, 24.0 + 1.15 * (target - outdoor) * 1.45 + 3.2 * err))
-            burning = err > -0.18 and desired_flow > 35.5
-            heat_in = 0.042 * (desired_flow - room_temp) if burning else 0.0
-            heat_loss = 0.028 * (room_temp - outdoor)
+            if room_temp >= target + 0.12:
+                standby = True
+            elif room_temp <= target - 0.10:
+                standby = False
+
+            dhw_active = (21.5 <= local_hour <= 21.75)
+            burning = (not standby) and (not dhw_active)
+            cmd_flow = 30.0 if standby else round(max(64.0, min(70.0, 40.5 + 1.10 * max(0.0, target - outdoor) * 1.45)), 1)
+            heat_in = 0.036 * max(0.0, cmd_flow - room_temp) if burning else 0.0
+            heat_loss = 0.030 * (room_temp - outdoor)
             prev_temp = room_temp
             room_temp = room_temp + (heat_in - heat_loss) * (5.0 / 60.0)
             slope_c_per_h = (room_temp - prev_temp) * 12.0
-            flow_temp = desired_flow if burning else max(room_temp + 2.0, 26.0 + 6.0 * math.exp(-0.2))
-            return_temp = flow_temp - (7.5 if burning else 1.5)
+            flow_temp = cmd_flow if burning else max(room_temp + 3.0, 32.0)
+            return_temp = flow_temp - (8.0 if burning else 1.5)
+            t_state = "dhw_recover" if dhw_active else ("standby_coast" if standby else "active_burn")
+            s_phase = "steady" if (is_day or local_hour < 6.5) else ("preheat" if local_hour < 7.5 else "ramp_down")
 
             room_temps = {
-                "living_room": round(room_temp + 0.15, 2),
-                "master_bedroom": round(room_temp - 0.35, 2),
+                "living_room": round(room_temp + 0.12, 2),
+                "master_bedroom": round(room_temp - 0.25, 2),
                 "study": round(room_temp + 0.05, 2),
-                "guest_bedroom": round(room_temp - 0.65, 2),
+                "guest_bedroom": round(room_temp - 0.55, 2),
             }
             rows.append(
                 (
@@ -797,11 +807,19 @@ class Database:
                     round(return_temp, 1),
                     1 if burning else 0,
                     "flow_temp",
-                    round(desired_flow, 1),
-                    round(desired_flow, 1),
+                    cmd_flow,
+                    cmd_flow,
                     "shadow",
                     json.dumps(room_temps, ensure_ascii=False),
-                    "观察模式演示数据（双闭环趋势预测运行中）",
+                    "观察模式演示数据（V5 高水温穿透 + 零耗气休眠）",
+                    "clean",
+                    None,
+                    1 if dhw_active else 0,
+                    "occupied_comfort",
+                    t_state,
+                    s_phase,
+                    "occupied_comfort",
+                    0,
                 )
             )
         with self._connect() as conn:
@@ -811,47 +829,45 @@ class Database:
                     ts, outdoor_temp, forecast_temp_2h, weighted_temp, target_temp,
                     indoor_slope_c_per_h, flow_temp, return_temp, boiler_burning,
                     active_driver_mode, recommended_output, applied_output,
-                    control_mode, room_temps_json, guard_reason
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    control_mode, room_temps_json, guard_reason, data_quality,
+                    gas_today_kwh, dhw_active, commute_state, thermal_state,
+                    schedule_phase, occupancy_mode, fan_active_count
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows,
             )
 
-            # Seed one initial learning baseline record
             baseline_old = {
-                "curve_slope": 1.10,
-                "curve_intercept": 23.5,
-                "kd": 2.4,
-                "kp": 3.2,
-                "hysteresis_c": 0.3,
+                "curve_slope": 1.06,
+                "curve_intercept": 40.0,
+                "estimated_warmup_rate_c_per_h": 1.15,
             }
             baseline_new = {
-                "curve_slope": 1.15,
-                "curve_intercept": 24.0,
-                "kd": 2.8,
-                "kp": 3.2,
-                "hysteresis_c": 0.3,
+                "curve_slope": 1.10,
+                "curve_intercept": 40.5,
+                "estimated_warmup_rate_c_per_h": 1.20,
             }
             conn.execute(
                 """
                 INSERT INTO learning_history (
                     ts, rmse, max_overshoot, cycles_per_hour, comfort_score,
                     efficiency_score, estimated_loss_u, estimated_heat_gain,
-                    old_params_json, new_params_json, summary, applied
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    old_params_json, new_params_json, summary, applied, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     (now - timedelta(hours=1)).isoformat(),
-                    0.24,
-                    0.31,
-                    0.75,
-                    92.4,
-                    89.5,
-                    0.028,
-                    0.042,
+                    0.16,
+                    0.14,
+                    1.85,
+                    94.6,
+                    92.8,
+                    0.030,
+                    0.036,
                     json.dumps(baseline_old, ensure_ascii=False),
                     json.dumps(baseline_new, ensure_ascii=False),
-                    "基于过去 24 小时暖气片工况辨识：低温段升温略偏慢，微调补偿斜率至 1.15 并增强阻尼 kd 至 2.8 以抑制余热过冲。",
+                    "基于过去 24 小时暖气片工况辨识：低温段升温略偏慢，微调气候补偿曲线截距至 40.5°C、斜率至 1.10。",
                     1,
+                    "applied",
                 ),
             )

@@ -8,11 +8,13 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { LearningReviewPanel } from '../components/analytics/LearningReviewPanel';
+import { ReplaySandboxCard } from '../components/analytics/ReplaySandboxCard';
 import { TelemetryEventChart } from '../components/analytics/TelemetryEventChart';
 import type {
   ControlActionLog,
   ControlSnapshot,
   GasBillingConfig,
+  HeatingSystemProfile,
   HydronicBalanceReport,
   LearningSnapshot,
   TelemetryPoint,
@@ -21,6 +23,7 @@ import type {
 
 interface AnalyticsProps {
   snapshot?: ControlSnapshot | null;
+  profile?: HeatingSystemProfile;
   autoApplyLearning?: boolean;
   gasBilling?: GasBillingConfig;
   onSaveGasBilling?: (gb: GasBillingConfig) => Promise<void>;
@@ -40,6 +43,7 @@ const DEFAULT_GAS_BILLING: GasBillingConfig = {
 
 export const Analytics: React.FC<AnalyticsProps> = ({
   snapshot,
+  profile,
   autoApplyLearning = false,
   gasBilling,
   onSaveGasBilling,
@@ -709,6 +713,17 @@ export const Analytics: React.FC<AnalyticsProps> = ({
         onChangeRange={setRange}
         onClearTelemetry={handleClearTelemetry}
       />
+
+      {profile && (
+        <ReplaySandboxCard
+          profile={profile}
+          onApplyProfile={async (nextProfile) => {
+            await api.saveProfile(nextProfile);
+            showToast('已从回放沙盒应用候选画像配置并生效。', true);
+            if (onRefresh) await onRefresh();
+          }}
+        />
+      )}
 
       <LearningReviewPanel
         learning={learning}

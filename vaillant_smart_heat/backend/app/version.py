@@ -1,5 +1,5 @@
-"""Single source of truth for Vaillant SmartHeat version."""
+"""Single source of truth for the SmartHeat application version."""
 
 from __future__ import annotations
 
-APP_VERSION = "4.2.1"
+APP_VERSION = "5.0.0"

@@ -3,6 +3,30 @@ export type ResolvedDriverMode = 'flow_temp' | 'heating_curve' | 'setpoint_offse
 export type ConnectionMode = 'demo' | 'ha';
 export type ControlMode = 'shadow' | 'active';
 
+export type BoilerType = 'standard_radiator' | 'condensing_modulating';
+export type ComfortPreset = 'eco_gentle' | 'balanced' | 'fast_penetrate';
+export type ThermalState =
+  | 'standby_coast'
+  | 'preheat_boost'
+  | 'active_burn'
+  | 'dhw_recover'
+  | 'open_loop_failsafe';
+export type SchedulePhase = 'steady' | 'preheat' | 'ramp_down' | 'early_coast' | 'override';
+export type OccupancyMode =
+  | 'disabled'
+  | 'occupied_comfort'
+  | 'away_eco'
+  | 'partner_home_hold'
+  | 'commute_preheat'
+  | 'arrival_boost';
+export type RoomFanState =
+  | 'disabled'
+  | 'idle_silent'
+  | 'active_assist'
+  | 'scavenge'
+  | 'emergency_stop'
+  | 'test';
+
 export interface HAConfig {
   connection_mode: ConnectionMode;
   ha_url: string;
@@ -10,6 +34,33 @@ export interface HAConfig {
   control_mode: ControlMode;
   notify_enabled?: boolean;
   notify_service?: string;
+}
+
+export interface RoomFanConfig {
+  enabled: boolean;
+  fan_entity?: string | null;
+  normal_speed_pct: number;
+  boost_speed_pct: number;
+  high_speed_pct: number;
+  allow_occupied_high_speed: boolean;
+  quiet_hours_enabled: boolean;
+  quiet_start: string;
+  quiet_end: string;
+}
+
+export interface RoomFanStatus {
+  room_id: string;
+  room_name: string;
+  enabled: boolean;
+  fan_entity?: string | null;
+  state: RoomFanState;
+  fan_on: boolean;
+  target_speed_pct: number;
+  gear_label?: string | null;
+  percentage_step?: number | null;
+  reason: string;
+  last_command_at?: string | null;
+  test_remaining_sec?: number;
 }
 
 export interface RoomSensorConfig {
@@ -21,6 +72,7 @@ export interface RoomSensorConfig {
   battery_entity?: string | null;
   default_weight: number;
   enabled: boolean;
+  fan?: RoomFanConfig;
 }
 
 export interface EntityBinding {
@@ -56,34 +108,80 @@ export interface ScheduleBlock {
   early_coast_minutes?: number;
 }
 
-export interface ControllerParams {
+export interface ExpertOverrides {
+  max_flow_temp?: number | null;
+  min_active_flow_temp?: number | null;
+  standby_flow_temp?: number | null;
+  upper_deadband_c?: number | null;
+  wake_margin_c?: number | null;
+  kp?: number | null;
+  ki?: number | null;
+  kd?: number | null;
+  forecast_weight?: number | null;
+  command_min_interval_sec?: number | null;
+  open_window_drop_c?: number | null;
+  open_window_window_min?: number | null;
+  max_step_jump_c?: number | null;
+  trv_rise_rate_alert_c_per_min?: number | null;
+  sensor_stale_minutes?: number | null;
+  dhw_recovery_min_duration_min?: number | null;
+  dhw_recovery_session_gap_min?: number | null;
+  dhw_recovery_window_min?: number | null;
+  deficit_relax_c?: number | null;
+  deficit_relax_minutes?: number | null;
+  state_restore_window_minutes?: number | null;
+  fan_on_flow_temp?: number | null;
+  fan_off_flow_temp?: number | null;
+  fan_low_flow_confirm_sec?: number | null;
+}
+
+export interface HeatingSystemProfile {
+  boiler_type: BoilerType;
+  comfort_preset: ComfortPreset;
+  curve_slope: number;
+  curve_intercept: number;
+  estimated_warmup_rate_c_per_h: number;
+  gas_calibration_factor: number;
+  dhw_gas_calibration_factor: number;
+  auto_apply_learning: boolean;
+  retention_days: number;
+  expert_overrides: ExpertOverrides;
+}
+
+export interface ResolvedControlProfile {
+  boiler_type: BoilerType;
+  comfort_preset: ComfortPreset;
+  curve_slope: number;
+  curve_intercept: number;
+  estimated_warmup_rate_c_per_h: number;
+  gas_calibration_factor: number;
+  dhw_gas_calibration_factor: number;
+  retention_days: number;
+  max_flow_temp: number;
+  min_active_flow_temp: number;
+  standby_flow_temp: number;
+  upper_deadband_c: number;
+  wake_margin_c: number;
   kp: number;
   ki: number;
   kd: number;
-  curve_slope: number;
-  curve_intercept: number;
   forecast_weight: number;
-  min_flow_temp: number;
-  standby_flow_temp?: number;
-  max_flow_temp: number;
-  hysteresis_c: number;
   command_min_interval_sec: number;
   open_window_drop_c: number;
   open_window_window_min: number;
-  max_step_jump_c?: number;
+  max_step_jump_c: number;
   trv_rise_rate_alert_c_per_min: number;
-  estimated_warmup_rate_c_per_h?: number;
-  retention_days?: number;
-  sensor_stale_minutes?: number;
-  gas_calibration_factor?: number;
-  dhw_gas_calibration_factor?: number;
-  dhw_recovery_min_duration_min?: number;
-  dhw_recovery_session_gap_min?: number;
-  dhw_recovery_window_min?: number;
-  deficit_relax_c?: number;
-  deficit_relax_minutes?: number;
-  state_restore_window_minutes?: number;
-  auto_apply_learning?: boolean;
+  sensor_stale_minutes: number;
+  dhw_recovery_min_duration_min: number;
+  dhw_recovery_session_gap_min: number;
+  dhw_recovery_window_min: number;
+  deficit_relax_c: number;
+  deficit_relax_minutes: number;
+  state_restore_window_minutes: number;
+  fan_on_flow_temp: number;
+  fan_off_flow_temp: number;
+  fan_low_flow_confirm_sec: number;
+  overridden_fields: string[];
 }
 
 export interface ManualOverride {
@@ -93,23 +191,21 @@ export interface ManualOverride {
   reason: string;
 }
 
-export interface WorkCalendarConfig {
+export interface OccupancyConfig {
   enabled: boolean;
   ics_url: string;
   work_keywords: string;
-  leave_early_minutes?: number;
+  leave_early_minutes: number;
   commute_minutes: number;
   preheat_grace_minutes?: number;
   eco_target_temp: number;
   away_mode_scope: 'shift_only' | 'any_away';
   away_debounce_minutes?: number;
-  home_occupancy_entity?: string | null;
   home_occupancy_entities?: string[];
   presence_sensor_entity?: string | null;
   illuminance_sensor_entity?: string | null;
   light_on_lux_threshold?: number;
   light_off_lux_threshold?: number;
-  shift_departure_coast_enabled?: boolean;
   shift_away_check_before_min?: number;
   sync_homekit_occupancy_switch?: boolean;
   any_away_require_dark?: boolean;
@@ -125,9 +221,9 @@ export interface ShiftEvent {
   arrival_home_iso: string;
 }
 
-export interface CommuteEcoStatus {
+export interface OccupancyStatus {
   enabled: boolean;
-  state: 'disabled' | 'normal' | 'eco_active' | 'partner_home_hold' | 'preheating_home' | 'arrival_boost';
+  mode: OccupancyMode;
   home_occupied?: boolean | null;
   occupancy_entities?: string[];
   occupied_entities?: string[];
@@ -136,7 +232,6 @@ export interface CommuteEcoStatus {
   current_illuminance_lux?: number | null;
   presence_lux_state?:
     | 'disabled'
-    | 'departure_coasting'
     | 'shift_checked_home'
     | 'shift_missed_away_synced'
     | 'short_outing_light_hold'
@@ -242,7 +337,12 @@ export interface ReliabilityEvent {
 }
 
 export interface ReliabilityStatus {
-  degraded_mode: 'normal' | 'backup_sensor' | 'sensor_reloading' | 'open_loop_failsafe' | 'gateway_offline';
+  degraded_mode:
+    | 'normal'
+    | 'backup_sensor'
+    | 'sensor_reloading'
+    | 'open_loop_failsafe'
+    | 'gateway_offline';
   headline: string;
   cohort_silence_min: number;
   sensor_reloads_24h: number;
@@ -254,68 +354,16 @@ export interface ReliabilityStatus {
   recent_events: ReliabilityEvent[];
 }
 
-export interface BetaBoosterConfig {
-  enabled: boolean;
-  pulse_burst_enabled: boolean;
-  pulse_deficit_c: number;
-  pulse_flow_boost_c: number;
-  suppress_early_lag_hold_when_fan_on: boolean;
-  fan_enabled: boolean;
-  fan_entity?: string | null;
-  target_room_id: string;
-  fan_on_flow_temp: number;
-  fan_off_flow_temp: number;
-  fan_low_flow_confirm_sec?: number;
-  normal_speed_pct: number;
-  boost_speed_pct: number;
-  preheat_unoccupied_speed_pct: number;
-  allow_in_eco: boolean;
-  quiet_hours_enabled: boolean;
-  quiet_start: string;
-  quiet_end: string;
-  daytime_soft_maintain_enabled?: boolean;
-  daytime_overshoot_cut_c?: number;
-  daytime_maintain_flow_drop_c?: number;
-  daytime_maintain_min_flow_c?: number;
-  daytime_maintain_max_flow_c?: number;
-  fan_assist_flow_offset_c?: number;
-  ramp_down_fan_flow_offset_c?: number;
-  allow_occupied_high_speed?: boolean;
-  high_speed_deficit_c?: number;
-  gear_downshift_dwell_sec?: number;
-  gear_change_cooldown_sec?: number;
-}
-
-export interface BetaBoosterStatus {
-  active: boolean;
-  state: 'disabled' | 'idle_silent' | 'pulse_boost' | 'scavenge' | 'deep_sleep' | 'test';
-  fan_entity?: string | null;
-  fan_on: boolean;
-  target_speed_pct: number;
-  gear_label?: string | null;
-  percentage_step?: number | null;
-  pulse_boost_active: boolean;
-  pulse_boost_c: number;
-  suppress_lag_hold_active: boolean;
-  soft_maintain_active?: boolean;
-  soft_maintain_flow_temp?: number | null;
-  flow_offset_c?: number;
-  reason: string;
-  last_command_at?: string | null;
-  last_action_summary?: string | null;
-  test_remaining_sec: number;
-}
-
 export interface AppConfig {
+  schema_version: number;
   ha: HAConfig;
   entities: EntityBinding;
   schedules: ScheduleBlock[];
-  params: ControllerParams;
+  profile: HeatingSystemProfile;
   override: ManualOverride;
-  work_calendar?: WorkCalendarConfig;
+  occupancy: OccupancyConfig;
   gas_billing?: GasBillingConfig;
   reliability?: ReliabilityConfig;
-  beta_booster?: BetaBoosterConfig;
 }
 
 export interface RoomReading {
@@ -336,32 +384,35 @@ export interface RoomReading {
   active_source?: 'primary' | 'backup' | 'simulated' | 'unavailable';
   frozen?: boolean;
   last_update_age_min?: number | null;
+  fan_status?: RoomFanStatus | null;
 }
 
-export interface GuardStatus {
-  state: 'idle' | 'burning' | 'deadband_hold';
+export interface ThermalStatus {
+  state: ThermalState;
   burning: boolean;
   lock_remaining_sec: number;
   cycles_last_hour: number;
-  cycle_count_source?: 'hardware' | 'software';
   command_throttled: boolean;
   command_cooldown_sec: number;
   post_dhw_recovery_remaining_sec?: number;
   deficit_relaxed?: boolean;
   deficit_duration_min?: number;
-  soft_maintain_active?: boolean;
-  soft_maintain_flow_temp?: number | null;
+  sensor_lag_guard_active?: boolean;
+  sensor_lag_minutes?: number;
+  predictive_wake_triggered?: boolean;
   trv_choking_alert: boolean;
   trv_alert_message?: string | null;
   reason: string;
 }
 
-export interface ControllerBreakdown {
+export interface StrategyBreakdown {
+  boiler_type: BoilerType;
   active_driver_mode: ResolvedDriverMode;
   feedforward_flow_temp: number;
   p_term: number;
   i_term: number;
   d_term: number;
+  min_active_floor_temp: number;
   desired_flow_temp: number;
   recommended_command_value: number;
   recommended_command_unit: string;
@@ -376,13 +427,6 @@ export interface BoilerStatus {
   dhw_active?: boolean;
   s08_lockout?: boolean;
   burn_status_code?: number | null;
-  burn_status_text?: string | null;
-  cloud_connected?: boolean | null;
-  cloud_last_update?: string | null;
-  cloud_reconnect_count?: number | null;
-  gateway_offline?: boolean;
-  ch_start_count?: number | null;
-  ch_work_time?: number | null;
   modulation_pct?: number | null;
   flow_temp?: number | null;
   return_temp?: number | null;
@@ -416,6 +460,13 @@ export interface BoilerStatus {
   dhw_gas_monthly_kwh?: number | null;
   dhw_gas_yearly_kwh?: number | null;
   dhw_gas_calibration_factor?: number;
+  burn_status_text?: string | null;
+  cloud_connected?: boolean | null;
+  cloud_last_update?: string | null;
+  cloud_reconnect_count?: number | null;
+  gateway_offline?: boolean;
+  ch_start_count?: number | null;
+  ch_work_time?: number | null;
 }
 
 export interface ControlSnapshot {
@@ -426,7 +477,7 @@ export interface ControlSnapshot {
   control_mode: ControlMode;
   supervisor_detected: boolean;
   active_schedule_name: string;
-  schedule_phase?: 'steady' | 'preheat' | 'ramp_down' | 'early_coast' | 'override';
+  schedule_phase?: SchedulePhase;
   schedule_phase_detail?: string;
   manual_override: ManualOverride;
   weighted_temp?: number | null;
@@ -436,16 +487,17 @@ export interface ControlSnapshot {
   forecast_temp_2h?: number | null;
   rooms: RoomReading[];
   boiler: BoilerStatus;
-  controller: ControllerBreakdown;
-  guard: GuardStatus;
+  strategy: StrategyBreakdown;
+  thermal: ThermalStatus;
+  resolved_profile?: ResolvedControlProfile | null;
   last_applied_output?: number | null;
   last_applied_at?: string | null;
   sensor_fallback_active?: boolean;
   sensor_fallback_message?: string;
-  commute_status?: CommuteEcoStatus;
+  occupancy_status?: OccupancyStatus;
   gas_billing_summary?: GasBillingSummary;
   reliability?: ReliabilityStatus;
-  beta_booster_status?: BetaBoosterStatus | null;
+  fans?: RoomFanStatus[];
   thermal_model?: { heat_gain: number; loss_u: number };
 }
 
@@ -486,13 +538,13 @@ export interface DiscoveredEntities {
   pressure_sensors: EntityCandidate[];
   outdoor_temp_sensors: EntityCandidate[];
   weather_entities: EntityCandidate[];
-  gas_today_sensors?: EntityCandidate[];
-  gas_yesterday_sensors?: EntityCandidate[];
-  gas_monthly_sensors?: EntityCandidate[];
-  boiler_refill_sensors?: EntityCandidate[];
+  gas_today_sensors: EntityCandidate[];
+  gas_yesterday_sensors: EntityCandidate[];
+  gas_monthly_sensors: EntityCandidate[];
+  boiler_refill_sensors: EntityCandidate[];
   room_temp_sensors: EntityCandidate[];
   room_humidity_sensors: EntityCandidate[];
-  occupancy_candidates?: EntityCandidate[];
+  occupancy_candidates: EntityCandidate[];
   illuminance_candidates?: EntityCandidate[];
   fan_candidates?: EntityCandidate[];
   suggested_binding: EntityBinding;
@@ -516,9 +568,14 @@ export interface TelemetryPoint {
   control_mode: string;
   room_temps: Record<string, number | null>;
   guard_reason: string;
+  data_quality?: string;
   gas_today_kwh?: number | null;
   dhw_active?: boolean;
   commute_state?: string;
+  thermal_state?: ThermalState;
+  schedule_phase?: SchedulePhase;
+  occupancy_mode?: OccupancyMode;
+  fan_active_count?: number;
 }
 
 export interface ControlActionLog {
@@ -548,6 +605,39 @@ export interface LearningSnapshot {
   summary: string;
   applied: boolean;
   status?: 'pending' | 'applied' | 'dismissed' | 'rolled_back' | 'no_change';
+}
+
+export interface ReplayMetrics {
+  label: string;
+  in_band_pct: number;
+  min_deficit_c: number;
+  max_overshoot_c: number;
+  standby_ratio_pct: number;
+  cycles_per_hour: number;
+  sub_64c_burn_minutes: number;
+  estimated_gas_kwh: number;
+}
+
+export interface ReplayPoint {
+  ts: string;
+  outdoor_temp: number;
+  target_temp: number;
+  baseline_indoor_temp: number;
+  candidate_indoor_temp: number;
+  baseline_flow_setpoint: number;
+  candidate_flow_setpoint: number;
+}
+
+export interface ReplayReport {
+  hours: number;
+  sample_count: number;
+  identified_heat_gain: number;
+  identified_loss_u: number;
+  baseline: ReplayMetrics;
+  candidate: ReplayMetrics;
+  gas_delta_pct: number;
+  summary: string;
+  series: ReplayPoint[];
 }
 
 export interface WeatherForecastDay {

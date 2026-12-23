@@ -6,19 +6,19 @@ from datetime import datetime, timezone
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .controller import is_flow_temp_climate_attrs
-from .database import BEIJING_TZ
+from .boiler_strategy import is_flow_temp_climate_attrs
+from .clock import BEIJING_TZ
 from .gas_ledger import BeijingGasLedgerService, _safe_float
-from .models import BoilerStatus, ConnectionMode, ControllerParams, EntityBinding
+from .models import BoilerStatus, ConnectionMode, EntityBinding, HeatingSystemProfile
 
 
 def parse_boiler_status(
     states_map: Dict[str, Dict[str, Any]],
     entities: EntityBinding,
-    params: ControllerParams,
+    profile: HeatingSystemProfile,
     connection_mode: ConnectionMode,
     gas_service: BeijingGasLedgerService,
-    now_utc: Optional[datetime] = None,
+    now_utc: datetime,
 ) -> Tuple[BoilerStatus, Optional[Dict[str, Any]]]:
     """Parse Vaillant boiler, vaillant_plus diagnostic, DHW, and gas entities from HA state map."""
     ent = entities
@@ -103,8 +103,8 @@ def parse_boiler_status(
             return None
         return _safe_float(states_map[eid].get("state"))
 
-    factor = float(params.gas_calibration_factor)
-    dhw_factor = float(params.dhw_gas_calibration_factor)
+    factor = float(profile.gas_calibration_factor)
+    dhw_factor = float(profile.dhw_gas_calibration_factor)
     raw_today = _read_gas_raw(ent.gas_today_sensor)
     raw_yesterday = _read_gas_raw(ent.gas_yesterday_sensor)
     raw_monthly = _read_gas_raw(ent.gas_monthly_sensor)
@@ -123,7 +123,7 @@ def parse_boiler_status(
         return candidates[0][1]
 
     raw_ch_yearly = _find_numeric_gas("central_heating", "gas_consumption", "yearly")
-    eff_now = now_utc or datetime.now(timezone.utc)
+    eff_now = now_utc
     today_bj_raw, yesterday_bj_raw, monthly_bj_raw, raw_yesterday_for_cal = gas_service.update_ch_ledger(
         eff_now,
         raw_today,
