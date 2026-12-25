@@ -7,6 +7,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { api } from '../api';
+import { GlassConfirmModal } from '../components/GlassConfirmModal';
 import { LearningReviewPanel } from '../components/analytics/LearningReviewPanel';
 import { ReplaySandboxCard } from '../components/analytics/ReplaySandboxCard';
 import { TelemetryEventChart } from '../components/analytics/TelemetryEventChart';
@@ -63,6 +64,12 @@ export const Analytics: React.FC<AnalyticsProps> = ({
   const [runningLearn, setRunningLearn] = useState(false);
   const [showAllLearning, setShowAllLearning] = useState(false);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
 
   const showToast = (text: string, ok = true) => setToast({ ok, text });
 
@@ -139,31 +146,41 @@ export const Analytics: React.FC<AnalyticsProps> = ({
     }
   };
 
-  const handleRollback = async (id: number) => {
-    if (!window.confirm(`确定将算法参数回滚至快照 #${id} 修改前的版本吗？`)) {
-      return;
-    }
-    try {
-      await api.rollbackLearning(id);
-      showToast(`已将控制器参数回滚至快照 #${id} 修改前的版本。`, true);
-      await loadAll(range);
-      if (onRefresh) await onRefresh();
-    } catch (e: unknown) {
-      showToast(e instanceof Error ? e.message : '回滚失败', false);
-    }
+  const handleRollback = (id: number) => {
+    setConfirmAction({
+      title: `回滚至快照 #${id} 修改前的版本？`,
+      description: '控制器参数将立即恢复为本次自学习调整前的数值。',
+      confirmLabel: '确认回滚',
+      onConfirm: async () => {
+        setConfirmAction(null);
+        try {
+          await api.rollbackLearning(id);
+          showToast(`已将控制器参数回滚至快照 #${id} 修改前的版本。`, true);
+          await loadAll(range);
+          if (onRefresh) await onRefresh();
+        } catch (e: unknown) {
+          showToast(e instanceof Error ? e.message : '回滚失败', false);
+        }
+      },
+    });
   };
 
-  const handleClearTelemetry = async () => {
-    if (!window.confirm('确定要清空历史采样、指令日志与学习记录并从当前时刻重新采集真实数据吗？')) {
-      return;
-    }
-    try {
-      const res = await api.clearTelemetry();
-      showToast(res.message, true);
-      await loadAll(range);
-    } catch (e: unknown) {
-      showToast(e instanceof Error ? e.message : '清空失败', false);
-    }
+  const handleClearTelemetry = () => {
+    setConfirmAction({
+      title: '清空历史采样、指令日志与学习记录？',
+      description: '清空后不可恢复，系统将从当前时刻重新采集真实运行数据。',
+      confirmLabel: '确认清空重录',
+      onConfirm: async () => {
+        setConfirmAction(null);
+        try {
+          const res = await api.clearTelemetry();
+          showToast(res.message, true);
+          await loadAll(range);
+        } catch (e: unknown) {
+          showToast(e instanceof Error ? e.message : '清空失败', false);
+        }
+      },
+    });
   };
 
   const boiler = snapshot?.boiler;
@@ -234,14 +251,14 @@ export const Analytics: React.FC<AnalyticsProps> = ({
       {/* Gas Energy & Burn Efficiency Summary */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
-          <div className="flex items-center gap-1.5 text-xs text-slate-400">
+          <div className="flex items-center gap-1.5 text-xs text-[#D8C2AA]/72">
             <Flame className="h-3.5 w-3.5 text-amber-400" />
             今日采暖耗气（0点重置）
           </div>
-          <div className="mt-1.5 text-xl font-bold text-amber-300 sm:text-2xl">
+          <div className="mt-1.5 text-xl font-bold tracking-[-0.02em] tabular-nums text-[#FFD5A0] sm:text-2xl">
             {boiler?.gas_today_kwh != null ? `${(boiler.gas_today_kwh / 10).toFixed(2)} m³` : '--'}
           </div>
-          <div className="mt-0.5 text-[11px] text-slate-500">
+          <div className="mt-0.5 text-[11px] tabular-nums text-[#D8C2AA]/62">
             {boiler?.gas_today_kwh != null
               ? `${boiler.gas_today_kwh.toFixed(1)} kWh${
                   (boiler.gas_calibration_factor ?? 1) !== 1
@@ -253,11 +270,11 @@ export const Analytics: React.FC<AnalyticsProps> = ({
         </div>
 
         <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
-          <div className="text-xs text-slate-400">昨日采暖耗气</div>
-          <div className="mt-1.5 text-xl font-bold text-white sm:text-2xl">
+          <div className="text-xs text-[#D8C2AA]/72">昨日采暖耗气</div>
+          <div className="mt-1.5 text-xl font-bold tracking-[-0.02em] tabular-nums text-[#FFF9F0] sm:text-2xl">
             {boiler?.gas_yesterday_kwh != null ? `${(boiler.gas_yesterday_kwh / 10).toFixed(2)} m³` : '--'}
           </div>
-          <div className="mt-0.5 text-[11px] text-slate-500">
+          <div className="mt-0.5 text-[11px] tabular-nums text-[#D8C2AA]/62">
             {boiler?.gas_yesterday_kwh != null
               ? `${boiler.gas_yesterday_kwh.toFixed(1)} kWh${dayDeltaPct !== null ? ` · 今日同比 ${dayDeltaPct >= 0 ? `+${dayDeltaPct}` : dayDeltaPct}%` : ''}`
               : '--'}
@@ -265,23 +282,23 @@ export const Analytics: React.FC<AnalyticsProps> = ({
         </div>
 
         <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
-          <div className="text-xs text-slate-400">本月累计耗气</div>
-          <div className="mt-1.5 text-xl font-bold text-slate-100 sm:text-2xl">
+          <div className="text-xs text-[#D8C2AA]/72">本月累计耗气</div>
+          <div className="mt-1.5 text-xl font-bold tracking-[-0.02em] tabular-nums text-[#F5E8D8] sm:text-2xl">
             {boiler?.gas_monthly_kwh != null ? `${(boiler.gas_monthly_kwh / 10).toFixed(1)} m³` : '--'}
           </div>
-          <div className="mt-0.5 text-[11px] text-slate-500">
+          <div className="mt-0.5 text-[11px] tabular-nums text-[#D8C2AA]/62">
             {boiler?.gas_monthly_kwh != null ? `${boiler.gas_monthly_kwh.toFixed(0)} kWh` : '--'}
           </div>
         </div>
 
         <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
-          <div className="text-xs text-slate-400">
+          <div className="text-xs text-[#D8C2AA]/72">
             {range === 'today' ? '今日采暖燃烧占比（0点起）' : `近 ${range}h 锅炉燃烧占比`}
           </div>
-          <div className="mt-1.5 text-xl font-bold text-sky-300 sm:text-2xl">
+          <div className="mt-1.5 text-xl font-bold tracking-[-0.02em] tabular-nums text-[#BEE4F5] sm:text-2xl">
             {burnPct !== null ? `${burnPct}%` : '--'}
           </div>
-          <div className="mt-0.5 text-[11px] text-slate-500">
+          <div className="mt-0.5 text-[11px] tabular-nums text-[#D8C2AA]/62">
             {telemetry.length > 0 ? `共 ${telemetry.length} 个采样点（含 ${burningCount} 次燃烧态）` : '暂无采样数据'}
           </div>
         </div>
@@ -295,11 +312,11 @@ export const Analytics: React.FC<AnalyticsProps> = ({
         boiler?.dhw_gas_yearly_kwh != null) && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
-            <div className="text-xs text-slate-400">今日生活热水耗气</div>
-            <div className="mt-1.5 text-xl font-bold text-sky-300 sm:text-2xl">
+            <div className="text-xs text-[#D8C2AA]/72">今日生活热水耗气</div>
+            <div className="mt-1.5 text-xl font-bold tracking-[-0.02em] tabular-nums text-[#BEE4F5] sm:text-2xl">
               {boiler?.dhw_gas_today_kwh != null ? `${(boiler.dhw_gas_today_kwh / 10).toFixed(2)} m³` : '--'}
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
+            <div className="mt-0.5 text-[11px] tabular-nums text-[#D8C2AA]/62">
               {boiler?.dhw_gas_today_kwh != null
                 ? `${boiler.dhw_gas_today_kwh.toFixed(2)} kWh · ×${boiler.dhw_gas_calibration_factor ?? 1}`
                 : '--'}
@@ -307,33 +324,33 @@ export const Analytics: React.FC<AnalyticsProps> = ({
           </div>
 
           <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
-            <div className="text-xs text-slate-400">昨日生活热水耗气</div>
-            <div className="mt-1.5 text-xl font-bold text-white sm:text-2xl">
+            <div className="text-xs text-[#D8C2AA]/72">昨日生活热水耗气</div>
+            <div className="mt-1.5 text-xl font-bold tracking-[-0.02em] tabular-nums text-[#FFF9F0] sm:text-2xl">
               {boiler?.dhw_gas_yesterday_kwh != null ? `${(boiler.dhw_gas_yesterday_kwh / 10).toFixed(2)} m³` : '--'}
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
+            <div className="mt-0.5 text-[11px] tabular-nums text-[#D8C2AA]/62">
               {boiler?.dhw_gas_yesterday_kwh != null ? `${boiler.dhw_gas_yesterday_kwh.toFixed(1)} kWh` : '--'}
             </div>
           </div>
 
           <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
-            <div className="text-xs text-slate-400">本月生活热水累计</div>
-            <div className="mt-1.5 text-xl font-bold text-slate-100 sm:text-2xl">
+            <div className="text-xs text-[#D8C2AA]/72">本月生活热水累计</div>
+            <div className="mt-1.5 text-xl font-bold tracking-[-0.02em] tabular-nums text-[#F5E8D8] sm:text-2xl">
               {boiler?.dhw_gas_monthly_kwh != null ? `${(boiler.dhw_gas_monthly_kwh / 10).toFixed(1)} m³` : '--'}
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
+            <div className="mt-0.5 text-[11px] tabular-nums text-[#D8C2AA]/62">
               {boiler?.dhw_gas_monthly_kwh != null ? `${boiler.dhw_gas_monthly_kwh.toFixed(1)} kWh` : '--'}
             </div>
           </div>
 
           <div className="glass-surface rounded-[24px] p-3.5 sm:p-4">
-            <div className="text-xs text-slate-400">本年累计总耗气（采暖+热水）</div>
-            <div className="mt-1.5 text-xl font-bold text-amber-200 sm:text-2xl">
+            <div className="text-xs text-[#D8C2AA]/72">本年累计总耗气（采暖+热水）</div>
+            <div className="mt-1.5 text-xl font-bold tracking-[-0.02em] tabular-nums text-[#FFE1B3] sm:text-2xl">
               {boiler?.gas_yearly_kwh != null || boiler?.dhw_gas_yearly_kwh != null
                 ? `${(((boiler?.gas_yearly_kwh ?? 0) + (boiler?.dhw_gas_yearly_kwh ?? 0)) / 10).toFixed(1)} m³`
                 : '--'}
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
+            <div className="mt-0.5 text-[11px] tabular-nums text-[#D8C2AA]/62">
               {boiler?.gas_yearly_kwh != null || boiler?.dhw_gas_yearly_kwh != null
                 ? `采暖 ${((boiler?.gas_yearly_kwh ?? 0) / 10).toFixed(0)} m³ · 热水 ${((boiler?.dhw_gas_yearly_kwh ?? 0) / 10).toFixed(1)} m³（${((boiler?.gas_yearly_kwh ?? 0) + (boiler?.dhw_gas_yearly_kwh ?? 0)).toFixed(0)} kWh）`
                 : '--'}
@@ -350,8 +367,8 @@ export const Analytics: React.FC<AnalyticsProps> = ({
               <Coins className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-white">阶梯气价账单（¥）与调温省钱模拟器</h2>
-              <p className="text-xs text-slate-400">
+              <h2 className="text-base font-semibold tracking-[-0.015em] text-[#FFF9F0]">阶梯气价账单（¥）与调温省钱模拟器</h2>
+              <p className="text-xs text-[#D8C2AA]/72">
                 支持自定义三档阶梯气价及人工填报真实燃气表/账单修正值，并与调温幅度联动试算省气金额。
               </p>
             </div>
@@ -360,7 +377,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             <button
               type="button"
               onClick={() => setShowBillingEdit((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-xl glass-button px-3 py-1.5 text-xs font-medium text-slate-100"
+              className="glass-button inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-[#F5E8D8]"
             >
               <Sliders className="h-3.5 w-3.5" />
               {showBillingEdit ? '收起气价与修正设置' : '气价设置与实测数据修正'}
@@ -370,13 +387,13 @@ export const Analytics: React.FC<AnalyticsProps> = ({
 
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-2xl glass-well p-3">
-            <div className="text-[11px] text-slate-400">今日总花费（采暖+热水）</div>
-            <div className="mt-1 text-lg font-bold text-amber-300 sm:text-xl">
+            <div className="text-[11px] text-[#D8C2AA]/72">今日总花费（采暖+热水）</div>
+            <div className="mt-1 text-lg font-bold tracking-[-0.02em] tabular-nums text-[#FFD5A0] sm:text-xl">
               {billingSummary?.today_total_cost_yuan != null
                 ? `¥${billingSummary.today_total_cost_yuan.toFixed(2)}`
                 : '--'}
             </div>
-            <div className="mt-0.5 text-[10px] text-slate-500">
+            <div className="mt-0.5 text-[10px] tabular-nums text-[#D8C2AA]/62">
               {billingSummary?.today_total_m3 != null
                 ? `合计 ${billingSummary.today_total_m3.toFixed(2)} m³`
                 : '等待统计同步'}
@@ -384,13 +401,13 @@ export const Analytics: React.FC<AnalyticsProps> = ({
           </div>
 
           <div className="rounded-2xl glass-well p-3">
-            <div className="text-[11px] text-slate-400">昨日总花费</div>
-            <div className="mt-1 text-lg font-bold text-white sm:text-xl">
+            <div className="text-[11px] text-[#D8C2AA]/72">昨日总花费</div>
+            <div className="mt-1 text-lg font-bold tracking-[-0.02em] tabular-nums text-[#FFF9F0] sm:text-xl">
               {billingSummary?.yesterday_total_cost_yuan != null
                 ? `¥${billingSummary.yesterday_total_cost_yuan.toFixed(2)}`
                 : '--'}
             </div>
-            <div className="mt-0.5 text-[10px] text-slate-500">
+            <div className="mt-0.5 text-[10px] tabular-nums text-[#D8C2AA]/62">
               {billingSummary?.yesterday_ch_cost_yuan != null
                 ? `其中采暖约 ¥${billingSummary.yesterday_ch_cost_yuan.toFixed(2)}`
                 : '--'}
@@ -398,20 +415,20 @@ export const Analytics: React.FC<AnalyticsProps> = ({
           </div>
 
           <div className="rounded-2xl glass-well p-3">
-            <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <div className="flex items-center justify-between text-[11px] text-[#D8C2AA]/72">
               <span>本月累计账单</span>
               {billingSummary?.manual_calibrated && (
-                <span className="rounded bg-emerald-400/15 px-1.5 py-0.5 text-[9px] text-emerald-300">
+                <span className="rounded bg-emerald-400/15 px-1.5 py-0.5 text-[9px] text-[#A8E8CA]">
                   已修正校准
                 </span>
               )}
             </div>
-            <div className="mt-1 text-lg font-bold text-slate-100 sm:text-xl">
+            <div className="mt-1 text-lg font-bold tracking-[-0.02em] tabular-nums text-[#F5E8D8] sm:text-xl">
               {billingSummary?.month_total_cost_yuan != null
                 ? `¥${billingSummary.month_total_cost_yuan.toFixed(1)}`
                 : '--'}
             </div>
-            <div className="mt-0.5 text-[10px] text-slate-500">
+            <div className="mt-0.5 text-[10px] tabular-nums text-[#D8C2AA]/62">
               {billingSummary?.month_total_m3 != null
                 ? `本月合计 ${billingSummary.month_total_m3.toFixed(1)} m³`
                 : '--'}
@@ -419,11 +436,11 @@ export const Analytics: React.FC<AnalyticsProps> = ({
           </div>
 
           <div className="rounded-2xl glass-well p-3">
-            <div className="text-[11px] text-slate-400">当前阶梯档位</div>
-            <div className="mt-1 text-lg font-bold text-sky-300 sm:text-xl">
+            <div className="text-[11px] text-[#D8C2AA]/72">当前阶梯档位</div>
+            <div className="mt-1 text-lg font-bold tracking-[-0.02em] tabular-nums text-[#BEE4F5] sm:text-xl">
               第 {billingSummary?.active_tier ?? 1} 档 · ¥{(billingSummary?.active_price_per_m3 ?? billCfg.tier1_price).toFixed(2)}
             </div>
-            <div className="mt-0.5 text-[10px] text-slate-500">
+            <div className="mt-0.5 text-[10px] tabular-nums text-[#D8C2AA]/62">
               本周期 {billingSummary?.cycle_used_m3?.toFixed(1) ?? '0.0'} m³
               {billingSummary?.next_tier_remaining_m3 != null
                 ? ` · 距下档剩 ${billingSummary.next_tier_remaining_m3.toFixed(0)} m³`
@@ -434,75 +451,75 @@ export const Analytics: React.FC<AnalyticsProps> = ({
 
         {showBillingEdit && onSaveGasBilling && (
           <div className="mt-4 rounded-2xl glass-well p-4 text-xs">
-            <div className="mb-3 font-medium text-slate-200">当地阶梯气价标准设置</div>
+            <div className="mb-3 font-medium text-[#F5E8D8]">当地阶梯气价标准设置</div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">一档单价 (¥/m³)</label>
+                <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">一档单价 (¥/m³)</label>
                 <input
                   type="number"
                   step="0.01"
                   min="0.1"
                   value={billCfg.tier1_price}
                   onChange={(e) => setBillCfg({ ...billCfg, tier1_price: Number(e.target.value) })}
-                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
+                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums text-[#FFF9F0]"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">一档年上限 (m³)</label>
+                <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">一档年上限 (m³)</label>
                 <input
                   type="number"
                   step="10"
                   min="10"
                   value={billCfg.tier1_limit_m3}
                   onChange={(e) => setBillCfg({ ...billCfg, tier1_limit_m3: Number(e.target.value) })}
-                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
+                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums text-[#FFF9F0]"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">二档单价 (¥/m³)</label>
+                <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">二档单价 (¥/m³)</label>
                 <input
                   type="number"
                   step="0.01"
                   min="0.1"
                   value={billCfg.tier2_price}
                   onChange={(e) => setBillCfg({ ...billCfg, tier2_price: Number(e.target.value) })}
-                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
+                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums text-[#FFF9F0]"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">二档年上限 (m³)</label>
+                <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">二档年上限 (m³)</label>
                 <input
                   type="number"
                   step="10"
                   min="20"
                   value={billCfg.tier2_limit_m3}
                   onChange={(e) => setBillCfg({ ...billCfg, tier2_limit_m3: Number(e.target.value) })}
-                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
+                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums text-[#FFF9F0]"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">三档单价 (¥/m³)</label>
+                <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">三档单价 (¥/m³)</label>
                 <input
                   type="number"
                   step="0.01"
                   min="0.1"
                   value={billCfg.tier3_price}
                   onChange={(e) => setBillCfg({ ...billCfg, tier3_price: Number(e.target.value) })}
-                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
+                  className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums text-[#FFF9F0]"
                 />
               </div>
             </div>
 
-            <div className="mt-4 border-t border-white/[0.10] pt-3">
-              <div className="mb-1 font-medium text-slate-200">
+            <div className="mt-4 border-t border-[#ffe8cc]/[0.10] pt-3">
+              <div className="mb-1 font-medium text-[#F5E8D8]">
                 实测数据手动修正（对接燃气表 / 燃气公司账单，可选）
               </div>
-              <p className="mb-3 text-[11px] text-slate-400">
+              <p className="mb-3 text-[11px] text-[#D8C2AA]/72">
                 若锅炉累计读数与你燃气表或账单存在差额（包含灶具等其他用气），在此填入当前真实读数作为锚点，系统会在该修正值基础上自动累加后续新增用气；留空则恢复纯锅炉自动统计。
               </p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="mb-1 block text-[11px] text-slate-400">本阶梯周期累计用气修正 (m³)</label>
+                  <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">本阶梯周期累计用气修正 (m³)</label>
                   <input
                     type="number"
                     step="0.1"
@@ -515,11 +532,11 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                       })
                     }
                     placeholder="例如 385.5（留空自动）"
-                    className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-amber-300"
+                    className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums !text-[#FFD5A0]"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-slate-400">本月总用气修正 (m³)</label>
+                  <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">本月总用气修正 (m³)</label>
                   <input
                     type="number"
                     step="0.1"
@@ -532,11 +549,11 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                       })
                     }
                     placeholder="例如 42.0（留空自动）"
-                    className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-amber-300"
+                    className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums !text-[#FFD5A0]"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-slate-400">本月账单金额直接修正 (¥)</label>
+                  <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">本月账单金额直接修正 (¥)</label>
                   <input
                     type="number"
                     step="0.1"
@@ -549,7 +566,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                       })
                     }
                     placeholder="例如 138.6（留空按单价算）"
-                    className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-amber-300"
+                    className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums !text-[#FFD5A0]"
                   />
                 </div>
               </div>
@@ -564,7 +581,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                       month_bill_manual_yuan: null,
                     })
                   }
-                  className="rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-slate-300 hover:text-white"
+                  className="glass-button rounded-xl px-3 py-1.5 text-[#E6D2BA] hover:text-[#FFF9F0]"
                 >
                   清空手动修正
                 </button>
@@ -585,9 +602,9 @@ export const Analytics: React.FC<AnalyticsProps> = ({
         <div className="mt-4 flex flex-col gap-3 rounded-2xl glass-well p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-slate-200">
+              <span className="font-medium text-[#F5E8D8]">
                 调温省钱模拟器（若全天排程微调{' '}
-                <strong className={simDeltaC <= 0 ? 'text-emerald-300' : 'text-amber-300'}>
+                <strong className={`inline-block min-w-[3.2rem] tabular-nums ${simDeltaC <= 0 ? 'text-[#A8E8CA]' : 'text-[#FFD5A0]'}`}>
                   {simDeltaC > 0 ? `+${simDeltaC.toFixed(1)}` : simDeltaC.toFixed(1)}°C
                 </strong>
                 ）
@@ -595,7 +612,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
               <button
                 type="button"
                 onClick={() => setSimDeltaC(-0.5)}
-                className="text-[11px] text-slate-400 hover:text-slate-200"
+                className="text-[11px] text-[#D8C2AA]/72 hover:text-[#F5E8D8]"
               >
                 重置 -0.5°C
               </button>
@@ -611,24 +628,24 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             />
           </div>
 
-          <div className="shrink-0 rounded-xl border border-white/[0.10] bg-white/[0.06] px-3.5 py-2 text-right">
+          <div className="shrink-0 rounded-xl border border-[#ffe8cc]/[0.10] bg-[#fff4e6]/[0.05] px-3.5 py-2 text-right tabular-nums sm:min-w-[15rem]">
             {simSavings ? (
               <>
-                <div className="text-xs font-semibold text-white">
+                <div className="text-xs font-semibold text-[#FFF9F0]">
                   未来 7 天预计{' '}
-                  <span className={simSavings.weekDeltaM3 <= 0 ? 'text-emerald-400' : 'text-amber-400'}>
+                  <span className={simSavings.weekDeltaM3 <= 0 ? 'text-[#A8E8CA]' : 'text-[#FFD5A0]'}>
                     {simSavings.weekDeltaM3 <= 0
-                      ? `少烧 ${Math.abs(simSavings.weekDeltaM3)} m³ · 省 ¥${Math.abs(simSavings.weekDeltaYuan)}`
-                      : `多烧 +${simSavings.weekDeltaM3} m³ · 多花 ¥${simSavings.weekDeltaYuan}`}
+                      ? `少烧 ${Math.abs(simSavings.weekDeltaM3).toFixed(2)} m³ · 省 ¥${Math.abs(simSavings.weekDeltaYuan).toFixed(1)}`
+                      : `多烧 +${simSavings.weekDeltaM3.toFixed(2)} m³ · 多花 ¥${simSavings.weekDeltaYuan.toFixed(1)}`}
                   </span>
                 </div>
-                <div className="mt-0.5 text-[11px] text-slate-400">
-                  按整月推算：{simSavings.monthDeltaM3 <= 0 ? '约省' : '约多'} {Math.abs(simSavings.monthDeltaM3)} m³（
+                <div className="mt-0.5 text-[11px] text-[#D8C2AA]/72">
+                  按整月推算：{simSavings.monthDeltaM3 <= 0 ? '约省' : '约多'} {Math.abs(simSavings.monthDeltaM3).toFixed(1)} m³（
                   {simSavings.monthDeltaYuan <= 0 ? '省' : '加'} ¥{Math.abs(simSavings.monthDeltaYuan)}）
                 </div>
               </>
             ) : (
-              <div className="text-[11px] text-slate-400">等待完整天气与实测系数后自动计算</div>
+              <div className="text-[11px] text-[#D8C2AA]/72">等待完整天气与实测系数后自动计算</div>
             )}
           </div>
         </div>
@@ -639,21 +656,21 @@ export const Analytics: React.FC<AnalyticsProps> = ({
         <div className="glass-surface rounded-[28px] p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-400/15 text-sky-400">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-400/15 text-[#BEE4F5]">
                 <Wrench className="h-5 w-5" />
               </div>
               <div>
-                <h2 className="text-base font-semibold text-white">暖气片水力平衡顾问（近 72h 诊断）</h2>
-                <p className="text-xs text-slate-400">{hydronic.headline}</p>
+                <h2 className="text-base font-semibold tracking-[-0.015em] text-[#FFF9F0]">暖气片水力平衡顾问（近 72h 诊断）</h2>
+                <p className="text-xs text-[#D8C2AA]/72">{hydronic.headline}</p>
               </div>
             </div>
             <span
-              className={`rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+              className={`rounded-full border px-2.5 py-1 text-[11px] font-medium tabular-nums ${
                 hydronic.status === 'balanced'
-                  ? 'border-emerald-300/30 bg-emerald-400/15 text-emerald-300'
+                  ? 'border-emerald-300/30 bg-emerald-400/15 text-[#A8E8CA]'
                   : hydronic.status === 'tune_recommended'
-                  ? 'border-amber-300/35 bg-amber-400/15 text-amber-300'
-                  : 'border-white/[0.13] bg-white/[0.09] text-slate-300'
+                  ? 'border-amber-300/35 bg-amber-400/15 text-[#FFD5A0]'
+                  : 'border-[#ffe8cc]/[0.13] bg-[#fff0dc]/[0.07] text-[#E6D2BA]'
               }`}
             >
               {hydronic.status === 'balanced'
@@ -664,7 +681,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
             </span>
           </div>
 
-          <p className="mt-3 rounded-xl glass-well px-3.5 py-2.5 text-xs leading-relaxed text-slate-300">
+          <p className="mt-3 rounded-xl glass-well px-3.5 py-2.5 text-xs leading-relaxed text-[#E6D2BA]">
             {hydronic.advice}
           </p>
 
@@ -676,8 +693,8 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                   className="rounded-2xl glass-well p-3 text-xs"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-white">{rm.name}</span>
-                    <span className="text-[11px] text-slate-400">
+                    <span className="font-semibold text-[#FFF9F0]">{rm.name}</span>
+                    <span className="text-[11px] tabular-nums text-[#D8C2AA]/72">
                       均温 {rm.mean_temp != null ? `${rm.mean_temp.toFixed(1)}°C` : '--'}
                       {rm.spread_from_avg_c != null
                         ? ` (${rm.spread_from_avg_c >= 0 ? '+' : ''}${rm.spread_from_avg_c.toFixed(2)}°C)`
@@ -685,19 +702,19 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                     </span>
                   </div>
                   <div className="mt-2 flex items-center justify-between text-[11px]">
-                    <span className="text-slate-400">燃烧升温速率</span>
-                    <span className="font-mono text-amber-300">
+                    <span className="text-[#D8C2AA]/72">燃烧升温速率</span>
+                    <span className="font-mono tabular-nums text-[#FFD5A0]">
                       {rm.heating_rate_c_per_h != null
                         ? `${rm.heating_rate_c_per_h.toFixed(2)} °C/h (${rm.rate_ratio_pct ?? 100}%)`
                         : '数据不足'}
                     </span>
                   </div>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.09]">
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#fff4e6]/[0.09]">
                     <div
-                      className={`h-full rounded-full ${
+                      className={`bar-scale h-full w-full rounded-full ${
                         (rm.rate_ratio_pct ?? 100) < 75 ? 'bg-amber-500' : 'bg-sky-400'
                       }`}
-                      style={{ width: `${Math.min(100, Math.max(8, rm.rate_ratio_pct ?? 100))}%` }}
+                      style={{ transform: `scaleX(${(Math.min(100, Math.max(8, rm.rate_ratio_pct ?? 100)) / 100).toFixed(3)})` }}
                     />
                   </div>
                 </div>
@@ -741,11 +758,11 @@ export const Analytics: React.FC<AnalyticsProps> = ({
       <div className="glass-surface rounded-[28px] p-4 sm:p-5">
         <div className="mb-3 flex items-center gap-2">
           <History className="h-4 w-4 text-amber-400" />
-          <h3 className="text-sm font-semibold text-white">指令决策审计日志</h3>
+          <h3 className="text-sm font-semibold text-[#FFF9F0]">指令决策审计日志</h3>
         </div>
         <div className="max-h-64 space-y-2 overflow-y-auto pr-1 text-xs">
           {actions.length === 0 ? (
-            <div className="py-6 text-center text-slate-500">暂无控制指令记录（等待下一次调节窗口）</div>
+            <div className="py-6 text-center text-[#D8C2AA]/62">暂无控制指令记录（等待下一次调节窗口）</div>
           ) : (
             actions.map((a) => (
               <div
@@ -755,22 +772,32 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                 <div className="min-w-0 break-all">
                   <span
                     className={`mr-2 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                      a.applied ? 'bg-amber-400/18 text-amber-300' : 'bg-white/[0.09] text-slate-400'
+                      a.applied ? 'bg-amber-400/18 text-[#FFD5A0]' : 'bg-[#fff0dc]/[0.07] text-[#D8C2AA]/72'
                     }`}
                   >
                     {a.applied ? '已下发 HA' : '观察模拟'}
                   </span>
-                  <span className="font-mono text-slate-200">
+                  <span className="font-mono text-[#F5E8D8]">
                     {a.service} → {a.entity_id}
                   </span>
-                  <span className="ml-2 break-all text-slate-400">{JSON.stringify(a.payload)}</span>
+                  <span className="ml-2 break-all text-[#D8C2AA]/72">{JSON.stringify(a.payload)}</span>
                 </div>
-                <div className="text-slate-500">{new Date(a.ts).toLocaleTimeString()}</div>
+                <div className="tabular-nums text-[#D8C2AA]/62">{new Date(a.ts).toLocaleTimeString()}</div>
               </div>
             ))
           )}
         </div>
       </div>
+
+      <GlassConfirmModal
+        open={confirmAction !== null}
+        title={confirmAction?.title ?? ''}
+        description={confirmAction?.description}
+        confirmLabel={confirmAction?.confirmLabel ?? '确认'}
+        tone="danger"
+        onConfirm={() => confirmAction?.onConfirm()}
+        onCancel={() => setConfirmAction(null)}
+      />
     </div>
   );
 };

@@ -28,7 +28,7 @@ function renderConditionIcon(condition?: string | null) {
     case 'partlycloudy':
       return <CloudSun className={`${cls} text-amber-300`} />;
     case 'cloudy':
-      return <Cloud className={`${cls} text-slate-300`} />;
+      return <Cloud className={`${cls} text-[#E6D2BA]/80`} />;
     case 'rainy':
       return <CloudDrizzle className={`${cls} text-sky-400`} />;
     case 'pouring':
@@ -38,7 +38,7 @@ function renderConditionIcon(condition?: string | null) {
     case 'hail':
       return <CloudSnow className={`${cls} text-cyan-200`} />;
     case 'fog':
-      return <CloudFog className={`${cls} text-slate-400`} />;
+      return <CloudFog className={`${cls} text-[#D8C2AA]/72`} />;
     case 'lightning':
     case 'lightning-rainy':
       return <CloudLightning className={`${cls} text-yellow-300`} />;
@@ -46,7 +46,7 @@ function renderConditionIcon(condition?: string | null) {
     case 'windy-variant':
       return <Wind className={`${cls} text-teal-300`} />;
     default:
-      return <Cloud className={`${cls} text-slate-400`} />;
+      return <Cloud className={`${cls} text-[#D8C2AA]/72`} />;
   }
 }
 
@@ -87,7 +87,7 @@ export const WeatherWeekCard: React.FC = () => {
 
   if (loading && !data) {
     return (
-      <div className="glass-surface rounded-[28px] p-4 text-xs text-slate-300/80 sm:p-5">
+      <div className="glass-surface rounded-[28px] p-4 text-xs text-[#E6D2BA]/80 sm:p-5">
         正在获取未来一周天气与预计采暖用气...
       </div>
     );
@@ -95,13 +95,13 @@ export const WeatherWeekCard: React.FC = () => {
 
   if (!data || !data.available || data.days.length === 0) {
     return (
-      <div className="glass-surface flex items-center justify-between gap-2 rounded-[28px] p-4 text-xs text-slate-300/80 sm:p-5">
+      <div className="glass-surface flex items-center justify-between gap-2 rounded-[28px] p-4 text-xs text-[#E6D2BA]/80 sm:p-5">
         <span>{data?.message || '暂未获取到未来天气预报数据'}</span>
         <button
           type="button"
           disabled={refreshing}
           onClick={() => load(true)}
-          className="glass-button inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] text-slate-200 disabled:opacity-50"
+          className="glass-button inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] text-[#F5E8D8] disabled:opacity-50"
           title="重新获取天气预报"
         >
           <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
@@ -198,7 +198,7 @@ export const WeatherWeekCard: React.FC = () => {
         </div>
       </div>
 
-      <div className="mt-2 text-[11px] text-slate-400">
+      <div className="mt-2 text-[11px] tabular-nums text-[#D8C2AA]/72">
         {data.gas_k_m3_per_cday != null ? (
           <>
             按排程平均目标温与预报均温估算 · 基于近 {data.gas_basis_days} 天实测（

@@ -12,6 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api, connectStatusSocket } from './api';
+import { GlassConfirmModal } from './components/GlassConfirmModal';
 import { useBeijingClock } from './hooks/useBeijingClock';
 import { Dashboard } from './pages/Dashboard';
 import type { AppConfig, ControlMode, ControlSnapshot, GasBillingConfig, OccupancyConfig, ScheduleBlock } from './types';
@@ -29,6 +30,7 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [heroClockVisible, setHeroClockVisible] = useState(true);
+  const [pendingControlMode, setPendingControlMode] = useState<ControlMode | null>(null);
   const clock = useBeijingClock(snapshot?.timestamp);
   const showTopClock = Boolean(snapshot) && (tab !== 'dashboard' || !heroClockVisible);
 
@@ -95,24 +97,17 @@ export function App() {
     }
   };
 
-  const handleToggleControlMode = async (nextMode: ControlMode) => {
+  const handleToggleControlMode = (nextMode: ControlMode) => {
     if (nextMode === snapshot?.control_mode) {
       return;
     }
-    if (
-      nextMode === 'active' &&
-      !window.confirm(
-        '确定要切换到「自动接管模式」吗？切换后 SmartHeat 将按防频繁启停保护策略真实下发指令控制 Home Assistant 中的威能锅炉。建议先在观察模式核对 24 小时推荐曲线。'
-      )
-    ) {
-      return;
-    }
-    if (
-      nextMode === 'shadow' &&
-      !window.confirm('确定切回「观察模式」吗？切换后将停止自动调节威能锅炉水温。')
-    ) {
-      return;
-    }
+    setPendingControlMode(nextMode);
+  };
+
+  const confirmToggleControlMode = async () => {
+    if (!pendingControlMode) return;
+    const nextMode = pendingControlMode;
+    setPendingControlMode(null);
     setBusy(true);
     try {
       const cfg = await api.switchControlMode(nextMode);
@@ -227,10 +222,10 @@ export function App() {
               <Flame className="h-5 w-5 text-[#1E1006]" />
             </div>
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-bold tracking-wide text-[#FFF9F0] sm:text-base">
+              <h1 className="truncate text-sm font-bold tracking-[-0.015em] text-[#FFF9F0] sm:text-base">
                 威能智能供暖 <span className="hidden font-normal text-[#FFD5A0]/95 sm:inline">SmartHeat</span>
                 <span className="glass-pill ml-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium text-[#FFD5A0]">
-                  V5.0.1
+                  V5.0.2
                 </span>
               </h1>
               <div className="flex items-center gap-1.5 text-[11px] text-[#E6D2BA]/75">
@@ -247,7 +242,7 @@ export function App() {
                 )}
                 <span
                   aria-hidden={!showTopClock}
-                  className={`inline-flex items-center gap-1 tabular-nums transition-all duration-200 ${
+                  className={`inline-flex items-center gap-1 tabular-nums transition-[opacity,transform] duration-150 ease-[var(--ease-out)] ${
                     showTopClock ? 'opacity-100 translate-y-0' : 'pointer-events-none opacity-0 -translate-y-0.5'
                   }`}
                 >
@@ -258,13 +253,13 @@ export function App() {
             </div>
           </div>
 
-          {/* Desktop Navigation (Liquid Glass Segmented Capsule) */}
+          {/* Desktop Navigation (Liquid Glass Segmented Capsule — zero-animation instant switch) */}
           <nav className="glass-segment hidden items-center gap-1 rounded-full p-1 lg:flex">
             {navItems.map((item) => (
               <button
                 key={item.key}
                 onClick={() => setTab(item.key)}
-                className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-medium transition-all duration-200 ${
+                className={`glass-press flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-medium ${
                   tab === item.key
                     ? 'glass-button-primary font-semibold'
                     : 'text-[#E6D2BA]/75 hover:bg-white/[0.08] hover:text-[#FFF8EE]'
@@ -282,7 +277,7 @@ export function App() {
               <button
                 disabled={busy}
                 onClick={() => handleToggleControlMode('shadow')}
-                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 transition-all duration-200 ${
+                className={`glass-press flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 ${
                   snapshot.control_mode === 'shadow'
                     ? 'border border-sky-200/38 bg-sky-400/20 text-[#BEE4F5] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.26)]'
                     : 'text-[#E6D2BA]/75 hover:bg-white/[0.06] hover:text-[#FFF8EE]'
@@ -296,7 +291,7 @@ export function App() {
               <button
                 disabled={busy}
                 onClick={() => handleToggleControlMode('active')}
-                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 transition-all duration-200 ${
+                className={`glass-press flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 ${
                   snapshot.control_mode === 'active'
                     ? 'glass-button-primary font-semibold'
                     : 'text-[#E6D2BA]/75 hover:bg-white/[0.06] hover:text-[#FFF8EE]'
@@ -315,7 +310,7 @@ export function App() {
       {/* Main Content */}
       <main className="safe-x mx-auto max-w-7xl px-3 pt-4 sm:px-4 sm:pt-5">
         {error && (
-          <div className="mb-4 flex items-center gap-2 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-xs text-rose-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl">
+          <div className="glass-banner mb-4 flex items-center gap-2 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-xs text-rose-200">
             <ShieldAlert className="h-4 w-4 shrink-0 text-rose-300" />
             <span>{error}</span>
           </div>
@@ -375,14 +370,14 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile & Foldable Floating Liquid Glass Capsule Dock (iOS 26 Style) */}
+      {/* Mobile & Foldable Floating Liquid Glass Capsule Dock (iOS 26 Style — zero-animation instant switch) */}
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-[max(0.6rem,env(safe-area-inset-bottom))] lg:hidden">
         <nav className="glass-dock pointer-events-auto flex w-full max-w-md items-center justify-around gap-1 rounded-full p-1.5">
           {navItems.map((item) => (
             <button
               key={item.key}
               onClick={() => setTab(item.key)}
-              className={`flex min-h-[46px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1 text-[11px] transition-all duration-200 active:scale-95 ${
+              className={`glass-press flex min-h-[46px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1 text-[11px] ${
                 tab === item.key
                   ? 'border border-[#ffe4be]/40 bg-gradient-to-b from-[#fff8ec]/22 to-amber-400/12 font-semibold text-[#FFD5A0] shadow-[inset_0_1px_0_rgba(255,252,245,0.42),0_6px_16px_-8px_rgba(244,163,74,0.48)]'
                   : 'border border-transparent text-[#E6D2BA]/72 hover:bg-white/[0.06] hover:text-[#FFF8EE]'
@@ -394,6 +389,25 @@ export function App() {
           ))}
         </nav>
       </div>
+
+      <GlassConfirmModal
+        open={pendingControlMode !== null}
+        title={
+          pendingControlMode === 'active'
+            ? '确定切换到「自动接管模式」吗？'
+            : '确定切回「观察模式」吗？'
+        }
+        description={
+          pendingControlMode === 'active'
+            ? '切换后 SmartHeat 将按防频繁启停保护策略真实下发指令控制 Home Assistant 中的威能锅炉。建议先在观察模式核对 24 小时推荐曲线。'
+            : '切换后将停止自动调节威能锅炉水温，仅保留推荐曲线记录。'
+        }
+        confirmLabel={pendingControlMode === 'active' ? '确认开启自动接管' : '确认切回观察模式'}
+        tone={pendingControlMode === 'active' ? 'amber' : 'danger'}
+        busy={busy}
+        onConfirm={confirmToggleControlMode}
+        onCancel={() => setPendingControlMode(null)}
+      />
       </div>
     </div>
   );

@@ -8,6 +8,9 @@
 ===================================================================== */
 :root {
   color-scheme: dark;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --page-bg: #100B08;
   --glass-bg: linear-gradient(
     148deg,
@@ -290,7 +293,7 @@ button,
     -webkit-backdrop-filter: var(--glass-filter);
     border: 1px solid rgba(255, 240, 220, 0.04);
     box-shadow: var(--glass-shadow);
-    transition: background 280ms ease, box-shadow 280ms ease, border-color 220ms ease;
+    transition: background-color 280ms ease, border-color 180ms ease;
   }
 
   /* Hero smoked liquid glass pane (clipped to curve for crisp sheen) */
@@ -306,7 +309,7 @@ button,
       0 26px 56px -22px rgba(0, 0, 0, 0.74),
       inset 0 1px 0 rgba(255, 250, 240, 0.24),
       inset 0 -1px 0 rgba(255, 208, 152, 0.10);
-    transition: background 320ms ease, box-shadow 320ms ease;
+    transition: background-color 320ms ease, border-color 180ms ease;
   }
 
   /* Curved-glass dual-arc specular rim (bright top-left catchlight + warm bottom-right bounce) */
@@ -324,7 +327,6 @@ button,
     mask-composite: exclude;
     pointer-events: none;
     z-index: 3;
-    transition: background 320ms ease;
   }
 
   .glass-hero::before {
@@ -345,23 +347,33 @@ button,
       radial-gradient(90% 34% at 78% 112%, rgba(255, 212, 152, var(--glass-caustic-opacity)) 0%, transparent 64%);
   }
 
-  /* Subtle pointer specular glint for mouse/trackpad devices only */
-  .glass-interactive {
-    --mx: 40%;
-    --my: 0%;
-    --hover-on: 0;
+  /* Isolated GPU-composited leaf glint layer (zero parent CSS variable recalculation) */
+  .glass-glint-clip {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: -1;
   }
 
-  @media (hover: hover) and (pointer: fine) {
-    .glass-interactive:hover {
-      --hover-on: 1;
-    }
+  .glass-glint-orb {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 280px;
+    height: 280px;
+    border-radius: 999px;
+    opacity: 0;
+    pointer-events: none;
+    background: radial-gradient(circle, rgba(255, 250, 238, var(--glass-glint-opacity)) 0%, transparent 66%);
+    transition: opacity 180ms ease;
+    transform: translate3d(-999px, -999px, 0);
+  }
 
-    .glass-interactive::after {
-      background:
-        radial-gradient(280px circle at var(--mx, 40%) var(--my, 0%), rgba(255, 250, 238, calc(var(--glass-glint-opacity) * var(--hover-on, 0))) 0%, transparent 66%),
-        radial-gradient(125% 56% at 50% -18%, rgba(255, 248, 236, var(--glass-sheen-opacity)) 0%, rgba(255, 236, 210, 0.035) 32%, transparent 62%),
-        radial-gradient(90% 34% at 78% 112%, rgba(255, 212, 152, var(--glass-caustic-opacity)) 0%, transparent 64%);
+  @media not all and (hover: hover) and (pointer: fine) {
+    .glass-glint-clip {
+      display: none;
     }
   }
 
@@ -371,7 +383,29 @@ button,
     box-shadow:
       inset 0 1px 0 rgba(255, 248, 236, 0.09),
       inset 0 -1px 0 rgba(255, 206, 148, 0.045);
-    transition: background 240ms ease, border-color 240ms ease;
+    transition: background-color 200ms ease, border-color 180ms ease;
+  }
+
+  /* Unified translucent alert banner (respects prefers-reduced-transparency) */
+  .glass-banner {
+    backdrop-filter: blur(20px) saturate(165%);
+    -webkit-backdrop-filter: blur(20px) saturate(165%);
+    box-shadow: inset 0 1px 0 rgba(255, 248, 236, 0.14);
+  }
+
+  /* GPU-composited scaleX progress bar */
+  .bar-scale {
+    transform-origin: left center;
+    transition: transform 280ms var(--ease-out);
+  }
+
+  /* Tactile press feedback utility */
+  .glass-press {
+    transition: transform 140ms var(--ease-out);
+  }
+
+  .glass-press:active:not(:disabled) {
+    transform: scale(0.97);
   }
 
   /* Sticky-safe top glass bar (keeps position: sticky intact) */
@@ -384,7 +418,7 @@ button,
       inset 0 1px 0 rgba(255, 250, 240, 0.12),
       inset 0 -1px 0 rgba(255, 220, 174, 0.09),
       0 14px 32px -20px rgba(0, 0, 0, 0.78);
-    transition: background 280ms ease, border-color 280ms ease;
+    transition: background-color 240ms ease, border-color 180ms ease;
   }
 
   /* Floating iOS 26 liquid glass capsule dock */
@@ -397,7 +431,7 @@ button,
     -webkit-backdrop-filter: var(--glass-dock-filter);
     border: 1px solid rgba(255, 242, 224, 0.08);
     box-shadow: var(--glass-dock-shadow);
-    transition: background 280ms ease, box-shadow 280ms ease;
+    transition: background-color 240ms ease, border-color 180ms ease;
   }
 
   .glass-dock::before {
@@ -454,16 +488,18 @@ button,
       inset 0 1px 0 rgba(255, 252, 246, 0.36),
       inset 0 -2px 6px rgba(244, 163, 74, 0.09),
       0 6px 16px -8px rgba(0, 0, 0, 0.60);
-    transition: filter 160ms ease, border-color 180ms ease, transform 140ms ease, box-shadow 180ms ease;
+    transition: transform 140ms var(--ease-out), border-color 160ms ease, background-color 160ms ease;
   }
 
-  .glass-button:hover:not(:disabled) {
-    filter: brightness(1.10);
-    border-color: rgba(255, 220, 174, 0.44);
+  @media (hover: hover) and (pointer: fine) {
+    .glass-button:hover:not(:disabled) {
+      filter: brightness(1.09);
+      border-color: rgba(255, 220, 174, 0.44);
+    }
   }
 
   .glass-button:active:not(:disabled) {
-    transform: scale(0.95);
+    transform: scale(0.97);
   }
 
   .glass-button-primary {
@@ -473,15 +509,17 @@ button,
     box-shadow:
       inset 0 1.5px 0 rgba(255, 253, 248, 0.68),
       0 8px 22px -8px rgba(244, 163, 74, 0.58);
-    transition: filter 180ms ease, transform 140ms ease, box-shadow 180ms ease;
+    transition: transform 140ms var(--ease-out), border-color 160ms ease, background-color 160ms ease;
   }
 
-  .glass-button-primary:hover:not(:disabled) {
-    filter: brightness(1.06);
+  @media (hover: hover) and (pointer: fine) {
+    .glass-button-primary:hover:not(:disabled) {
+      filter: brightness(1.06);
+    }
   }
 
   .glass-button-primary:active:not(:disabled) {
-    transform: scale(0.96);
+    transform: scale(0.97);
   }
 
   .glass-input {
@@ -489,7 +527,7 @@ button,
     border: 1px solid rgba(255, 236, 210, 0.14);
     color: #FBF4EC;
     box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.34);
-    transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+    transition: border-color 160ms ease, background-color 160ms ease;
   }
 
   .glass-input:focus {
@@ -503,8 +541,32 @@ button,
 
   .glass-modal-backdrop {
     background: rgba(12, 8, 5, 0.64);
-    backdrop-filter: blur(20px) saturate(160%);
-    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms var(--ease-out);
+  }
+
+  .glass-modal-backdrop[data-open="true"] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .glass-modal-panel {
+    transform: scale(0.95);
+    opacity: 0;
+    transform-origin: center;
+    transition: transform 200ms var(--ease-out), opacity 180ms var(--ease-out);
+  }
+
+  .glass-modal-backdrop[data-open="true"] .glass-modal-panel {
+    transform: scale(1);
+    opacity: 1;
+  }
+
+  .glass-modal-backdrop[data-open="false"] .glass-modal-panel {
+    transition-duration: 140ms;
   }
 
   .glass-tooltip {
@@ -517,11 +579,27 @@ button,
       inset 0 1px 0 rgba(255, 248, 236, 0.20),
       0 14px 34px -12px rgba(0, 0, 0, 0.78);
   }
+
+  /* Unified Recharts liquid-glass tooltip (respects prefers-reduced-transparency) */
+  .smartheat-chart .recharts-default-tooltip {
+    background-color: rgba(22, 15, 11, 0.88) !important;
+    border: 1px solid rgba(255, 236, 210, 0.18) !important;
+    border-radius: 14px !important;
+    font-size: 12px !important;
+    font-variant-numeric: tabular-nums;
+    color: #FBF4EC !important;
+    backdrop-filter: blur(18px) saturate(175%);
+    -webkit-backdrop-filter: blur(18px) saturate(175%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 248, 236, 0.20),
+      0 14px 34px -12px rgba(0, 0, 0, 0.78);
+  }
 }
 
 /* Reduced transparency accessibility fallback */
 @media (prefers-reduced-transparency: reduce) {
-  .liquid-bg-aura {
+  .liquid-bg-aura,
+  .glass-glint-clip {
     display: none;
   }
   .glass-surface,
@@ -531,9 +609,12 @@ button,
   .glass-segment,
   .glass-pill,
   .glass-button,
-  .glass-modal-backdrop {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+  .glass-banner,
+  .glass-tooltip,
+  .glass-modal-backdrop,
+  .smartheat-chart .recharts-default-tooltip {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
   .glass-surface::before,
   .glass-surface::after,
@@ -552,6 +633,38 @@ button,
   .glass-dock {
     background: #140e0a;
     border-color: rgba(255, 236, 210, 0.14);
+  }
+  .glass-modal-backdrop {
+    background: rgba(12, 8, 5, 0.88);
+  }
+  .glass-tooltip,
+  .smartheat-chart .recharts-default-tooltip {
+    background-color: #1c1510 !important;
+  }
+}
+
+/* Reduced motion accessibility fallback (gentle opacity fades, no transform/scale/pulse) */
+@media (prefers-reduced-motion: reduce) {
+  .glass-glint-clip {
+    display: none;
+  }
+  .glass-button:active:not(:disabled),
+  .glass-button-primary:active:not(:disabled),
+  .glass-press:active:not(:disabled) {
+    transform: none;
+  }
+  .glass-modal-panel {
+    transform: none !important;
+    transition: opacity 160ms ease !important;
+  }
+  .bar-scale {
+    transition: none;
+  }
+  .lg-orb {
+    transition: none;
+  }
+  .animate-pulse {
+    animation: none !important;
   }
 }
 

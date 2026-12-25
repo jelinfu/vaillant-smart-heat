@@ -85,14 +85,14 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
   };
 
   return (
-    <div className="glass-surface rounded-[28px]/80 p-5">
+    <div className="glass-surface rounded-[28px] p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
-            <ShieldCheck className="h-4 w-4 text-emerald-400" />
+          <h3 className="flex items-center gap-2 text-sm font-semibold tracking-[-0.015em] text-[#FFF9F0]">
+            <ShieldCheck className="h-4 w-4 text-[#70CAA1]" />
             高可靠与自愈中心（v4.0 看门狗 / 开环保底 / 对账）
           </h3>
-          <p className="mt-0.5 text-xs text-slate-400">
+          <p className="mt-0.5 text-xs text-[#D8C2AA]/72">
             针对集成静默假死（如 xiaomi_home MQTT 断流）、云端丢包与 Add-on 宕机的多层自动兜底保护
           </p>
         </div>
@@ -100,7 +100,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           type="button"
           onClick={handleSave}
           disabled={busy}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[#91e0bc]/45 bg-gradient-to-b from-[#98e0c0] to-[#4EA885] px-3.5 py-2 text-xs font-semibold text-[#0a1c14] shadow-[inset_0_1px_0_rgba(244,255,249,0.55),0_6px_18px_-8px_rgba(78,168,133,0.55)] transition hover:brightness-105 disabled:opacity-50"
+          className="glass-press inline-flex items-center gap-1.5 rounded-xl border border-[#91e0bc]/45 bg-gradient-to-b from-[#98e0c0] to-[#4EA885] px-3.5 py-2 text-xs font-semibold text-[#0a1c14] shadow-[inset_0_1px_0_rgba(244,255,249,0.55),0_6px_18px_-8px_rgba(78,168,133,0.55)] hover:brightness-105 disabled:opacity-50"
         >
           <Save className="h-3.5 w-3.5" /> 保存可靠性配置
         </button>
@@ -110,8 +110,8 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
       {rel && (
         <div className="mb-4 grid grid-cols-2 gap-2.5 rounded-2xl glass-well p-3 text-xs sm:grid-cols-4">
           <div>
-            <div className="text-[11px] text-slate-400">当前容错状态</div>
-            <div className="mt-0.5 font-semibold text-white">
+            <div className="text-[11px] text-[#D8C2AA]/72">当前容错状态</div>
+            <div className="mt-0.5 font-semibold text-[#FFF9F0]">
               {rel.degraded_mode === 'normal'
                 ? '正常闭环'
                 : rel.degraded_mode === 'backup_sensor'
@@ -124,19 +124,19 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-slate-400">主力群体静默</div>
-            <div className="mt-0.5 font-mono font-semibold text-slate-200">{rel.cohort_silence_min} 分钟</div>
+            <div className="text-[11px] text-[#D8C2AA]/72">主力群体静默</div>
+            <div className="mt-0.5 font-mono font-semibold tabular-nums text-[#F5E8D8]">{rel.cohort_silence_min} 分钟</div>
           </div>
           <div>
-            <div className="text-[11px] text-slate-400">24h 自愈重载次数</div>
-            <div className="mt-0.5 font-mono font-semibold text-slate-200">
+            <div className="text-[11px] text-[#D8C2AA]/72">24h 自愈重载次数</div>
+            <div className="mt-0.5 font-mono font-semibold tabular-nums text-[#F5E8D8]">
               传感 {rel.sensor_reloads_24h} / 锅炉 {rel.boiler_reloads_24h}
               {rel.circuit_breaker_open ? ' (已熔断)' : ''}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-slate-400">今日丢包补发 / 心跳</div>
-            <div className="mt-0.5 font-mono font-semibold text-slate-200">
+            <div className="text-[11px] text-[#D8C2AA]/72">今日丢包补发 / 心跳</div>
+            <div className="mt-0.5 font-mono font-semibold tabular-nums text-[#F5E8D8]">
               {rel.reconcile_retries_today} 次 · {rel.heartbeat_last_sent_at ? '心跳在线' : '待上报'}
             </div>
           </div>
@@ -153,8 +153,8 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
             className="mt-0.5 h-4 w-4 accent-emerald-500"
           />
           <div>
-            <div className="font-medium text-white">自动重载假死传感器集成（如 xiaomi_home）</div>
-            <div className="mt-0.5 text-[11px] text-slate-400">
+            <div className="font-medium text-[#FFF9F0]">自动重载假死传感器集成（如 xiaomi_home）</div>
+            <div className="mt-0.5 text-[11px] text-[#D8C2AA]/72">
               主力传感器群体静默且出现热力学矛盾，或全部不可用 ≥3 分钟时自动调用 HA 重载所属集成
             </div>
           </div>
@@ -168,8 +168,8 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
             className="mt-0.5 h-4 w-4 accent-emerald-500"
           />
           <div>
-            <div className="font-medium text-white">自动重载持久离线锅炉集成（vaillant_plus）</div>
-            <div className="mt-0.5 text-[11px] text-slate-400">
+            <div className="font-medium text-[#FFF9F0]">自动重载持久离线锅炉集成（vaillant_plus）</div>
+            <div className="mt-0.5 text-[11px] text-[#D8C2AA]/72">
               威能网关云端持续离线超过设定时长时自动尝试重载集成恢复通信
             </div>
           </div>
@@ -183,8 +183,8 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
             className="mt-0.5 h-4 w-4 accent-emerald-500"
           />
           <div>
-            <div className="font-medium text-white">水温指令回读对账与丢包补发</div>
-            <div className="mt-0.5 text-[11px] text-slate-400">
+            <div className="font-medium text-[#FFF9F0]">水温指令回读对账与丢包补发</div>
+            <div className="mt-0.5 text-[11px] text-[#D8C2AA]/72">
               下发 60 秒后若仍停留在旧值自动补发（最多 2 次）；若被威能 App 人工改写则尊重不强覆盖
             </div>
           </div>
@@ -198,8 +198,8 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
             className="mt-0.5 h-4 w-4 accent-emerald-500"
           />
           <div>
-            <div className="font-medium text-white">向 HA 上报运行心跳（sensor.smartheat_heartbeat）</div>
-            <div className="mt-0.5 text-[11px] text-slate-400">
+            <div className="font-medium text-[#FFF9F0]">向 HA 上报运行心跳（sensor.smartheat_heartbeat）</div>
+            <div className="mt-0.5 text-[11px] text-[#D8C2AA]/72">
               每 3 分钟轻量更新一次，配合下方 HA 原生看门狗在 Add-on 崩溃时接管防冻
             </div>
           </div>
@@ -209,7 +209,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
       {/* Numeric Thresholds */}
       <div className="mb-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">传感器冻结判定 (分钟)</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">传感器冻结判定 (分钟)</label>
           <input
             type="number"
             min={15}
@@ -220,7 +220,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">威能离线重载等待 (分钟)</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">威能离线重载等待 (分钟)</label>
           <input
             type="number"
             min={3}
@@ -231,7 +231,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">单次重载冷却 (分钟)</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">单次重载冷却 (分钟)</label>
           <input
             type="number"
             min={10}
@@ -242,7 +242,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">24 小时熔断上限 (次)</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">24 小时熔断上限 (次)</label>
           <input
             type="number"
             min={1}
@@ -253,7 +253,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">开环保底最高出水 (°C)</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">开环保底最高出水 (°C)</label>
           <input
             type="number"
             step={0.5}
@@ -265,7 +265,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">宕机接管安全水温 (°C)</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">宕机接管安全水温 (°C)</label>
           <input
             type="number"
             step={0.5}
@@ -284,7 +284,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           type="button"
           disabled={reloading !== null}
           onClick={() => handleManualReload('sensors')}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-xs text-slate-200 transition hover:bg-white/[0.14] disabled:opacity-50"
+          className="glass-button inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs text-[#F5E8D8] disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${reloading === 'sensors' ? 'animate-spin' : ''}`} />
           立即重载传感器集成
@@ -293,7 +293,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           type="button"
           disabled={reloading !== null}
           onClick={() => handleManualReload('boiler')}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-xs text-slate-200 transition hover:bg-white/[0.14] disabled:opacity-50"
+          className="glass-button inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs text-[#F5E8D8] disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${reloading === 'boiler' ? 'animate-spin' : ''}`} />
           立即重载威能集成
@@ -301,7 +301,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
         <button
           type="button"
           onClick={handleToggleBlueprint}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300/30 bg-emerald-400/12 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+          className="glass-press inline-flex items-center gap-1.5 rounded-xl border border-emerald-300/30 bg-emerald-400/12 px-3 py-1.5 text-xs font-medium text-[#A8E8CA] transition-colors duration-150 hover:bg-emerald-500/20"
         >
           {showBlueprint ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           HA 外部宕机看门狗 YAML
@@ -310,7 +310,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           <button
             type="button"
             onClick={() => setShowEvents((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl glass-input px-3 py-1.5 text-xs text-slate-300 transition hover:bg-white/[0.10]"
+            className="glass-button inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs tabular-nums text-[#E6D2BA]"
           >
             {showEvents ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             近期自愈与对账记录 ({rel.recent_events.length})
@@ -321,18 +321,18 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
       {/* Expandable HA Watchdog YAML */}
       {showBlueprint && (
         <div className="mt-3 rounded-2xl glass-well p-3">
-          <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+          <div className="mb-2 flex items-center justify-between gap-2 text-[11px] text-[#D8C2AA]/72">
             <span>在 HAOS「设置 → 自动化与场景 → 创建自动化 → 右上角 YAML 编辑」中粘贴保存即可生效</span>
             <button
               type="button"
               onClick={handleCopyYaml}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/[0.13] bg-white/[0.09] px-2.5 py-1 text-xs text-slate-200 hover:bg-white/[0.14]"
+              className="glass-button inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-[#F5E8D8]"
             >
-              {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? <Check className="h-3.5 w-3.5 text-[#A8E8CA]" /> : <Copy className="h-3.5 w-3.5" />}
               {copied ? '已复制' : '一键复制'}
             </button>
           </div>
-          <pre className="max-h-60 overflow-auto rounded-xl bg-white/[0.06] p-3 font-mono text-[11px] leading-relaxed text-emerald-200">
+          <pre className="max-h-60 overflow-auto rounded-xl bg-[#fff4e6]/[0.05] p-3 font-mono text-[11px] leading-relaxed text-[#A8E8CA]">
             {blueprintYaml}
           </pre>
         </div>
@@ -344,10 +344,10 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           {rel.recent_events.slice(0, 15).map((ev, idx) => (
             <div
               key={`${ev.ts}-${idx}`}
-              className="flex items-start justify-between gap-2 border-b border-white/[0.08] pb-1.5 text-[11px] last:border-b-0 last:pb-0"
+              className="flex items-start justify-between gap-2 border-b border-[#ffe8cc]/[0.08] pb-1.5 text-[11px] last:border-b-0 last:pb-0"
             >
-              <span className={ev.ok ? 'text-slate-200' : 'text-amber-300'}>{ev.message}</span>
-              <span className="shrink-0 font-mono text-slate-500">
+              <span className={ev.ok ? 'text-[#F5E8D8]' : 'text-[#FFD5A0]'}>{ev.message}</span>
+              <span className="shrink-0 font-mono tabular-nums text-[#D8C2AA]/62">
                 {new Date(ev.ts).toLocaleTimeString('zh-CN', { hour12: false })}
               </span>
             </div>

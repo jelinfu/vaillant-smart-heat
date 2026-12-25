@@ -255,15 +255,15 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
     <div className="mt-5">
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="text-xs font-medium text-slate-300">
+          <div className="text-xs font-medium text-[#F5E8D8]">
             已绑定的房间传感器（支持自动发现新增、编辑所属房间/实体与删除）
           </div>
-          <div className="text-[11px] text-slate-500">
+          <div className="text-[11px] text-[#D8C2AA]/65">
             修改房间名称或点击 ↑↓ 调整显示排序不影响历史曲线与控温；添加权重为 0 的新传感器可先仅观察温度读数。
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-400">
+          <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[#D8C2AA]/72">
             <input
               type="checkbox"
               checked={onlyEnabledRooms}
@@ -278,7 +278,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
               setShowAddForm((v) => !v);
               setAddError(null);
             }}
-            className="inline-flex items-center gap-1 rounded-xl border border-amber-300/35 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-300 transition hover:bg-amber-400/18"
+            className="glass-press inline-flex items-center gap-1 rounded-xl border border-amber-300/35 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-[#FFD5A0] transition-colors duration-150 hover:bg-amber-400/18"
           >
             {showAddForm ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
             {showAddForm ? '收起添加栏' : '手动添加温度传感器'}
@@ -289,7 +289,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
       {/* Unbound newly discovered temperature sensors */}
       {unboundRooms.length > 0 && (
         <div className="mb-3 rounded-2xl border border-emerald-300/30 bg-emerald-400/12 p-3">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-300">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-[#A8E8CA]">
             <Sparkles className="h-3.5 w-3.5" />
             自动发现 {unboundRooms.length} 个未绑定的新温度传感器（默认以权重 0 接入观察，不破坏现有控温权重）
           </div>
@@ -300,17 +300,17 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                 className="flex items-center justify-between gap-2 rounded-xl border border-emerald-400/25 bg-[#140d09]/45 px-3 py-2 text-xs"
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 font-medium text-white">
+                  <div className="flex items-center gap-1.5 font-medium text-[#FFF9F0]">
                     <span className="truncate">{cand.name}</span>
                     {cand.current_temp !== null && cand.current_temp !== undefined && (
-                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[#A8E8CA]">
                         {cand.current_temp.toFixed(1)}°C
                       </span>
                     )}
                   </div>
-                  <div className="truncate font-mono text-[10px] text-slate-400">{cand.temp_entity}</div>
+                  <div className="truncate font-mono text-[10px] text-[#D8C2AA]/72">{cand.temp_entity}</div>
                   {cand.humidity_entity && (
-                    <div className="truncate text-[10px] text-sky-400/80">
+                    <div className="truncate text-[10px] text-[#BEE4F5]/80">
                       已配对湿度：{cand.humidity_entity}
                     </div>
                   )}
@@ -318,7 +318,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                 <button
                   type="button"
                   onClick={() => handleQuickAddCandidate(cand)}
-                  className="shrink-0 rounded-lg border border-[#91e0bc]/45 bg-gradient-to-b from-[#98e0c0] to-[#4EA885] px-2.5 py-1 text-[11px] font-semibold text-[#0a1c14] shadow-[inset_0_1px_0_rgba(244,255,249,0.55)] transition hover:brightness-105"
+                  className="glass-press shrink-0 rounded-lg border border-[#91e0bc]/45 bg-gradient-to-b from-[#98e0c0] to-[#4EA885] px-2.5 py-1 text-[11px] font-semibold text-[#0a1c14] shadow-[inset_0_1px_0_rgba(244,255,249,0.55)] hover:brightness-105"
                 >
                   + 添加 (仅观察)
                 </button>
@@ -330,11 +330,11 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
 
       {/* Manual add form */}
       {showAddForm && (
-        <div className="mb-3 rounded-2xl glass-input/80 p-3.5 text-xs">
-          <div className="mb-2.5 font-medium text-amber-300">手动添加温度传感器 & 指定所属房间</div>
+        <div className="mb-3 rounded-2xl glass-well p-3.5 text-xs">
+          <div className="mb-2.5 font-medium text-[#FFD5A0]">手动添加温度传感器 & 指定所属房间</div>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             <div>
-              <label className="mb-1 block text-[11px] text-slate-400">所属房间名称 *</label>
+              <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">所属房间名称 *</label>
               <input
                 value={addName}
                 onChange={(e) => setAddName(e.target.value)}
@@ -344,7 +344,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
             </div>
 
             <div className="lg:col-span-2">
-              <div className="mb-1 flex items-center justify-between text-[11px] text-slate-400">
+              <div className="mb-1 flex items-center justify-between text-[11px] text-[#D8C2AA]/72">
                 <span>温度传感器实体 (sensor.*) *</span>
                 {tempOptions.length > 0 && (
                   <button
@@ -353,7 +353,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                       setAddTempManualMode((v) => !v);
                       setAddTempEntity('');
                     }}
-                    className="text-sky-400 hover:underline"
+                    className="text-[#BEE4F5] hover:underline"
                   >
                     {addTempManualMode ? '改为从扫描列表选择' : '手动输入实体 ID'}
                   </button>
@@ -372,7 +372,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                       {c.unit ?? '°C'}){boundTempSet.has(c.entity_id) ? ' [已绑定]' : ''}
                     </option>
                   ))}
-                  <option value="__manual__">✍️ 手动输入其他实体 ID...</option>
+                  <option value="__manual__">手动输入其他实体 ID...</option>
                 </select>
               ) : (
                 <input
@@ -385,7 +385,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
             </div>
 
             <div>
-              <label className="mb-1 block text-[11px] text-slate-400">默认权重 (建议先设 0 仅观察)</label>
+              <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">默认权重 (建议先设 0 仅观察)</label>
               <input
                 type="number"
                 step="0.05"
@@ -393,12 +393,12 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                 max="1"
                 value={addWeight}
                 onChange={(e) => setAddWeight(Number(e.target.value))}
-                className="w-full rounded-xl glass-input px-2.5 py-1.5 font-mono text-xs !text-amber-300 tabular-nums"
+                className="w-full rounded-xl glass-input px-2.5 py-1.5 font-mono text-xs !text-[#FFD5A0] tabular-nums"
               />
             </div>
 
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-[11px] text-slate-400">配套湿度传感器 (可选)</label>
+              <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">配套湿度传感器 (可选)</label>
               {humOptions.length > 0 ? (
                 <select
                   value={addHumEntity}
@@ -423,7 +423,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
             </div>
 
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-[11px] text-slate-400">配套电量传感器 (可选)</label>
+              <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">配套电量传感器 (可选)</label>
               <input
                 value={addBatEntity}
                 onChange={(e) => setAddBatEntity(e.target.value)}
@@ -439,7 +439,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
-              className="rounded-xl glass-input px-3 py-1.5 text-xs text-slate-300 hover:bg-white/[0.10]"
+              className="glass-button rounded-xl px-3 py-1.5 text-xs text-[#E6D2BA]"
             >
               取消
             </button>
@@ -497,28 +497,28 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                           value={r.name}
                           onChange={(e) => updateRoomField(r.id, { name: e.target.value })}
                           placeholder="输入房间位置名"
-                          className="w-28 rounded bg-transparent font-semibold text-white focus:bg-white/[0.06] focus:px-1.5 focus:outline-none sm:w-36"
+                          className="w-28 rounded bg-transparent font-semibold text-[#FFF9F0] focus:bg-[#fff0dc]/[0.06] focus:px-1.5 focus:outline-none sm:w-36"
                         />
                         {isNew && (
-                          <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                          <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-[#A8E8CA]">
                             新增待保存
                           </span>
                         )}
                         {isRebound && (
-                          <span className="shrink-0 rounded bg-amber-400/18 px-1.5 py-0.5 text-[10px] text-amber-300">
+                          <span className="shrink-0 rounded bg-amber-400/18 px-1.5 py-0.5 text-[10px] text-[#FFD5A0]">
                             已换绑
                           </span>
                         )}
                       </div>
-                      <div className="truncate font-mono text-[10px] text-slate-500">{r.temp_entity}</div>
+                      <div className="truncate font-mono text-[10px] text-[#D8C2AA]/60">{r.temp_entity}</div>
                       {r.humidity_entity && (
-                        <div className="truncate font-mono text-[10px] text-sky-400/70">{r.humidity_entity}</div>
+                        <div className="truncate font-mono text-[10px] text-[#BEE4F5]/70">{r.humidity_entity}</div>
                       )}
                     </div>
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1">
-                    <span className="text-[11px] text-slate-400">权重</span>
+                    <span className="text-[11px] text-[#D8C2AA]/72">权重</span>
                     <input
                       type="number"
                       step="0.05"
@@ -526,14 +526,14 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                       max="1"
                       value={r.default_weight}
                       onChange={(e) => updateRoomField(r.id, { default_weight: Number(e.target.value) })}
-                      className="w-14 rounded-lg glass-input px-1.5 py-1 text-right text-amber-300"
+                      className="w-14 rounded-lg glass-input px-1.5 py-1 text-right tabular-nums text-[#FFD5A0]"
                     />
                     <button
                       type="button"
                       disabled={rooms.findIndex((item) => item.id === r.id) <= 0}
                       onClick={() => moveRoom(r.id, -1)}
                       title="上移（提高首页显示优先级）"
-                      className="rounded-lg border border-white/[0.10] bg-white/[0.06] p-1.5 text-slate-400 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+                      className="glass-press rounded-lg border border-[#ffe8cc]/[0.10] bg-[#fff0dc]/[0.05] p-1.5 text-[#D8C2AA]/75 transition-colors duration-150 hover:text-[#FFF9F0] disabled:cursor-not-allowed disabled:opacity-30"
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
                     </button>
@@ -542,7 +542,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                       disabled={rooms.findIndex((item) => item.id === r.id) >= rooms.length - 1}
                       onClick={() => moveRoom(r.id, 1)}
                       title="下移（降低首页显示优先级）"
-                      className="rounded-lg border border-white/[0.10] bg-white/[0.06] p-1.5 text-slate-400 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+                      className="glass-press rounded-lg border border-[#ffe8cc]/[0.10] bg-[#fff0dc]/[0.05] p-1.5 text-[#D8C2AA]/75 transition-colors duration-150 hover:text-[#FFF9F0] disabled:cursor-not-allowed disabled:opacity-30"
                     >
                       <ArrowDown className="h-3.5 w-3.5" />
                     </button>
@@ -550,10 +550,10 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                       type="button"
                       onClick={() => setEditingRoomId(isEditing ? null : r.id)}
                       title="编辑所属实体绑定"
-                      className={`rounded-lg border p-1.5 transition ${
+                      className={`glass-press rounded-lg border p-1.5 transition-colors duration-150 ${
                         isEditing
-                          ? 'border-amber-300/45 bg-amber-400/15 text-amber-300'
-                          : 'border-white/[0.10] bg-white/[0.06] text-slate-400 hover:text-white'
+                          ? 'border-amber-300/45 bg-amber-400/15 text-[#FFD5A0]'
+                          : 'border-[#ffe8cc]/[0.10] bg-[#fff0dc]/[0.05] text-[#D8C2AA]/75 hover:text-[#FFF9F0]'
                       }`}
                     >
                       <Pencil className="h-3.5 w-3.5" />
@@ -563,7 +563,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                       disabled={lastEnabledLocked}
                       onClick={() => deleteRoom(r.id)}
                       title={lastEnabledLocked ? '至少保留 1 个启用中的房间传感器' : '删除该房间传感器'}
-                      className="rounded-lg border border-white/[0.10] bg-white/[0.06] p-1.5 text-slate-400 transition hover:border-rose-400/35 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-35"
+                      className="glass-press rounded-lg border border-[#ffe8cc]/[0.10] bg-[#fff0dc]/[0.05] p-1.5 text-[#D8C2AA]/75 transition-colors duration-150 hover:border-rose-400/35 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-35"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -571,9 +571,9 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                 </div>
 
                 {isEditing && (
-                  <div className="mt-2.5 grid grid-cols-1 gap-2 border-t border-white/[0.09] pt-2.5 text-[11px]">
+                  <div className="mt-2.5 grid grid-cols-1 gap-2 border-t border-[#ffe8cc]/[0.09] pt-2.5 text-[11px]">
                     <div>
-                      <label className="mb-1 block text-slate-400">温度传感器实体 (sensor.*)</label>
+                      <label className="mb-1 block text-[#D8C2AA]/72">温度传感器实体 (sensor.*)</label>
                       {tempOptions.length > 0 ? (
                         <select
                           value={
@@ -586,7 +586,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                               updateRoomField(r.id, { temp_entity: e.target.value });
                             }
                           }}
-                          className="mb-1.5 w-full rounded-lg glass-input px-2 py-1 text-xs text-white"
+                          className="mb-1.5 w-full rounded-lg glass-input px-2 py-1 text-xs text-[#FFF9F0]"
                         >
                           {tempOptions.map((c) => (
                             <option key={c.entity_id} value={c.entity_id}>
@@ -602,12 +602,12 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                         value={r.temp_entity}
                         onChange={(e) => updateRoomField(r.id, { temp_entity: e.target.value })}
                         placeholder="sensor.xxx_temperature"
-                        className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-white"
+                        className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-[#FFF9F0]"
                       />
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-slate-400">
+                      <label className="mb-1 block text-[#D8C2AA]/72">
                         备用温度传感器 (可选，主探头离线/冻结时自动无感接管)
                       </label>
                       {tempOptions.length > 0 ? (
@@ -624,7 +624,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                               updateRoomField(r.id, { backup_temp_entity: e.target.value || null });
                             }
                           }}
-                          className="mb-1.5 w-full rounded-lg glass-input px-2 py-1 text-xs text-white"
+                          className="mb-1.5 w-full rounded-lg glass-input px-2 py-1 text-xs text-[#FFF9F0]"
                         >
                           <option value="">-- 不配置备用传感器 --</option>
                           {tempOptions
@@ -646,31 +646,31 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                           updateRoomField(r.id, { backup_temp_entity: e.target.value.trim() || null })
                         }
                         placeholder="sensor.backup_room_temperature (可选)"
-                        className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-white"
+                        className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-[#FFF9F0]"
                       />
                     </div>
 
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <div>
-                        <label className="mb-1 block text-slate-400">湿度实体 (可选)</label>
+                        <label className="mb-1 block text-[#D8C2AA]/72">湿度实体 (可选)</label>
                         <input
                           value={r.humidity_entity ?? ''}
                           onChange={(e) =>
                             updateRoomField(r.id, { humidity_entity: e.target.value.trim() || null })
                           }
                           placeholder="sensor.xxx_humidity"
-                          className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-white"
+                          className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-[#FFF9F0]"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-slate-400">电量实体 (可选)</label>
+                        <label className="mb-1 block text-[#D8C2AA]/72">电量实体 (可选)</label>
                         <input
                           value={r.battery_entity ?? ''}
                           onChange={(e) =>
                             updateRoomField(r.id, { battery_entity: e.target.value.trim() || null })
                           }
                           placeholder="sensor.xxx_battery"
-                          className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-white"
+                          className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-[#FFF9F0]"
                         />
                       </div>
                     </div>
@@ -705,7 +705,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                                       duration_sec: 15,
                                     })
                                   }
-                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-300/35 bg-amber-400/15 px-2 py-1 text-[10px] font-medium text-amber-200 transition hover:bg-amber-400/25 disabled:opacity-40"
+                                  className="glass-press inline-flex items-center gap-1 rounded-lg border border-amber-300/35 bg-amber-400/15 px-2 py-1 text-[10px] font-medium text-[#FFE1B3] transition-colors duration-150 hover:bg-amber-400/25 disabled:opacity-40"
                                 >
                                   <Play className="h-2.5 w-2.5" /> 15秒试转
                                 </button>
@@ -719,21 +719,21 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                                       action: 'stop',
                                     })
                                   }
-                                  className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-white/[0.08] px-2 py-1 text-[10px] font-medium text-slate-200 transition hover:border-rose-300/35 hover:text-rose-200 disabled:opacity-40"
+                                  className="glass-press inline-flex items-center gap-1 rounded-lg border border-[#ffe8cc]/[0.12] bg-[#fff0dc]/[0.06] px-2 py-1 text-[10px] font-medium text-[#F5E8D8] transition-colors duration-150 hover:border-rose-300/35 hover:text-rose-200 disabled:opacity-40"
                                 >
                                   <Square className="h-2.5 w-2.5" /> 立即停风
                                 </button>
                               </div>
                             )}
                           </div>
-                          <div className="mt-1 text-[10px] text-slate-400">
+                          <div className="mt-1 text-[10px] text-[#D8C2AA]/72">
                             风扇仅根据本房间欠温、开窗与出水热度独立调速，绝不反向改写锅炉水温。
                           </div>
 
                           {fanCfg.enabled && (
                             <div className="mt-2 space-y-2">
                               <div>
-                                <label className="mb-1 block text-slate-400">风扇实体 (fan.*)</label>
+                                <label className="mb-1 block text-[#D8C2AA]/72">风扇实体 (fan.*)</label>
                                 {fanOptions.length > 0 && (
                                   <select
                                     value={
@@ -748,7 +748,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                                         updateRoomFan(r.id, { fan_entity: e.target.value || null });
                                       }
                                     }}
-                                    className="mb-1 w-full rounded-lg glass-input px-2 py-1 text-xs text-white"
+                                    className="mb-1 w-full rounded-lg glass-input px-2 py-1 text-xs text-[#FFF9F0]"
                                   >
                                     <option value="">-- 请选择风扇实体 --</option>
                                     {fanOptions.map((c) => (
@@ -768,13 +768,13 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                                     updateRoomFan(r.id, { fan_entity: e.target.value.trim() || null })
                                   }
                                   placeholder="fan.aqara_bedroom_radiator_fan"
-                                  className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-white"
+                                  className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-[#FFF9F0]"
                                 />
                               </div>
 
                               <div className="grid grid-cols-3 gap-2">
                                 <div>
-                                  <label className="mb-0.5 block text-[10px] text-slate-400">1档 常态 (%)</label>
+                                  <label className="mb-0.5 block text-[10px] text-[#D8C2AA]/72">1档 常态 (%)</label>
                                   <input
                                     type="number"
                                     min="1"
@@ -785,11 +785,11 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                                         normal_speed_pct: Math.min(100, Math.max(1, Number(e.target.value) || 25)),
                                       })
                                     }
-                                    className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-white tabular-nums"
+                                    className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-[#FFF9F0] tabular-nums"
                                   />
                                 </div>
                                 <div>
-                                  <label className="mb-0.5 block text-[10px] text-slate-400">2档 加速 (%)</label>
+                                  <label className="mb-0.5 block text-[10px] text-[#D8C2AA]/72">2档 加速 (%)</label>
                                   <input
                                     type="number"
                                     min="1"
@@ -800,11 +800,11 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                                         boost_speed_pct: Math.min(100, Math.max(1, Number(e.target.value) || 50)),
                                       })
                                     }
-                                    className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-amber-200 tabular-nums"
+                                    className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-[#FFE1B3] tabular-nums"
                                   />
                                 </div>
                                 <div>
-                                  <label className="mb-0.5 block text-[10px] text-slate-400">3档 强吹 (%)</label>
+                                  <label className="mb-0.5 block text-[10px] text-[#D8C2AA]/72">3档 强吹 (%)</label>
                                   <input
                                     type="number"
                                     min="1"
@@ -815,13 +815,13 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                                         high_speed_pct: Math.min(100, Math.max(1, Number(e.target.value) || 75)),
                                       })
                                     }
-                                    className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-amber-300 tabular-nums"
+                                    className="w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-[#FFD5A0] tabular-nums"
                                   />
                                 </div>
                               </div>
 
                               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                                <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-slate-300">
+                                <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-[#E6D2BA]">
                                   <input
                                     type="checkbox"
                                     checked={fanCfg.allow_occupied_high_speed}
@@ -832,7 +832,7 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                                   />
                                   在家也允许 3 档强吹
                                 </label>
-                                <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-slate-300">
+                                <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-[#E6D2BA]">
                                   <input
                                     type="checkbox"
                                     checked={fanCfg.quiet_hours_enabled}
@@ -846,20 +846,20 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                               </div>
 
                               {fanCfg.quiet_hours_enabled && (
-                                <div className="flex items-center gap-2 text-[10px] text-slate-300">
+                                <div className="flex items-center gap-2 text-[10px] tabular-nums text-[#E6D2BA]">
                                   <span>静音时段</span>
                                   <input
                                     type="time"
                                     value={fanCfg.quiet_start}
                                     onChange={(e) => updateRoomFan(r.id, { quiet_start: e.target.value })}
-                                    className="rounded-lg glass-input px-1.5 py-0.5 text-[11px]"
+                                    className="rounded-lg glass-input px-1.5 py-0.5 text-[11px] tabular-nums"
                                   />
                                   <span>至</span>
                                   <input
                                     type="time"
                                     value={fanCfg.quiet_end}
                                     onChange={(e) => updateRoomFan(r.id, { quiet_end: e.target.value })}
-                                    className="rounded-lg glass-input px-1.5 py-0.5 text-[11px]"
+                                    className="rounded-lg glass-input px-1.5 py-0.5 text-[11px] tabular-nums"
                                   />
                                 </div>
                               )}

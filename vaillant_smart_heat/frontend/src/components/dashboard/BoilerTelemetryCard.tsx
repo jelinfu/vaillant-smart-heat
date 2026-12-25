@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Droplets, Fan, Flame, Gauge, Minus, Plus } from 'lucide-react';
+import { GlassGlintLayer, useGlassGlint } from '../GlassGlintLayer';
 import type { ControlSnapshot } from '../../types';
 
 interface BoilerTelemetryCardProps {
@@ -42,18 +43,110 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
   const dispatchedValue =
     snapshot.last_applied_output ?? boiler.flow_setpoint ?? strategy.recommended_command_value;
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    e.currentTarget.style.setProperty('--mx', `${(((e.clientX - rect.left) / rect.width) * 100).toFixed(1)}%`);
-    e.currentTarget.style.setProperty('--my', `${(((e.clientY - rect.top) / rect.height) * 100).toFixed(1)}%`);
-  };
+  const { orbRef: cardGlintRef, glintHandlers: cardGlintHandlers } = useGlassGlint();
+  const [showDhwSyncing, setShowDhwSyncing] = useState(false);
+
+  useEffect(() => {
+    if (!dhwSyncing) {
+      setShowDhwSyncing(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setShowDhwSyncing(true);
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [dhwSyncing]);
+
+  const hardwareItems: React.ReactNode[] = [];
+  if (boiler.cloud_connected != null) {
+    hardwareItems.push(
+      <span
+        key="cloud"
+        title={boiler.cloud_last_update ? `最近更新：${boiler.cloud_last_update}` : undefined}
+        className={
+          boiler.cloud_connected
+            ? 'inline-flex items-center gap-1.5 text-[#E6D2BA]/88'
+            : 'inline-flex items-center gap-1 rounded-full border border-rose-300/45 bg-rose-500/20 px-2 py-0.5 font-semibold text-rose-200'
+        }
+      >
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${
+            boiler.cloud_connected ? 'bg-[#70CAA1]' : 'bg-rose-400'
+          }`}
+        />
+        {boiler.cloud_connected ? '云端在线' : '云端断线'}
+        {boiler.cloud_reconnect_count != null && boiler.cloud_reconnect_count > 0
+          ? ` · 重连 ${boiler.cloud_reconnect_count}次`
+          : ''}
+      </span>
+    );
+  }
+  if (boiler.pump_running != null) {
+    hardwareItems.push(
+      <span key="pump" className={boiler.pump_running ? 'text-[#E6D2BA]/88' : 'text-[#D8C2AA]/62'}>
+        水泵 {boiler.pump_running ? '运行' : '停止'}
+      </span>
+    );
+  }
+  if (boiler.fan_running != null) {
+    hardwareItems.push(
+      <span key="fan" className={boiler.fan_running ? 'text-[#E6D2BA]/88' : 'text-[#D8C2AA]/62'}>
+        风机{' '}
+        {boiler.fan_running
+          ? boiler.fan_speed != null && boiler.fan_speed > 0
+            ? `${boiler.fan_speed}rpm`
+            : '运行'
+          : '停止'}
+      </span>
+    );
+  }
+  if (boiler.ebus_ok != null) {
+    hardwareItems.push(
+      <span
+        key="ebus"
+        className={
+          boiler.ebus_ok
+            ? 'text-[#D8C2AA]/78'
+            : 'rounded-full border border-rose-300/45 bg-rose-500/20 px-2 py-0.5 font-semibold text-rose-200'
+        }
+      >
+        eBUS {boiler.ebus_ok ? '正常' : '断联'}
+      </span>
+    );
+  }
+  if (boiler.wifi_rssi != null) {
+    hardwareItems.push(
+      <span
+        key="wifi"
+        className={
+          boiler.wifi_rssi >= -75
+            ? 'text-[#D8C2AA]/78'
+            : 'rounded-full border border-amber-300/40 bg-amber-400/18 px-2 py-0.5 font-medium text-[#FFD5A0]'
+        }
+      >
+        {boiler.wifi_rssi}dBm
+      </span>
+    );
+  }
+  hardwareItems.push(
+    <span
+      key="faults"
+      className={
+        allFaults.length > 0
+          ? 'rounded-full border border-rose-300/45 bg-rose-500/20 px-2 py-0.5 font-semibold text-rose-200'
+          : 'text-[#E6D2BA]/80'
+      }
+    >
+      {allFaults.length > 0 ? `故障 ${allFaults.join(',')}` : '无故障'}
+    </span>
+  );
 
   return (
     <div
-      onPointerMove={handlePointerMove}
-      className="glass-surface glass-interactive flex flex-col justify-between rounded-[30px] p-5 sm:p-6 lg:col-span-5"
+      {...cardGlintHandlers}
+      className="glass-surface flex flex-col justify-between rounded-[30px] p-5 sm:p-6 lg:col-span-5"
     >
+      <GlassGlintLayer orbRef={cardGlintRef} />
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -195,90 +288,17 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
           boiler.ebus_ok != null ||
           boiler.wifi_rssi != null ||
           boiler.cloud_connected != null) && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-            {boiler.cloud_connected != null && (
-              <span
-                title={boiler.cloud_last_update ? `最近更新：${boiler.cloud_last_update}` : undefined}
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
-                  boiler.cloud_connected
-                    ? 'border-emerald-300/30 bg-emerald-400/12 text-emerald-200'
-                    : 'border-rose-300/40 bg-rose-500/18 text-rose-200 font-semibold'
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    boiler.cloud_connected ? 'bg-emerald-400' : 'bg-rose-400'
-                  }`}
-                />
-                {boiler.cloud_connected ? '云端在线' : '云端断线'}
-                {boiler.cloud_reconnect_count != null && boiler.cloud_reconnect_count > 0
-                  ? ` · 重连 ${boiler.cloud_reconnect_count}次`
-                  : ''}
-              </span>
-            )}
-            {boiler.pump_running != null && (
-              <span
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
-                  boiler.pump_running
-                    ? 'border-emerald-300/30 bg-emerald-400/12 text-emerald-200'
-                    : 'border-white/[0.10] bg-white/[0.05] text-slate-300/75'
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    boiler.pump_running ? 'bg-emerald-400' : 'bg-slate-600'
-                  }`}
-                />
-                水泵 {boiler.pump_running ? '运行' : '停止'}
-              </span>
-            )}
-            {boiler.fan_running != null && (
-              <span
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
-                  boiler.fan_running
-                    ? 'border-amber-300/30 bg-amber-400/12 text-amber-200'
-                    : 'border-white/[0.10] bg-white/[0.05] text-slate-300/75'
-                }`}
-              >
-                风机{' '}
-                {boiler.fan_running
-                  ? boiler.fan_speed != null && boiler.fan_speed > 0
-                    ? `${boiler.fan_speed}rpm`
-                    : '运行'
-                  : '停止'}
-              </span>
-            )}
-            {boiler.ebus_ok != null && (
-              <span
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
-                  boiler.ebus_ok
-                    ? 'border-emerald-300/30 bg-emerald-400/12 text-emerald-200'
-                    : 'border-rose-300/40 bg-rose-500/18 text-rose-200 font-semibold'
-                }`}
-              >
-                eBUS {boiler.ebus_ok ? '正常' : '断联'}
-              </span>
-            )}
-            {boiler.wifi_rssi != null && (
-              <span
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 tabular-nums ${
-                  boiler.wifi_rssi >= -75
-                    ? 'border-white/[0.10] bg-white/[0.05] text-slate-200'
-                    : 'border-amber-300/30 bg-amber-400/12 text-amber-200'
-                }`}
-              >
-                Wi-Fi {boiler.wifi_rssi}dBm
-              </span>
-            )}
-            <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
-                allFaults.length > 0
-                  ? 'border-rose-300/40 bg-rose-500/18 text-rose-200 font-semibold'
-                  : 'border-white/[0.10] bg-white/[0.05] text-emerald-200/90'
-              }`}
-            >
-              {allFaults.length > 0 ? `故障 ${allFaults.join(',')}` : '无故障'}
-            </span>
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-2xl border border-[#ffe8cc]/[0.09] bg-[#140d09]/34 px-3 py-2 text-[11px] tabular-nums text-[#D8C2AA]/78">
+            {hardwareItems.map((node, idx) => (
+              <React.Fragment key={idx}>
+                {idx > 0 && (
+                  <span className="text-[#ffe8cc]/20" aria-hidden="true">
+                    ·
+                  </span>
+                )}
+                {node}
+              </React.Fragment>
+            ))}
           </div>
         )}
 
@@ -291,7 +311,7 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={onToggleDhwMode}
-                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition active:scale-95 disabled:opacity-50 ${
+                className={`glass-press rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors duration-150 disabled:opacity-50 ${
                   dhwIsOn
                     ? 'border-sky-200/35 bg-sky-400/18 text-[#BEE4F5] shadow-[inset_0_1px_0_rgba(255,248,236,0.22)] hover:bg-sky-400/28'
                     : 'border-[#ffe8cc]/[0.14] bg-[#fff0dc]/[0.06] text-[#E6D2BA]/75 hover:text-[#FFF9F0]'
@@ -299,7 +319,7 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
               >
                 {dhwIsOn ? '已开启' : '已关闭'}
               </button>
-              {dhwSyncing && (
+              {showDhwSyncing && (
                 <span className="animate-pulse text-[11px] text-[#BEE4F5]/85">同步中…</span>
               )}
             </div>

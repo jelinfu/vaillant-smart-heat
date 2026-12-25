@@ -110,7 +110,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <LineChartIcon className="h-5 w-5 text-amber-400" />
-          <h2 className="text-base font-semibold text-white">室内外温度、目标曲线与出水温度追踪</h2>
+          <h2 className="text-base font-semibold tracking-[-0.015em] text-[#FFF9F0]">室内外温度、目标曲线与出水温度追踪</h2>
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-2">
           <div className="flex max-w-full overflow-x-auto rounded-xl glass-well p-1 text-xs">
@@ -125,8 +125,8 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
               <button
                 key={String(opt.key)}
                 onClick={() => onChangeRange(opt.key)}
-                className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 transition sm:px-3 ${
-                  range === opt.key ? 'glass-button-primary font-semibold' : 'text-slate-300/75 hover:bg-white/[0.06] hover:text-white'
+                className={`glass-press whitespace-nowrap rounded-lg px-2.5 py-1.5 sm:px-3 ${
+                  range === opt.key ? 'glass-button-primary font-semibold' : 'text-[#E6D2BA]/75 hover:bg-white/[0.06] hover:text-[#FFF9F0]'
                 }`}
               >
                 {opt.label}
@@ -135,7 +135,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
           </div>
           <button
             onClick={onClearTelemetry}
-            className="inline-flex items-center gap-1 rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-xs text-slate-300 transition hover:border-rose-400/35 hover:text-rose-300"
+            className="glass-button inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs text-[#E6D2BA] hover:border-rose-400/35 hover:text-rose-300"
             title="清空历史记录并从当前真实状态重新采集"
           >
             <Trash2 className="h-3.5 w-3.5" /> 清空历史重新记录
@@ -143,15 +143,15 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
         </div>
       </div>
 
-      {/* Event Overlay Layer Toggles */}
+      {/* Event Overlay Layer Toggles (instant switch) */}
       <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px]">
-        <span className="text-slate-400">事件底色图层：</span>
+        <span className="text-[#D8C2AA]/72">事件底色图层：</span>
         <button
           type="button"
           onClick={() => setShowBurnLayer((v) => !v)}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 transition ${
+          className={`glass-press inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 ${
             showBurnLayer
-              ? 'border-amber-300/35 bg-amber-400/15 text-amber-200'
+              ? 'border-amber-300/35 bg-amber-400/15 text-[#FFE1B3]'
               : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/45 text-[#D8C2AA]/65'
           }`}
         >
@@ -160,7 +160,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
         <button
           type="button"
           onClick={() => setShowDhwLayer((v) => !v)}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 transition ${
+          className={`glass-press inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 ${
             showDhwLayer
               ? 'border-sky-200/35 bg-sky-400/15 text-[#BEE4F5]'
               : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/45 text-[#D8C2AA]/65'
@@ -171,7 +171,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
         <button
           type="button"
           onClick={() => setShowEcoLayer((v) => !v)}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 transition ${
+          className={`glass-press inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 ${
             showEcoLayer
               ? 'border-[#91e0bc]/35 bg-emerald-400/15 text-[#A8E8CA]'
               : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/45 text-[#D8C2AA]/65'
@@ -181,7 +181,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
         </button>
       </div>
 
-      <div className="h-56 w-full sm:h-72">
+      <div className="smartheat-chart h-56 w-full sm:h-72">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chartData}>
             <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,236,210,0.08)" />
@@ -221,18 +221,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
                 ifOverflow="extendDomain"
               />
             ))}
-            <Tooltip
-              contentStyle={{
-                backgroundColor: 'rgba(22, 15, 11, 0.86)',
-                borderColor: 'rgba(255, 236, 210, 0.18)',
-                borderRadius: '14px',
-                fontSize: '12px',
-                backdropFilter: 'blur(20px) saturate(175%)',
-                WebkitBackdropFilter: 'blur(20px) saturate(175%)',
-                boxShadow: 'inset 0 1px 0 rgba(255,248,236,0.20), 0 14px 34px -12px rgba(0,0,0,0.78)',
-                color: '#FBF4EC',
-              }}
-            />
+            <Tooltip />
             <Legend wrapperStyle={{ fontSize: '12px' }} />
             <Line
               yAxisId="room"

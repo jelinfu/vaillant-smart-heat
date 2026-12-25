@@ -70,10 +70,10 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
             <Calendar className="h-5 w-5" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-white">
+            <h3 className="text-sm font-semibold text-[#FFF9F0]">
               排班日历订阅 & 多人家庭在室离家节能
             </h3>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-[#D8C2AA]/72">
               支持通用 ICS 日历订阅与多在室实体 OR 融合：任一家人在家即按常驻舒适供暖，全员离家自动降为温和节能档，提前归来触发「速暖脉冲」。
             </p>
           </div>
@@ -85,7 +85,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
               type="button"
               disabled={calSyncing}
               onClick={onSync}
-              className="inline-flex items-center gap-1.5 rounded-xl glass-button px-3 py-2 text-xs font-medium text-slate-100 disabled:opacity-50"
+              className="glass-button inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-[#F5E8D8] disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${calSyncing ? 'animate-spin' : ''}`} />
               同步并预览排班
@@ -122,7 +122,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
       )}
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl glass-well p-3 text-xs">
-        <label className="flex cursor-pointer items-center gap-2 text-slate-200">
+        <label className="flex cursor-pointer items-center gap-2 text-[#F5E8D8]">
           <input
             type="checkbox"
             checked={calCfg.enabled}
@@ -132,8 +132,8 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
           <span className="font-medium">开启排班日历订阅 & 家庭离家节能联动</span>
         </label>
         {occupancyStatus && (
-          <span className="text-[11px] text-slate-400">
-            当前状态：<strong className="text-amber-300">{occupancyStatus.detail}</strong>
+          <span className="text-[11px] text-[#D8C2AA]/72">
+            当前状态：<strong className="text-[#FFD5A0]">{occupancyStatus.detail}</strong>
             {occupancyStatus.home_occupied !== null && occupancyStatus.home_occupied !== undefined && (
               <> · 家中：{occupancyStatus.home_occupied ? '有人' : '无人'}</>
             )}
@@ -143,7 +143,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
 
       <div className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
         <div className="sm:col-span-2">
-          <label className="mb-1 block text-[11px] text-slate-400">
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">
             日历订阅链接 ICS（支持 iCloud / Google / 飞书 / 钉钉等 webcal:// 或 https://）
           </label>
           <input
@@ -155,7 +155,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">上班日程标题关键词（逗号分隔，留空匹配全日程）</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">上班日程标题关键词（逗号分隔，留空匹配全日程）</label>
           <input
             value={calCfg.work_keywords}
             onChange={(e) => onChange({ ...calCfg, work_keywords: e.target.value })}
@@ -167,17 +167,17 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         {/* Multi-entity OR presence selection */}
         <div className="rounded-xl glass-well p-3 sm:col-span-2 lg:col-span-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-200">
-              <Users className="h-3.5 w-3.5 text-sky-400" />
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#F5E8D8]">
+              <Users className="h-3.5 w-3.5 text-[#BEE4F5]" />
               家庭在室实体多选融合（支持 HomeKit 开关 / person.* / device_tracker.* / zone.home）
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-slate-400">
+            <div className="flex items-center gap-2 text-[11px] tabular-nums text-[#D8C2AA]/72">
               <span>已选 {selectedEntities.length} 个（任一在室=有人，全员离开=无人）</span>
               {selectedEntities.length > 0 && (
                 <button
                   type="button"
                   onClick={() => updateSelectedEntities([])}
-                  className="text-slate-400 hover:text-rose-300"
+                  className="text-[#D8C2AA]/72 hover:text-rose-300"
                 >
                   清空绑定
                 </button>
@@ -195,10 +195,10 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
                     key={c.entity_id}
                     type="button"
                     onClick={() => toggleEntity(c.entity_id)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-left text-[11px] transition ${
+                    className={`glass-press inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-left text-[11px] ${
                       selected
-                        ? 'border-amber-300/45 bg-amber-400/15 text-amber-200'
-                        : 'border-white/[0.10] bg-white/[0.05] text-slate-400 hover:border-white/[0.13] hover:text-slate-200'
+                        ? 'border-amber-300/45 bg-amber-400/15 text-[#FFE1B3]'
+                        : 'border-[#ffe8cc]/[0.10] bg-[#fff0dc]/[0.04] text-[#D8C2AA]/72 hover:border-[#ffe8cc]/[0.20] hover:text-[#F5E8D8]'
                     }`}
                   >
                     <span
@@ -258,7 +258,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
             <button
               type="button"
               onClick={addCustomEntity}
-              className="rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-[11px] text-slate-200 hover:bg-white/[0.14]"
+              className="glass-button rounded-xl px-3 py-1.5 text-[11px] text-[#F5E8D8]"
             >
               + 添加实体
             </button>
@@ -268,8 +268,8 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         {/* Optional Living-Room Presence + Illuminance Pet-Safe Fusion */}
         <div className="rounded-xl glass-well p-3 sm:col-span-2 lg:col-span-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-200">
-              <SunMedium className="h-3.5 w-3.5 text-amber-400" />
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#F5E8D8]">
+              <SunMedium className="h-3.5 w-3.5 text-[#FFD5A0]" />
               客厅「人在传感器 + 光照度」防宠物联合感知（可选）
             </div>
             {occupancyStatus?.presence_lux_state && occupancyStatus.presence_lux_state !== 'disabled' && (
@@ -278,25 +278,25 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
                   occupancyStatus.presence_lux_state === 'confirmed_human' ||
                   occupancyStatus.presence_lux_state === 'shift_checked_home' ||
                   occupancyStatus.presence_lux_state === 'short_outing_light_hold'
-                    ? 'border-emerald-300/30 bg-emerald-400/15 text-emerald-300'
+                    ? 'border-emerald-300/30 bg-emerald-400/15 text-[#A8E8CA]'
                     : occupancyStatus.presence_lux_state === 'pet_filtered'
-                    ? 'border-sky-300/30 bg-sky-400/15 text-sky-300'
+                    ? 'border-sky-300/30 bg-sky-400/15 text-[#BEE4F5]'
                     : occupancyStatus.presence_lux_state === 'shift_missed_away_synced'
-                    ? 'border-amber-300/35 bg-amber-400/15 text-amber-300'
-                    : 'border-white/[0.13] bg-white/[0.09] text-slate-300'
+                    ? 'border-amber-300/35 bg-amber-400/15 text-[#FFD5A0]'
+                    : 'border-[#ffe8cc]/[0.13] bg-[#fff0dc]/[0.07] text-[#E6D2BA]'
                 }`}
               >
                 {occupancyStatus.presence_lux_detail}
               </span>
             )}
           </div>
-          <p className="mt-1 text-[11px] text-slate-300/75">
+          <p className="mt-1 text-[11px] text-[#D8C2AA]/75">
             按班表出门窗口智能协同：支持上班前 N 分钟人在与光照漏切核验（无人且关灯自动同步 HomeKit 切离家；有人或亮灯维持舒适）、离家防宠物暗光过滤，以及下班晚到保温宽限期。
           </p>
 
           <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
             <div className="lg:col-span-2">
-              <label className="mb-1 block text-[11px] text-slate-400">辅助人在传感器 (binary_sensor.*)</label>
+              <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">辅助人在传感器 (binary_sensor.*)</label>
               {occCandidates.some((c) => c.entity_id.startsWith('binary_sensor.')) ? (
                 <select
                   value={calCfg.presence_sensor_entity ?? ''}
@@ -333,7 +333,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
             </div>
 
             <div className="lg:col-span-2">
-              <label className="mb-1 block text-[11px] text-slate-400">配套光照度传感器 (lux)</label>
+              <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">配套光照度传感器 (lux)</label>
               {illuminanceCandidates.length > 0 ? (
                 <select
                   value={calCfg.illuminance_sensor_entity ?? ''}
@@ -369,7 +369,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
 
             <div className="grid grid-cols-3 gap-2 sm:col-span-2 lg:col-span-5">
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">开灯有人阈值 (lux)</label>
+                <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">开灯有人阈值 (lux)</label>
                 <input
                   type="number"
                   min="1"
@@ -379,11 +379,11 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
                   onChange={(e) =>
                     onChange({ ...calCfg, light_on_lux_threshold: Number(e.target.value) })
                   }
-                  className="w-full rounded-xl glass-input px-2.5 py-1.5 font-mono text-xs !text-amber-300 tabular-nums"
+                  className="w-full rounded-xl glass-input px-2.5 py-1.5 font-mono text-xs !text-[#FFD5A0] tabular-nums"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">关灯无人阈值 (lux)</label>
+                <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">关灯无人阈值 (lux)</label>
                 <input
                   type="number"
                   min="0"
@@ -393,11 +393,11 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
                   onChange={(e) =>
                     onChange({ ...calCfg, light_off_lux_threshold: Number(e.target.value) })
                   }
-                  className="w-full rounded-xl glass-input px-2.5 py-1.5 font-mono text-xs text-sky-300"
+                  className="w-full rounded-xl glass-input px-2.5 py-1.5 font-mono text-xs !text-[#BEE4F5] tabular-nums"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">上班前核验漏切 (分)</label>
+                <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">上班前核验漏切 (分)</label>
                 <input
                   type="number"
                   min="0"
@@ -414,7 +414,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
             </div>
 
             <div className="flex flex-wrap gap-x-5 gap-y-2 pt-0.5 sm:col-span-2 lg:col-span-5">
-              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[#E6D2BA]">
                 <input
                   type="checkbox"
                   checked={calCfg.sync_homekit_occupancy_switch ?? true}
@@ -425,7 +425,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
                 />
                 <span>核验异常或归家开灯时自动同步 HomeKit「家中有人」开关</span>
               </label>
-              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[#E6D2BA]">
                 <input
                   type="checkbox"
                   checked={calCfg.any_away_require_dark ?? true}
@@ -441,7 +441,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">节能触发范围</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">节能触发范围</label>
           <select
             value={calCfg.away_mode_scope}
             onChange={(e) =>
@@ -458,7 +458,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">离家节能目标室温 (°C)</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">离家节能目标室温 (°C)</label>
           <div className="flex items-center justify-between rounded-xl glass-input px-2.5 py-1">
             <button
               type="button"
@@ -468,11 +468,11 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
                   eco_target_temp: Math.max(15, Number((calCfg.eco_target_temp - 0.1).toFixed(1))),
                 })
               }
-              className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-slate-100"
+              className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-[#F5E8D8]"
             >
               <Minus className="h-3 w-3" />
             </button>
-            <span className="font-mono text-sm font-bold text-amber-400">
+            <span className="font-mono text-sm font-bold tabular-nums text-[#FFD5A0]">
               {calCfg.eco_target_temp.toFixed(1)} °C
             </span>
             <button
@@ -483,7 +483,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
                   eco_target_temp: Math.min(25, Number((calCfg.eco_target_temp + 0.1).toFixed(1))),
                 })
               }
-              className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-slate-100"
+              className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-[#F5E8D8]"
             >
               <Plus className="h-3 w-3" />
             </button>
@@ -491,7 +491,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">全员离家确认防抖 (分钟，防瞬时误判)</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">全员离家确认防抖 (分钟，防瞬时误判)</label>
           <input
             type="number"
             min="0"
@@ -504,7 +504,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">上班提前出门时长（分钟，按最早出门设如 60）</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">上班提前出门时长（分钟，按最早出门设如 60）</label>
           <input
             type="number"
             min="0"
@@ -517,7 +517,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] text-slate-300/75">下班常态通勤时长（分钟，按不堵车设如 35）</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">下班常态通勤时长（分钟，按不堵车设如 35）</label>
           <input
             type="number"
             min="0"
@@ -530,7 +530,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] text-slate-300/75">下班晚到保温宽限（分钟，超时未归回落节能）</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">下班晚到保温宽限（分钟，超时未归回落节能）</label>
           <input
             type="number"
             min="0"
@@ -543,7 +543,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">突然回家「速暖脉冲」时长（分钟）</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">突然回家「速暖脉冲」时长（分钟）</label>
           <input
             type="number"
             min="5"
@@ -556,7 +556,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] text-slate-400">速暖脉冲临时提高水温（+°C）</label>
+          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">速暖脉冲临时提高水温（+°C）</label>
           <input
             type="number"
             min="1"
@@ -569,16 +569,16 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         </div>
       </div>
 
-      <div className="mt-3 flex items-start gap-2 rounded-xl glass-well opacity-85 px-3 py-2 text-[11px] text-slate-400">
-        <Home className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+      <div className="mt-3 flex items-start gap-2 rounded-xl glass-well opacity-85 px-3 py-2 text-[11px] text-[#D8C2AA]/75">
+        <Home className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#BEE4F5]" />
         <span>
           <strong>零耗电多人在室联动说明</strong>：可同时勾选 HomeKit「家庭在室」开关与成员 <code>person.*</code> 实体（OR 融合互补防单点漏触发）。只要任一实体在线且判定在家，系统即维持舒适温度；全部离开满防抖时长后自动节能，归来自动触发速暖脉冲。
         </span>
       </div>
 
       {occupancyStatus && occupancyStatus.upcoming_shifts.length > 0 && (
-        <div className="mt-3 border-t border-white/[0.10] pt-3">
-          <div className="mb-2 text-[11px] font-medium text-slate-300">
+        <div className="mt-3 border-t border-[#ffe8cc]/[0.10] pt-3">
+          <div className="mb-2 text-[11px] font-medium tabular-nums text-[#E6D2BA]">
             已解析到的近期排班日程（共 {occupancyStatus.upcoming_shifts_count} 场）
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -593,13 +593,13 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
               return (
                 <div
                   key={`${sh.start_iso}_${sh.summary}`}
-                  className="rounded-xl glass-well px-3 py-2 text-[11px]"
+                  className="rounded-xl glass-well px-3 py-2 text-[11px] tabular-nums"
                 >
-                  <div className="flex items-center justify-between font-medium text-slate-200">
+                  <div className="flex items-center justify-between font-medium text-[#F5E8D8]">
                     <span>{sh.summary}</span>
-                    <span className="text-amber-300">{mmdd}</span>
+                    <span className="text-[#FFD5A0]">{mmdd}</span>
                   </div>
-                  <div className="mt-0.5 text-slate-400">
+                  <div className="mt-0.5 text-[#D8C2AA]/72">
                     {dep ? `出门 ${hm(dep)} · ` : ''}上班 {hm(s)}–{hm(e)} · 到家 {hm(arr)}
                   </div>
                 </div>

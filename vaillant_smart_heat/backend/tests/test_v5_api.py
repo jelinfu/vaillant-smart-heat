@@ -22,7 +22,7 @@ def test_v5_health_status_profile_and_reset_overrides(tmp_path: Path):
 
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
-    assert r_health.json()["version"] == "5.0.1"
+    assert r_health.json()["version"] == "5.0.2"
 
     r_status = client.get("/api/status")
     assert r_status.status_code == 200

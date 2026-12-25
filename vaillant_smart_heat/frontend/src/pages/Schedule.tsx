@@ -11,6 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import { api } from '../api';
+import { GlassConfirmModal } from '../components/GlassConfirmModal';
 import { CommutePresenceCard } from '../components/schedule/CommutePresenceCard';
 import type {
   EntityCandidate,
@@ -209,6 +210,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
   const [calSaving, setCalSaving] = useState(false);
   const [calSyncing, setCalSyncing] = useState(false);
   const [calMsg, setCalMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pendingDeleteBlock, setPendingDeleteBlock] = useState<ScheduleBlock | null>(null);
 
   useEffect(() => {
     const incoming = JSON.stringify(schedules);
@@ -283,10 +285,14 @@ export const Schedule: React.FC<ScheduleProps> = ({
 
   const removeBlock = (blk: ScheduleBlock) => {
     if (items.length <= 1) return;
-    if (!window.confirm(`确定删除时段「${blk.name}」吗？`)) {
-      return;
-    }
-    setItems((prev) => prev.filter((b) => b.id !== blk.id));
+    setPendingDeleteBlock(blk);
+  };
+
+  const confirmRemoveBlock = () => {
+    if (!pendingDeleteBlock) return;
+    const id = pendingDeleteBlock.id;
+    setPendingDeleteBlock(null);
+    setItems((prev) => prev.filter((b) => b.id !== id));
   };
 
   const updateBlock = (id: string, patch: Partial<ScheduleBlock>) => {
@@ -373,8 +379,8 @@ export const Schedule: React.FC<ScheduleProps> = ({
             <CalendarClock className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-base font-semibold text-white">多时段供暖排程 · 预升温与平滑降温</h2>
-            <p className="text-xs text-slate-400">
+            <h2 className="text-base font-semibold tracking-[-0.015em] text-[#FFF9F0]">多时段供暖排程 · 预升温与平滑降温</h2>
+            <p className="text-xs text-[#D8C2AA]/72">
               支持早间「准时达温预升温」（按室温差与室外气温自动算提前启动时间）及夜间「平滑降温 + 余热滑行」。
             </p>
           </div>
@@ -383,14 +389,14 @@ export const Schedule: React.FC<ScheduleProps> = ({
         <div className="flex items-center gap-2">
           <button
             onClick={addBlock}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.13] bg-white/[0.09] px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-white/[0.14]"
+            className="glass-button inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium text-[#F5E8D8]"
           >
             <Plus className="h-4 w-4" /> 添加时段
           </button>
           <button
             disabled={saving}
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 rounded-xl glass-button-primary px-4 py-2 text-xs font-semibold disabled:opacity-50"
+            className="glass-button-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
           >
             <Save className="h-4 w-4" /> {saving ? '保存中...' : isDirty ? '保存全部排程 (未保存)' : '保存全部排程'}
           </button>
@@ -413,19 +419,19 @@ export const Schedule: React.FC<ScheduleProps> = ({
       {previewData.length > 0 && (
         <div className="glass-surface rounded-[24px] p-4">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-slate-200">
+            <span className="font-semibold tabular-nums text-[#F5E8D8]">
               24小时目标室温排程曲线（明日预报 {Math.round(outLow)}~{Math.round(outHigh)}°C）
             </span>
             <div className="flex flex-wrap items-center gap-2">
               {estTomorrowGas && (
-                <span className="rounded-full border border-amber-300/30 bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
+                <span className="rounded-full border border-amber-300/30 bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-[#FFD5A0]">
                   按当前排程明日预计采暖 ≈ {estTomorrowGas.m3.toFixed(1)} m³（≈ ¥{estTomorrowGas.yuan}）
                 </span>
               )}
-              <span className="text-slate-400">修改下方时段实时预览目标斜坡与明日预计用气</span>
+              <span className="text-[#D8C2AA]/72">修改下方时段实时预览目标斜坡与明日预计用气</span>
             </div>
           </div>
-          <div className="h-48 w-full sm:h-52">
+          <div className="smartheat-chart h-48 w-full sm:h-52">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={previewData}>
                 <defs>
@@ -437,18 +443,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,236,210,0.08)" />
                 <XAxis dataKey="time" stroke="rgba(232,212,190,0.56)" fontSize={11} minTickGap={28} />
                 <YAxis width={40} domain={['dataMin - 0.5', 'dataMax + 0.5']} stroke="rgba(238,220,200,0.68)" fontSize={11} unit="°C" />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'rgba(22, 15, 11, 0.86)',
-                    borderColor: 'rgba(255, 236, 210, 0.18)',
-                    borderRadius: '14px',
-                    fontSize: '12px',
-                    backdropFilter: 'blur(20px) saturate(175%)',
-                    WebkitBackdropFilter: 'blur(20px) saturate(175%)',
-                    boxShadow: 'inset 0 1px 0 rgba(255,248,236,0.20), 0 14px 34px -12px rgba(0,0,0,0.78)',
-                    color: '#FBF4EC',
-                  }}
-                />
+                <Tooltip />
                 <Legend wrapperStyle={{ fontSize: '11px' }} />
                 <Area
                   type="monotone"
@@ -477,25 +472,25 @@ export const Schedule: React.FC<ScheduleProps> = ({
                 />
 
                 <div className="flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-1.5 text-xs text-slate-300">
+                  <div className="flex items-center gap-1.5 text-xs text-[#E6D2BA]">
                     <span>开始</span>
                     <input
                       type="time"
                       value={blk.start_time}
                       onChange={(e) => updateBlock(blk.id, { start_time: e.target.value })}
-                      className="rounded-lg glass-input px-2 py-1"
+                      className="rounded-lg glass-input px-2 py-1 tabular-nums"
                     />
                     <span>结束</span>
                     <input
                       type="time"
                       value={blk.end_time}
                       onChange={(e) => updateBlock(blk.id, { end_time: e.target.value })}
-                      className="rounded-lg glass-input px-2 py-1"
+                      className="rounded-lg glass-input px-2 py-1 tabular-nums"
                     />
                   </div>
 
                   <div className="flex items-center gap-1.5 rounded-xl glass-input px-2.5 py-1">
-                    <span className="text-xs text-slate-400">目标室温</span>
+                    <span className="text-xs text-[#D8C2AA]/72">目标室温</span>
                     <button
                       type="button"
                       disabled={blk.target_temp <= 12}
@@ -504,7 +499,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                           target_temp: Math.max(12, Number((blk.target_temp - 0.1).toFixed(1))),
                         })
                       }
-                      className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-slate-100 hover:border-amber-300/45 disabled:opacity-40"
+                      className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-[#F5E8D8] hover:border-amber-300/45 disabled:opacity-40"
                       title="降温 0.1°C"
                     >
                       <Minus className="h-3 w-3" />
@@ -521,7 +516,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                           updateBlock(blk.id, { target_temp: Math.min(28, Math.max(12, v)) });
                         }
                       }}
-                      className="w-14 bg-transparent text-center text-sm font-bold text-amber-400 focus:outline-none"
+                      className="w-14 bg-transparent text-center text-sm font-bold tabular-nums text-[#FFD5A0] focus:outline-none"
                     />
                     <button
                       type="button"
@@ -531,19 +526,19 @@ export const Schedule: React.FC<ScheduleProps> = ({
                           target_temp: Math.min(28, Number((blk.target_temp + 0.1).toFixed(1))),
                         })
                       }
-                      className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-slate-100 hover:border-amber-300/45 disabled:opacity-40"
+                      className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-[#F5E8D8] hover:border-amber-300/45 disabled:opacity-40"
                       title="升温 0.1°C"
                     >
                       <Plus className="h-3 w-3" />
                     </button>
-                    <span className="text-xs text-slate-400">°C</span>
+                    <span className="text-xs text-[#D8C2AA]/72">°C</span>
                   </div>
 
                   <button
                     type="button"
                     disabled={items.length <= 1}
                     onClick={() => removeBlock(blk)}
-                    className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-400 disabled:opacity-30"
+                    className="glass-press rounded-lg p-2 text-[#D8C2AA]/72 transition-colors duration-150 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-30"
                     title={items.length <= 1 ? '至少保留一个供暖时段' : '删除该时段'}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -551,7 +546,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                 </div>
               </div>
 
-              {/* Days selector */}
+              {/* Days selector (instant zero-animation toggle) */}
               <div className="mt-4 flex flex-wrap gap-1.5">
                 {DAY_NAMES.map((dn, idx) => {
                   const active = blk.days.includes(idx);
@@ -559,10 +554,10 @@ export const Schedule: React.FC<ScheduleProps> = ({
                     <button
                       key={dn}
                       onClick={() => toggleDay(blk, idx)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                      className={`glass-press rounded-lg border px-2.5 py-1 text-xs font-medium ${
                         active
-                          ? 'bg-amber-400/18 text-amber-300 border border-amber-300/35'
-                          : 'bg-[#140d09]/45 text-[#D8C2AA]/65 border border-[#ffe8cc]/[0.10] hover:text-[#F5E8D8]'
+                          ? 'border-amber-300/35 bg-amber-400/18 text-[#FFD5A0]'
+                          : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/45 text-[#D8C2AA]/65 hover:text-[#F5E8D8]'
                       }`}
                     >
                       {dn}
@@ -574,7 +569,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
               {/* Smart Pre-Heat & Smooth Ramp-Down Controls */}
               <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl glass-well p-3 text-xs sm:grid-cols-3">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="flex cursor-pointer items-center gap-2 text-slate-200">
+                  <label className="flex cursor-pointer items-center gap-2 text-[#F5E8D8]">
                     <input
                       type="checkbox"
                       checked={Boolean(blk.preheat_enabled)}
@@ -587,7 +582,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                     </span>
                   </label>
                   <div className="flex items-center gap-1">
-                    <span className="text-[11px] text-slate-400">最多提前</span>
+                    <span className="text-[11px] text-[#D8C2AA]/72">最多提前</span>
                     <input
                       type="number"
                       min="0"
@@ -596,15 +591,15 @@ export const Schedule: React.FC<ScheduleProps> = ({
                       disabled={!blk.preheat_enabled}
                       value={blk.max_preheat_minutes ?? 120}
                       onChange={(e) => updateBlock(blk.id, { max_preheat_minutes: Number(e.target.value) })}
-                      className="w-14 rounded glass-input px-1.5 py-0.5 text-right tabular-nums text-amber-300 disabled:opacity-40"
+                      className="w-14 rounded glass-input px-1.5 py-0.5 text-right tabular-nums text-[#FFD5A0] disabled:opacity-40"
                     />
-                    <span className="text-[11px] text-slate-400">分</span>
+                    <span className="text-[11px] text-[#D8C2AA]/72">分</span>
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1 text-slate-300">
-                    <Snowflake className="h-3.5 w-3.5 text-sky-400" />
+                  <span className="flex items-center gap-1 text-[#E6D2BA]">
+                    <Snowflake className="h-3.5 w-3.5 text-[#BEE4F5]" />
                     起始平滑降温时长
                   </span>
                   <div className="flex items-center gap-1">
@@ -615,14 +610,14 @@ export const Schedule: React.FC<ScheduleProps> = ({
                       step="15"
                       value={blk.ramp_down_minutes ?? 0}
                       onChange={(e) => updateBlock(blk.id, { ramp_down_minutes: Number(e.target.value) })}
-                      className="w-14 rounded glass-input px-1.5 py-0.5 text-right tabular-nums text-sky-300"
+                      className="w-14 rounded glass-input px-1.5 py-0.5 text-right tabular-nums text-[#BEE4F5]"
                     />
-                    <span className="text-[11px] text-slate-400">分</span>
+                    <span className="text-[11px] text-[#D8C2AA]/72">分</span>
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-300">降温前余热滑行</span>
+                  <span className="text-[#E6D2BA]">降温前余热滑行</span>
                   <div className="flex items-center gap-1">
                     <input
                       type="number"
@@ -631,16 +626,16 @@ export const Schedule: React.FC<ScheduleProps> = ({
                       step="5"
                       value={blk.early_coast_minutes ?? 25}
                       onChange={(e) => updateBlock(blk.id, { early_coast_minutes: Number(e.target.value) })}
-                      className="w-14 rounded glass-input px-1.5 py-0.5 text-right tabular-nums text-emerald-300"
+                      className="w-14 rounded glass-input px-1.5 py-0.5 text-right tabular-nums text-[#A8E8CA]"
                     />
-                    <span className="text-[11px] text-slate-400">分</span>
+                    <span className="text-[11px] text-[#D8C2AA]/72">分</span>
                   </div>
                 </div>
               </div>
 
               {/* Room weights (100% linked) */}
-              <div className="mt-4 border-t border-white/[0.10] pt-4">
-                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+              <div className="mt-4 border-t border-[#ffe8cc]/[0.10] pt-4">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#D8C2AA]/72">
                   <span>各房间测温权重（联动调节 · 总和恒为 100%）</span>
                   <span>设为 0% 时仅作面板参考展示，不参与控温</span>
                 </div>
@@ -650,13 +645,13 @@ export const Schedule: React.FC<ScheduleProps> = ({
                     return (
                       <div
                         key={r.id}
-                        className={`rounded-xl p-3 transition ${
+                        className={`rounded-xl p-3 ${
                           share === 0 ? 'bg-[#140d09]/35 border border-[#ffe8cc]/[0.07] opacity-75' : 'glass-well'
                         }`}
                       >
                         <div className="flex items-center justify-between text-xs">
-                          <span className="font-medium text-slate-200">{r.name}</span>
-                          <span className={`font-mono ${share === 0 ? 'text-slate-400' : 'text-amber-400'}`}>
+                          <span className="font-medium text-[#F5E8D8]">{r.name}</span>
+                          <span className={`font-mono tabular-nums ${share === 0 ? 'text-[#D8C2AA]/65' : 'text-[#FFD5A0]'}`}>
                             {share === 0 ? '仅参考 0%' : `${share}%`}
                           </span>
                         </div>
@@ -721,6 +716,16 @@ export const Schedule: React.FC<ScheduleProps> = ({
           }
         />
       )}
+
+      <GlassConfirmModal
+        open={pendingDeleteBlock !== null}
+        title={pendingDeleteBlock ? `确定删除时段「${pendingDeleteBlock.name}」吗？` : ''}
+        description="删除后需点击右上角「保存全部排程」才会正式写入引擎。"
+        confirmLabel="确认删除"
+        tone="danger"
+        onConfirm={confirmRemoveBlock}
+        onCancel={() => setPendingDeleteBlock(null)}
+      />
     </div>
   );
 };

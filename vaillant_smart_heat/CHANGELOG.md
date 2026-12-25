@@ -1,5 +1,14 @@
 # 更新日志 · Changelog
 
+## 5.0.2
+
+按 `precision-ui-craft` 规范完成 A1 琥珀烟熏液态玻璃前端 **P0 + P1 + P2 全量精修**（零后端控制逻辑改动，保留 `:5.0.1` 随时回退）：
+
+- **A1 琥珀烟熏液态玻璃全站色阶统一与硬件栏降噪**：清零全站 `slate-*` 冷灰与 `text-white` 残留统一至暖象牙/暖米色阶；锅炉实况 6 枚常驻彩色硬件胶囊收敛为单行低饱和暖灰摘要（仅异常项亮语义告警色）；补齐复盘/排程 KPI 与调温省钱滑块 `tabular-nums` 及宽度预留消除数字抖动。
+- **120fps 微动效门控与渲染性能收口**：桌面/移动端高频 Tab 改为零动画瞬切；清零全部 `transition-all` / 裸 `transition` 并将进度条切换为 GPU `transform: scaleX()`；用独立叶子节点 `GlassGlintLayer`（`rAF` + `translate3d`）替代父元素 `--mx/--my` CSS 变量重算风暴；引入 `--ease-out` 定制曲线与统一 `:active` `scale(0.97)` 按压反馈；生活热水 `同步中…` 增加 `280ms` 延迟显现防快响应闪烁。
+- **双端无障碍门控与液态玻璃确认弹层**：开启 Tailwind `hoverOnlyWhenSupported: true` 消除 iOS / HA Companion 粘滞悬停；补齐 `prefers-reduced-motion` 与全链路 `prefers-reduced-transparency` 回退（含告警横幅与 Recharts 图表 Tooltip）；新增 `<GlassConfirmModal>` 替换全部 6 处原生 `window.confirm`。
+- **配置页样式缺陷修复**：修复高可靠自愈中心 `rounded-[28px]/80` 失效直角、房间传感器表单 `glass-input/80` 背景丢失，并清除下拉项残留 Emoji。
+
 ## 5.0.1
 
 基于 `v5.0.0` 上线首日 **32.4 小时全量实测复盘**（滚动 24h 较 `12-23` 净省气 `-6.7%`、`<64°C` 短循环归零、夜间 `1.42 kWh/h` 创历史新低），针对午后轻负荷与睡前缓降两个边缘场景发布轻量补丁：

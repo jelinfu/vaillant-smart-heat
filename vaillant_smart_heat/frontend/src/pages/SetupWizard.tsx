@@ -10,6 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { api } from '../api';
+import { GlassConfirmModal } from '../components/GlassConfirmModal';
 import { ReliabilitySection } from '../components/setup/ReliabilitySection';
 import { analyzeRoomEntityImpact, RoomSensorsSection } from '../components/setup/RoomSensorsSection';
 import { SystemProfileSection } from '../components/setup/SystemProfileSection';
@@ -42,8 +43,10 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
   const [notifyServices, setNotifyServices] = useState<string[]>([]);
   const [confirmModal, setConfirmModal] = useState<{
     title: string;
-    bullets: string[];
+    description?: string;
+    bullets?: string[];
     confirmLabel: string;
+    tone?: 'amber' | 'danger';
     onConfirm: () => Promise<void> | void;
   } | null>(null);
   const prevConfigJsonRef = useRef<string>(JSON.stringify(config));
@@ -227,22 +230,28 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
     }
   };
 
-  const handleResetOverrides = async () => {
-    if (!window.confirm('确定清空全部专家参数手动覆盖并恢复当前预设推荐值吗？')) {
-      return;
-    }
-    setBusy(true);
-    setToast(null);
-    try {
-      const updated = await api.resetExpertOverrides();
-      setProfile(updated.profile);
-      showToast('已清空全部手动覆盖，恢复推荐预设值。', true);
-      await onRefresh();
-    } catch (e: unknown) {
-      showToast(e instanceof Error ? e.message : '重置覆盖项失败', false);
-    } finally {
-      setBusy(false);
-    }
+  const handleResetOverrides = () => {
+    setConfirmModal({
+      title: '清空全部专家参数手动覆盖？',
+      description: '将恢复当前锅炉物理画像与舒适预设的推荐值。',
+      confirmLabel: '确认清空并恢复预设',
+      tone: 'danger',
+      onConfirm: async () => {
+        setConfirmModal(null);
+        setBusy(true);
+        setToast(null);
+        try {
+          const updated = await api.resetExpertOverrides();
+          setProfile(updated.profile);
+          showToast('已清空全部手动覆盖，恢复推荐预设值。', true);
+          await onRefresh();
+        } catch (e: unknown) {
+          showToast(e instanceof Error ? e.message : '重置覆盖项失败', false);
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
   };
 
   const candidateOptions = (list: { entity_id: string; friendly_name: string; state: string }[]) =>
@@ -278,8 +287,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
             <Link2 className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-base font-semibold text-white">1. 连接 Home Assistant</h2>
-            <p className="text-xs text-slate-400">
+            <h2 className="text-base font-semibold tracking-[-0.015em] text-[#FFF9F0]">1. 连接 Home Assistant</h2>
+            <p className="text-xs text-[#D8C2AA]/72">
               在 HA 左下角个人头像 →「安全」→「长期访问令牌」创建 Token；如已安装为 HAOS Add-on 则留空也可通过 Supervisor 自动鉴权。
             </p>
           </div>
@@ -287,13 +296,13 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
 
         <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
-            <label className="mb-1.5 block text-xs text-slate-400">运行数据源</label>
+            <label className="mb-1.5 block text-xs text-[#D8C2AA]/72">运行数据源</label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 onClick={() => setHa({ ...ha, connection_mode: 'demo' })}
-                className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                className={`glass-press rounded-xl border px-3 py-2 text-xs font-medium ${
                   ha.connection_mode === 'demo'
-                    ? 'border-amber-500 bg-amber-400/15 text-amber-300'
+                    ? 'border-amber-500 bg-amber-400/15 text-[#FFD5A0]'
                     : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/40 text-[#E6D2BA]/70 hover:text-[#FFF9F0]'
                 }`}
               >
@@ -301,9 +310,9 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               </button>
               <button
                 onClick={() => setHa({ ...ha, connection_mode: 'ha' })}
-                className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                className={`glass-press rounded-xl border px-3 py-2 text-xs font-medium ${
                   ha.connection_mode === 'ha'
-                    ? 'border-amber-500 bg-amber-400/15 text-amber-300'
+                    ? 'border-amber-500 bg-amber-400/15 text-[#FFD5A0]'
                     : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/40 text-[#E6D2BA]/70 hover:text-[#FFF9F0]'
                 }`}
               >
@@ -313,13 +322,13 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs text-slate-400">控制安全模式</label>
+            <label className="mb-1.5 block text-xs text-[#D8C2AA]/72">控制安全模式</label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 onClick={() => setHa({ ...ha, control_mode: 'shadow' })}
-                className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                className={`glass-press rounded-xl border px-3 py-2 text-xs font-medium ${
                   ha.control_mode === 'shadow'
-                    ? 'border-sky-500 bg-sky-400/15 text-sky-300'
+                    ? 'border-sky-500 bg-sky-400/15 text-[#BEE4F5]'
                     : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/40 text-[#E6D2BA]/70 hover:text-[#FFF9F0]'
                 }`}
               >
@@ -327,9 +336,9 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               </button>
               <button
                 onClick={() => setHa({ ...ha, control_mode: 'active' })}
-                className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                className={`glass-press rounded-xl border px-3 py-2 text-xs font-medium ${
                   ha.control_mode === 'active'
-                    ? 'border-amber-500 bg-amber-400/15 text-amber-300'
+                    ? 'border-amber-500 bg-amber-400/15 text-[#FFD5A0]'
                     : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/40 text-[#E6D2BA]/70 hover:text-[#FFF9F0]'
                 }`}
               >
@@ -341,7 +350,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           {ha.connection_mode === 'ha' && (
             <>
               <div>
-                <label className="mb-1.5 block text-xs text-slate-400">Home Assistant URL</label>
+                <label className="mb-1.5 block text-xs text-[#D8C2AA]/72">Home Assistant URL</label>
                 <input
                   value={ha.ha_url}
                   onChange={(e) => setHa({ ...ha, ha_url: e.target.value })}
@@ -350,7 +359,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 />
               </div>
               <div>
-                <label className="mb-1.5 block text-xs text-slate-400">长期访问令牌 (Long-Lived Access Token)</label>
+                <label className="mb-1.5 block text-xs text-[#D8C2AA]/72">长期访问令牌 (Long-Lived Access Token)</label>
                 <input
                   type="password"
                   value={ha.ha_token}
@@ -365,7 +374,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           {/* Mobile Push Notification Settings */}
           <div className="md:col-span-2 rounded-2xl glass-well p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-200">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#F5E8D8]">
                 <input
                   type="checkbox"
                   checked={ha.notify_enabled ?? true}
@@ -378,18 +387,18 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <button
                 disabled={busy || !ha.notify_service}
                 onClick={handleTestNotify}
-                className="rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-xs text-slate-200 transition hover:bg-white/[0.14] disabled:opacity-40"
+                className="glass-button rounded-xl px-3 py-1.5 text-xs text-[#F5E8D8] disabled:opacity-40"
               >
                 发送测试通知
               </button>
             </div>
             <div className="mt-2.5 flex flex-wrap items-center gap-2">
-              <span className="text-xs text-slate-400">推送目标服务：</span>
+              <span className="text-xs text-[#D8C2AA]/72">推送目标服务：</span>
               {notifyServices.length > 0 ? (
                 <select
                   value={ha.notify_service ?? ''}
                   onChange={(e) => setHa({ ...ha, notify_service: e.target.value })}
-                  className="w-full flex-1 rounded-xl glass-input px-3 py-1.5 text-xs text-white sm:min-w-[260px]"
+                  className="w-full flex-1 rounded-xl glass-input px-3 py-1.5 text-xs text-[#FFF9F0] sm:min-w-[260px]"
                 >
                   <option value="">-- 不推送通知 --</option>
                   {notifyServices.map((svc) => (
@@ -406,7 +415,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                   value={ha.notify_service ?? ''}
                   onChange={(e) => setHa({ ...ha, notify_service: e.target.value })}
                   placeholder="例如 notify.mobile_app_j_s_iphone"
-                  className="w-full flex-1 rounded-xl glass-input px-3 py-1.5 text-xs text-white sm:min-w-[260px]"
+                  className="w-full flex-1 rounded-xl glass-input px-3 py-1.5 text-xs text-[#FFF9F0] sm:min-w-[260px]"
                 />
               )}
             </div>
@@ -417,7 +426,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           <button
             disabled={busy}
             onClick={handleTest}
-            className="rounded-xl border border-white/[0.13] bg-white/[0.09] px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-white/[0.14]"
+            className="glass-button rounded-xl px-3.5 py-2 text-xs font-medium text-[#F5E8D8]"
           >
             测试连通性
           </button>
@@ -444,8 +453,8 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
               <Cpu className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-white">2. 威能驱动模式与实体绑定</h2>
-              <p className="text-xs text-slate-400">
+              <h2 className="text-base font-semibold tracking-[-0.015em] text-[#FFF9F0]">2. 威能驱动模式与实体绑定</h2>
+              <p className="text-xs text-[#D8C2AA]/72">
                 自动识别威能暴露的出水温度、补偿曲线或温控器实体，并绑定各房间小米 / Aqara 温湿度计。
               </p>
             </div>
@@ -455,7 +464,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
             {scanResult && (
               <button
                 onClick={applySuggestedBinding}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/35 bg-amber-500/10 px-3.5 py-2 text-xs font-medium text-amber-300 hover:bg-amber-400/18"
+                className="glass-press inline-flex items-center gap-1.5 rounded-xl border border-amber-300/35 bg-amber-500/10 px-3.5 py-2 text-xs font-medium text-[#FFD5A0] transition-colors duration-150 hover:bg-amber-400/18"
               >
                 <Sparkles className="h-3.5 w-3.5" /> 一键采用自动推荐绑定
               </button>
@@ -472,7 +481,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
 
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div>
-            <label className="mb-1 block text-xs text-slate-400">控制驱动模式</label>
+            <label className="mb-1 block text-xs text-[#D8C2AA]/72">控制驱动模式</label>
             <select
               value={entities.driver_mode}
               onChange={(e) => setEntities({ ...entities, driver_mode: e.target.value as DriverModeChoice })}
@@ -486,7 +495,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-400">威能温控器 (climate)</label>
+            <label className="mb-1 block text-xs text-[#D8C2AA]/72">威能温控器 (climate)</label>
             {scanResult?.climates.length ? (
               <select
                 value={entities.climate_entity ?? ''}
@@ -507,7 +516,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-400">采暖目标出水温度 (可选 number)</label>
+            <label className="mb-1 block text-xs text-[#D8C2AA]/72">采暖目标出水温度 (可选 number)</label>
             {scanResult?.flow_temp_numbers.length ? (
               <select
                 value={entities.flow_temp_number ?? ''}
@@ -528,7 +537,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-400">实时出水温度传感器</label>
+            <label className="mb-1 block text-xs text-[#D8C2AA]/72">实时出水温度传感器</label>
             {scanResult?.flow_temp_sensors.length ? (
               <select
                 value={entities.flow_temp_sensor ?? ''}
@@ -548,7 +557,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-400">实时回水温度传感器</label>
+            <label className="mb-1 block text-xs text-[#D8C2AA]/72">实时回水温度传感器</label>
             {scanResult?.return_temp_sensors.length ? (
               <select
                 value={entities.return_temp_sensor ?? ''}
@@ -569,7 +578,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-400">室外温度传感器 (可选，留空用天气预报)</label>
+            <label className="mb-1 block text-xs text-[#D8C2AA]/72">室外温度传感器 (可选，留空用天气预报)</label>
             {scanResult?.outdoor_temp_sensors.length ? (
               <select
                 value={entities.outdoor_temp_sensor ?? ''}
@@ -590,7 +599,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-400">燃烧火焰状态传感器</label>
+            <label className="mb-1 block text-xs text-[#D8C2AA]/72">燃烧火焰状态传感器</label>
             {scanResult?.flame_sensors.length ? (
               <select
                 value={entities.flame_sensor ?? ''}
@@ -610,7 +619,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-400">天气预报实体 (2h前馈预测)</label>
+            <label className="mb-1 block text-xs text-[#D8C2AA]/72">天气预报实体 (2h前馈预测)</label>
             {scanResult?.weather_entities.length ? (
               <select
                 value={entities.weather_entity ?? ''}
@@ -630,7 +639,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-400">今日采暖燃气传感器 (可选)</label>
+            <label className="mb-1 block text-xs text-[#D8C2AA]/72">今日采暖燃气传感器 (可选)</label>
             {scanResult?.gas_today_sensors?.length ? (
               <select
                 value={entities.gas_today_sensor ?? ''}
@@ -651,7 +660,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-400">昨日采暖燃气传感器 (可选)</label>
+            <label className="mb-1 block text-xs text-[#D8C2AA]/72">昨日采暖燃气传感器 (可选)</label>
             {scanResult?.gas_yesterday_sensors?.length ? (
               <select
                 value={entities.gas_yesterday_sensor ?? ''}
@@ -672,7 +681,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-400">本月采暖燃气传感器 (可选)</label>
+            <label className="mb-1 block text-xs text-[#D8C2AA]/72">本月采暖燃气传感器 (可选)</label>
             {scanResult?.gas_monthly_sensors?.length ? (
               <select
                 value={entities.gas_monthly_sensor ?? ''}
@@ -693,7 +702,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-400">锅炉缺水报警实体 (可选)</label>
+            <label className="mb-1 block text-xs text-[#D8C2AA]/72">锅炉缺水报警实体 (可选)</label>
             {scanResult?.boiler_refill_sensors?.length ? (
               <select
                 value={entities.boiler_refill_sensor ?? ''}
@@ -760,41 +769,17 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
         onToast={showToast}
       />
 
-      {confirmModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center glass-modal-backdrop p-4">
-          <div className="w-full max-w-lg rounded-3xl glass-surface !border-amber-300/40 p-5">
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
-              <div>
-                <h3 className="text-sm font-semibold text-white">{confirmModal.title}</h3>
-                <ul className="mt-2.5 list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-slate-300">
-                  {confirmModal.bullets.map((item, idx) => (
-                    <li key={idx}>{item}</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-            <div className="mt-5 flex justify-end gap-2.5">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setConfirmModal(null)}
-                className="rounded-xl glass-button px-3.5 py-2 text-xs text-slate-100"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={confirmModal.onConfirm}
-                className="rounded-xl glass-button-primary px-4 py-2 text-xs font-semibold"
-              >
-                {confirmModal.confirmLabel}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <GlassConfirmModal
+        open={confirmModal !== null}
+        title={confirmModal?.title ?? ''}
+        description={confirmModal?.description}
+        bullets={confirmModal?.bullets}
+        confirmLabel={confirmModal?.confirmLabel ?? '确认继续'}
+        tone={confirmModal?.tone ?? 'amber'}
+        busy={busy}
+        onConfirm={() => confirmModal?.onConfirm()}
+        onCancel={() => setConfirmModal(null)}
+      />
     </div>
   );
 };

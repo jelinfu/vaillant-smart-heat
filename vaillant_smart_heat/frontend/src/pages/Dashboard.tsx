@@ -18,6 +18,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { BoilerTelemetryCard } from '../components/dashboard/BoilerTelemetryCard';
+import { GlassGlintLayer, useGlassGlint } from '../components/GlassGlintLayer';
 import { WeatherWeekCard } from '../components/WeatherWeekCard';
 import { useBeijingClock } from '../hooks/useBeijingClock';
 import type { ControlSnapshot } from '../types';
@@ -49,15 +50,6 @@ const FAN_BADGE_LABELS: Record<string, { text: string; cls: string }> = {
   idle_silent: { text: '风扇待命', cls: 'border-[#ffe8cc]/[0.14] bg-[#fff0dc]/[0.06] text-[#E6D2BA]/75' },
 };
 
-function handleGlassPointerMove(e: React.PointerEvent<HTMLElement>) {
-  const rect = e.currentTarget.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return;
-  const x = ((e.clientX - rect.left) / rect.width) * 100;
-  const y = ((e.clientY - rect.top) / rect.height) * 100;
-  e.currentTarget.style.setProperty('--mx', `${x.toFixed(1)}%`);
-  e.currentTarget.style.setProperty('--my', `${y.toFixed(1)}%`);
-}
-
 export const Dashboard: React.FC<DashboardProps> = ({
   snapshot,
   onQuickOverride,
@@ -87,6 +79,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       : '--';
   const clock = useBeijingClock(snapshot.timestamp);
   const heroClockRef = useRef<HTMLDivElement | null>(null);
+  const { orbRef: heroGlintRef, glintHandlers: heroGlintHandlers } = useGlassGlint();
 
   const [pendingTarget, setPendingTarget] = useState<number | null>(null);
   const [pendingDhwTemp, setPendingDhwTemp] = useState<number | null>(null);
@@ -250,7 +243,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     <div className="space-y-5">
       {/* Boiler & Gateway Fault Banners */}
       {allFaults.length > 0 && (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-400/40 bg-rose-500/14 p-4 text-rose-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-xl">
+        <div className="glass-banner flex items-start gap-3 rounded-2xl border border-rose-400/40 bg-rose-500/14 p-4 text-rose-100">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" />
           <div className="text-sm leading-relaxed">
             <div className="font-semibold text-rose-200">威能锅炉 / 网关故障代码报警</div>
@@ -262,7 +255,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       )}
 
       {boiler.ebus_ok === false && (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-400/40 bg-rose-500/14 p-4 text-rose-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-xl">
+        <div className="glass-banner flex items-start gap-3 rounded-2xl border border-rose-400/40 bg-rose-500/14 p-4 text-rose-100">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" />
           <div className="text-sm leading-relaxed">
             <div className="font-semibold text-rose-200">eBUS 总线通信断开</div>
@@ -275,11 +268,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* Boiler Need Refill Banner */}
       {boiler.need_refill_water && (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-rose-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl">
+        <div className="glass-banner flex items-start gap-3 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-rose-100">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" />
           <div className="text-sm leading-relaxed">
             <div className="font-semibold text-rose-200">锅炉缺水 / 水压偏低预警</div>
-            <p className="mt-0.5 text-rose-100/90">
+            <p className="mt-0.5 text-rose-100/90 tabular-nums">
               检测到威能锅炉需要补水{boiler.pressure_bar != null ? `（当前水压 ${boiler.pressure_bar.toFixed(2)} bar）` : ''}，请及时检查补水阀。
             </p>
           </div>
@@ -288,7 +281,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* TRV Choking Diagnostic Banner */}
       {thermal.trv_choking_alert && (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-rose-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl">
+        <div className="glass-banner flex items-start gap-3 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-rose-100">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" />
           <div className="text-sm leading-relaxed">
             <div className="font-semibold text-rose-200">暖气片水路/机械温控阀异常预警</div>
@@ -303,7 +296,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         snapshot.reliability.degraded_mode !== 'gateway_offline' &&
         snapshot.reliability.headline && (
           <div
-            className={`flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl ${
+            className={`glass-banner flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs ${
               snapshot.reliability.degraded_mode === 'open_loop_failsafe'
                 ? 'border-amber-300/40 bg-amber-400/14 text-amber-100'
                 : 'border-sky-300/35 bg-sky-400/12 text-sky-100'
@@ -316,7 +309,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* Sensor Offline Curve Simulation Banner */}
       {snapshot.sensor_fallback_active && (
-        <div className="flex items-start gap-3 rounded-2xl border border-indigo-300/35 bg-indigo-400/12 p-4 text-indigo-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl">
+        <div className="glass-banner flex items-start gap-3 rounded-2xl border border-indigo-300/35 bg-indigo-400/12 p-4 text-indigo-100">
           <Activity className="mt-0.5 h-5 w-5 shrink-0 text-indigo-300" />
           <div className="text-sm leading-relaxed">
             <div className="font-semibold text-indigo-200">传感器掉线 · 曲线自动模拟室温保护中</div>
@@ -327,7 +320,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* Gateway Cloud Offline Banner */}
       {boiler.gateway_offline && (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-rose-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl">
+        <div className="glass-banner flex items-start gap-3 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-rose-100">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" />
           <div className="text-sm leading-relaxed">
             <div className="font-semibold text-rose-200">威能云端连接已断开 · 已暂缓下发</div>
@@ -340,7 +333,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* Apple Calendar Link Expiry / Sync Warning */}
       {occupancy?.enabled && occupancy.calendar_warning && (
-        <div className="flex items-start gap-3 rounded-2xl border border-amber-300/35 bg-amber-400/12 p-4 text-amber-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl">
+        <div className="glass-banner flex items-start gap-3 rounded-2xl border border-amber-300/35 bg-amber-400/12 p-4 text-amber-100">
           <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
           <div className="text-sm leading-relaxed">
             <div className="font-semibold text-amber-200">排班日历订阅提醒</div>
@@ -353,9 +346,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
       <div className="fold-split-grid grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-12">
         {/* Left: Indoor Weighted Temp & Quick Controls */}
         <div
-          onPointerMove={handleGlassPointerMove}
-          className="glass-hero glass-interactive relative flex flex-col justify-between rounded-[30px] p-5 sm:p-7 lg:col-span-7"
+          {...heroGlintHandlers}
+          className="glass-hero relative flex flex-col justify-between rounded-[30px] p-5 sm:p-7 lg:col-span-7"
         >
+          <GlassGlintLayer orbRef={heroGlintRef} />
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -402,7 +396,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={onComingHome}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#ffce8c]/38 bg-amber-400/18 px-2.5 py-1 text-[11px] font-medium text-[#FFD5A0] shadow-[inset_0_1px_0_rgba(255,248,236,0.2)] transition hover:bg-amber-400/28 active:scale-95 disabled:opacity-50"
+                  className="glass-press inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#ffce8c]/38 bg-amber-400/18 px-2.5 py-1 text-[11px] font-medium text-[#FFD5A0] shadow-[inset_0_1px_0_rgba(255,248,236,0.2)] transition-colors duration-150 hover:bg-amber-400/28 disabled:opacity-50"
                 >
                   <Car className="h-3.5 w-3.5" /> 准备回家
                 </button>
@@ -448,16 +442,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </span>
                 <span className="text-2xl font-light text-[#EEDEC8]/65">°C</span>
               </div>
-              {/* Subtle thermal attainment hairline bar */}
+              {/* Subtle thermal attainment hairline bar (GPU scaleX) */}
               <div className="mt-4 max-w-[240px]">
                 <div className="h-[3.5px] w-full overflow-hidden rounded-full bg-[#fff4e6]/[0.11]">
                   <div
-                    className={`h-full rounded-full transition-all duration-300 ${
+                    className={`bar-scale h-full w-full rounded-full ${
                       isStandbyHold
                         ? 'bg-gradient-to-r from-[#4EA885] to-[#98E0C0]'
                         : 'bg-gradient-to-r from-[#E88A38] to-[#F8C47C]'
                     }`}
-                    style={{ width: `${comfortProgressPct}%` }}
+                    style={{ transform: `scaleX(${(comfortProgressPct / 100).toFixed(3)})` }}
                   />
                 </div>
               </div>
@@ -519,7 +513,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <button
                   disabled={busy}
                   onClick={handleClear}
-                  className="mt-2.5 flex min-h-[36px] w-full items-center justify-center gap-1 rounded-xl border border-[#ffce8c]/35 bg-amber-400/16 px-2 py-1 text-xs font-medium text-[#FFD5A0] shadow-[inset_0_1px_0_rgba(255,248,236,0.2)] transition hover:bg-amber-400/24 active:scale-95"
+                  className="glass-press mt-2.5 flex min-h-[36px] w-full items-center justify-center gap-1 rounded-xl border border-[#ffce8c]/35 bg-amber-400/16 px-2 py-1 text-xs font-medium text-[#FFD5A0] shadow-[inset_0_1px_0_rgba(255,248,236,0.2)] transition-colors duration-150 hover:bg-amber-400/24"
                 >
                   <RotateCcw className="h-3 w-3" /> 恢复自动排程
                 </button>
@@ -545,7 +539,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               thermal.sensor_lag_guard_active ||
               thermal.predictive_wake_triggered ||
               thermal.equilibrium_standby_triggered) && (
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
                 {Boolean(thermal.post_dhw_recovery_remaining_sec) && (
                   <span className="rounded-full border border-sky-200/35 bg-sky-400/15 px-2 py-0.5 text-[#BEE4F5]">
                     浴后柔和恢复 · 剩 {Math.max(1, Math.ceil((thermal.post_dhw_recovery_remaining_sec ?? 0) / 60))} 分钟
@@ -624,8 +618,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               return (
                 <div
                   key={room.id}
-                  onPointerMove={handleGlassPointerMove}
-                  className={`glass-surface glass-interactive rounded-[24px] p-4 transition-all duration-200 ${
+                  className={`glass-surface rounded-[24px] p-4 ${
                     room.open_window
                       ? '!border-sky-300/45 shadow-[inset_0_1px_0_rgba(186,230,253,0.35),0_16px_38px_-18px_rgba(14,165,233,0.42)]'
                       : room.spike_rejected
@@ -693,14 +686,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
                   <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#fff4e6]/[0.10]">
                     <div
-                      className={`h-full rounded-full transition-all ${
+                      className={`bar-scale h-full w-full rounded-full ${
                         room.open_window
                           ? 'bg-[#8BC8E2]'
                           : pct === 0
                           ? 'bg-[#ffe8cc]/25'
                           : 'bg-gradient-to-r from-[#E88A38] to-[#F8C47C]'
                       }`}
-                      style={{ width: `${Math.min(100, Math.max(4, pct))}%` }}
+                      style={{ transform: `scaleX(${(Math.min(100, Math.max(4, pct)) / 100).toFixed(3)})` }}
                     />
                   </div>
                   <div

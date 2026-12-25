@@ -92,8 +92,8 @@ export const ReplaySandboxCard: React.FC<ReplaySandboxCardProps> = ({
             <FlaskConical className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-base font-semibold text-white">历史闭环回放沙盒（What-If 策略推演）</h2>
-            <p className="text-xs text-slate-400">
+            <h2 className="text-base font-semibold tracking-[-0.015em] text-[#FFF9F0]">历史闭环回放沙盒（What-If 策略推演）</h2>
+            <p className="text-xs text-[#D8C2AA]/72">
               基于真实历史遥测辨识房屋热力学参数，在虚拟时钟中对比不同锅炉策略与舒适预设的启停、待机与耗气表现。
             </p>
           </div>
@@ -112,17 +112,17 @@ export const ReplaySandboxCard: React.FC<ReplaySandboxCardProps> = ({
       {/* Controls */}
       <div className="mt-4 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl glass-well p-3">
-          <label className="mb-1.5 block text-[11px] text-slate-400">回放历史窗口</label>
+          <label className="mb-1.5 block text-[11px] text-[#D8C2AA]/72">回放历史窗口</label>
           <div className="flex gap-1.5">
             {([24, 48, 72] as const).map((h) => (
               <button
                 key={h}
                 type="button"
                 onClick={() => setHours(h)}
-                className={`flex-1 rounded-lg border px-2 py-1 font-medium transition ${
+                className={`glass-press flex-1 rounded-lg border px-2 py-1 font-medium tabular-nums ${
                   hours === h
                     ? 'border-[#ffce8c]/45 bg-amber-400/18 text-[#FFD5A0]'
-                    : 'border-[#ffe8cc]/[0.10] bg-white/[0.04] text-slate-300'
+                    : 'border-[#ffe8cc]/[0.10] bg-[#fff0dc]/[0.04] text-[#E6D2BA]'
                 }`}
               >
                 {h}h
@@ -132,11 +132,11 @@ export const ReplaySandboxCard: React.FC<ReplaySandboxCardProps> = ({
         </div>
 
         <div className="rounded-xl glass-well p-3">
-          <label className="mb-1.5 block text-[11px] text-slate-400">候选锅炉物理策略</label>
+          <label className="mb-1.5 block text-[11px] text-[#D8C2AA]/72">候选锅炉物理策略</label>
           <select
             value={boilerType}
             onChange={(e) => setBoilerType(e.target.value as BoilerType)}
-            className="w-full rounded-lg glass-input px-2.5 py-1.5 text-xs text-white"
+            className="w-full rounded-lg glass-input px-2.5 py-1.5 text-xs text-[#FFF9F0]"
           >
             <option value="standard_radiator">常规炉 + 暖气片 (≥64°C)</option>
             <option value="condensing_modulating">冷凝炉 + 宽幅调制 (38–58°C)</option>
@@ -144,11 +144,11 @@ export const ReplaySandboxCard: React.FC<ReplaySandboxCardProps> = ({
         </div>
 
         <div className="rounded-xl glass-well p-3">
-          <label className="mb-1.5 block text-[11px] text-slate-400">候选舒适偏好预设</label>
+          <label className="mb-1.5 block text-[11px] text-[#D8C2AA]/72">候选舒适偏好预设</label>
           <select
             value={preset}
             onChange={(e) => setPreset(e.target.value as ComfortPreset)}
-            className="w-full rounded-lg glass-input px-2.5 py-1.5 text-xs text-white"
+            className="w-full rounded-lg glass-input px-2.5 py-1.5 text-xs text-[#FFF9F0]"
           >
             <option value="eco_gentle">柔和省气</option>
             <option value="balanced">均衡舒适</option>
@@ -157,9 +157,9 @@ export const ReplaySandboxCard: React.FC<ReplaySandboxCardProps> = ({
         </div>
 
         <div className="rounded-xl glass-well p-3">
-          <div className="mb-1.5 flex items-center justify-between text-[11px] text-slate-400">
+          <div className="mb-1.5 flex items-center justify-between text-[11px] text-[#D8C2AA]/72">
             <span>曲线截距微调 (Δ°C)</span>
-            <span className="font-mono text-amber-300">
+            <span className="font-mono tabular-nums text-[#FFD5A0]">
               {interceptDelta > 0 ? `+${interceptDelta.toFixed(1)}` : interceptDelta.toFixed(1)}°C
             </span>
           </div>
@@ -191,7 +191,7 @@ export const ReplaySandboxCard: React.FC<ReplaySandboxCardProps> = ({
         <div className="mt-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl glass-well px-3.5 py-2.5 text-xs">
             <span className="text-[#F5E8D8]">{report.summary}</span>
-            <span className="text-[11px] tabular-nums text-slate-400">
+            <span className="text-[11px] tabular-nums text-[#D8C2AA]/72">
               辨识样本 {report.sample_count} 条 · gain {report.identified_heat_gain.toFixed(4)} · lossU{' '}
               {report.identified_loss_u.toFixed(4)}
             </span>
@@ -199,38 +199,38 @@ export const ReplaySandboxCard: React.FC<ReplaySandboxCardProps> = ({
 
           <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-5">
             <div className="rounded-xl glass-well p-3">
-              <div className="text-[10px] text-slate-400">30°C 零耗气待机率</div>
+              <div className="text-[10px] text-[#D8C2AA]/72">30°C 零耗气待机率</div>
               <div className="mt-1 font-mono text-sm font-bold text-[#A8E8CA] tabular-nums">
                 {report.baseline.standby_ratio_pct.toFixed(1)}% → {report.candidate.standby_ratio_pct.toFixed(1)}%
               </div>
             </div>
             <div className="rounded-xl glass-well p-3">
-              <div className="text-[10px] text-slate-400">每小时点火次数</div>
+              <div className="text-[10px] text-[#D8C2AA]/72">每小时点火次数</div>
               <div className="mt-1 font-mono text-sm font-bold text-[#BEE4F5] tabular-nums">
                 {report.baseline.cycles_per_hour.toFixed(2)} → {report.candidate.cycles_per_hour.toFixed(2)}
               </div>
             </div>
             <div className="rounded-xl glass-well p-3">
-              <div className="text-[10px] text-slate-400">&lt;64°C 短循环分钟</div>
+              <div className="text-[10px] text-[#D8C2AA]/72">&lt;64°C 短循环分钟</div>
               <div
                 className={`mt-1 font-mono text-sm font-bold tabular-nums ${
-                  report.candidate.sub_64c_burn_minutes === 0 ? 'text-[#A8E8CA]' : 'text-amber-300'
+                  report.candidate.sub_64c_burn_minutes === 0 ? 'text-[#A8E8CA]' : 'text-[#FFD5A0]'
                 }`}
               >
                 {report.baseline.sub_64c_burn_minutes.toFixed(0)} → {report.candidate.sub_64c_burn_minutes.toFixed(0)}m
               </div>
             </div>
             <div className="rounded-xl glass-well p-3">
-              <div className="text-[10px] text-slate-400">室温达标率</div>
+              <div className="text-[10px] text-[#D8C2AA]/72">室温达标率</div>
               <div className="mt-1 font-mono text-sm font-bold text-[#FFD5A0] tabular-nums">
                 {report.baseline.in_band_pct.toFixed(1)}% → {report.candidate.in_band_pct.toFixed(1)}%
               </div>
             </div>
             <div className="rounded-xl glass-well p-3">
-              <div className="text-[10px] text-slate-400">预计耗气变化</div>
+              <div className="text-[10px] text-[#D8C2AA]/72">预计耗气变化</div>
               <div
                 className={`mt-1 font-mono text-sm font-bold tabular-nums ${
-                  report.gas_delta_pct <= 0 ? 'text-[#A8E8CA]' : 'text-amber-300'
+                  report.gas_delta_pct <= 0 ? 'text-[#A8E8CA]' : 'text-[#FFD5A0]'
                 }`}
               >
                 {report.gas_delta_pct > 0 ? '+' : ''}
@@ -240,21 +240,13 @@ export const ReplaySandboxCard: React.FC<ReplaySandboxCardProps> = ({
           </div>
 
           {chartData.length > 0 && (
-            <div className="h-56 w-full sm:h-64">
+            <div className="smartheat-chart h-56 w-full sm:h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chartData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,236,210,0.08)" />
                   <XAxis dataKey="time" stroke="rgba(232,212,190,0.56)" fontSize={11} minTickGap={28} />
                   <YAxis width={40} domain={['auto', 'auto']} stroke="rgba(238,220,200,0.68)" fontSize={11} unit="°C" />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'rgba(22, 15, 11, 0.86)',
-                      borderColor: 'rgba(255, 236, 210, 0.18)',
-                      borderRadius: '14px',
-                      fontSize: '12px',
-                      color: '#FBF4EC',
-                    }}
-                  />
+                  <Tooltip />
                   <Legend wrapperStyle={{ fontSize: '11px' }} />
                   <Line
                     type="stepAfter"
@@ -269,7 +261,7 @@ export const ReplaySandboxCard: React.FC<ReplaySandboxCardProps> = ({
                     type="monotone"
                     dataKey="baseline_indoor_temp"
                     name="基线策略室温"
-                    stroke="#94a3b8"
+                    stroke="#B8A38E"
                     strokeWidth={1.8}
                     dot={false}
                   />
@@ -292,7 +284,7 @@ export const ReplaySandboxCard: React.FC<ReplaySandboxCardProps> = ({
                 type="button"
                 disabled={applying}
                 onClick={handleApply}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/40 bg-amber-400/16 px-4 py-2 text-xs font-semibold text-[#FFD5A0] transition hover:bg-amber-400/26 disabled:opacity-50"
+                className="glass-press inline-flex items-center gap-1.5 rounded-xl border border-amber-300/40 bg-amber-400/16 px-4 py-2 text-xs font-semibold text-[#FFD5A0] transition-colors duration-150 hover:bg-amber-400/26 disabled:opacity-50"
               >
                 <CheckCircle2 className="h-4 w-4" />
                 {applying ? '正在应用...' : '应用此画像配置'}

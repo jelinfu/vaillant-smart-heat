@@ -11,7 +11,7 @@ interface LearningReviewPanelProps {
   onRunLearning: () => Promise<void>;
   onApplyLearning: (id: number) => Promise<void>;
   onDismissLearning: (id: number) => Promise<void>;
-  onRollback: (id: number) => Promise<void>;
+  onRollback: (id: number) => void | Promise<void>;
 }
 
 const LEARN_PARAM_LABELS: {
@@ -45,11 +45,11 @@ const LEARN_PARAM_LABELS: {
 ];
 
 const LEARN_STATUS_META: Record<string, { label: string; cls: string }> = {
-  pending: { label: '待你确认', cls: 'bg-amber-400/18 text-amber-300 border border-amber-300/35' },
-  applied: { label: '已生效', cls: 'bg-emerald-400/15 text-emerald-300 border border-emerald-300/30' },
-  no_change: { label: '无需调整', cls: 'bg-white/[0.09] text-slate-300 border border-white/[0.13]' },
-  dismissed: { label: '已忽略', cls: 'bg-white/[0.08] text-slate-500 border border-white/[0.12]' },
-  rolled_back: { label: '已回滚', cls: 'bg-sky-400/15 text-sky-300 border border-sky-300/30' },
+  pending: { label: '待你确认', cls: 'bg-amber-400/18 text-[#FFD5A0] border border-amber-300/35' },
+  applied: { label: '已生效', cls: 'bg-emerald-400/15 text-[#A8E8CA] border border-emerald-300/30' },
+  no_change: { label: '无需调整', cls: 'bg-[#fff0dc]/[0.07] text-[#E6D2BA] border border-[#ffe8cc]/[0.13]' },
+  dismissed: { label: '已忽略', cls: 'bg-[#fff0dc]/[0.05] text-[#D8C2AA]/65 border border-[#ffe8cc]/[0.10]' },
+  rolled_back: { label: '已回滚', cls: 'bg-sky-400/15 text-[#BEE4F5] border border-sky-300/30' },
 };
 
 const RECENT_LIMIT = 5;
@@ -75,8 +75,8 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
             <BrainCircuit className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-base font-semibold text-white">历史热力学辨识 & 自学习迭代调优</h2>
-            <p className="text-xs text-slate-400">
+            <h2 className="text-base font-semibold tracking-[-0.015em] text-[#FFF9F0]">历史热力学辨识 & 自学习迭代调优</h2>
+            <p className="text-xs text-[#D8C2AA]/72">
               {autoApplyLearning
                 ? '当前为自动应用模式：自学习 3.0 仅依据结构化遥测枚举校准曲线斜率、截距与预热速度，绝不修改死区或 PID 增益。'
                 : '当前为人工确认模式：自学习 3.0 仅依据结构化遥测枚举分析并生成曲线建议，需你确认采纳后生效。'}
@@ -144,16 +144,16 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-white/[0.09] px-1.5 py-0.5 font-mono text-[11px] text-slate-300">
+                  <span className="rounded bg-[#fff0dc]/[0.08] px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-[#E6D2BA]">
                     #{snap.id}
                   </span>
                   <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
                     {badge.label}
                   </span>
-                  <span className="text-slate-400">{new Date(snap.ts).toLocaleString()}</span>
-                  <span className="text-emerald-400">舒适 {snap.comfort_score} · 节能 {snap.efficiency_score}</span>
+                  <span className="tabular-nums text-[#D8C2AA]/72">{new Date(snap.ts).toLocaleString()}</span>
+                  <span className="tabular-nums text-[#A8E8CA]">舒适 {snap.comfort_score} · 节能 {snap.efficiency_score}</span>
                 </div>
-                <p className="text-slate-200">{snap.summary}</p>
+                <p className="text-[#F5E8D8]">{snap.summary}</p>
                 {changedItems.length > 0 ? (
                   <div className="space-y-1 pt-0.5 text-[11px]">
                     {changedItems.map((item) => {
@@ -161,20 +161,20 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
                       const newV = snap.new_params[item.key];
                       const hint = newV > oldV ? item.upHint : item.downHint;
                       return (
-                        <div key={item.key} className="flex flex-wrap items-center gap-x-2 text-amber-300">
+                        <div key={item.key} className="flex flex-wrap items-center gap-x-2 text-[#FFD5A0]">
                           <span className="font-medium">{item.label}：</span>
-                          <span className="font-mono">
+                          <span className="font-mono tabular-nums">
                             {oldV}
                             {item.unit} → {newV}
                             {item.unit}
                           </span>
-                          <span className="text-slate-400">（{hint}）</span>
+                          <span className="text-[#D8C2AA]/72">（{hint}）</span>
                         </div>
                       );
                     })}
                   </div>
                 ) : (
-                  <div className="text-[11px] text-slate-400">所有参数保持原样，无需调整</div>
+                  <div className="text-[11px] text-[#D8C2AA]/72">所有参数保持原样，无需调整</div>
                 )}
               </div>
               {effectiveStatus === 'pending' && (
@@ -187,7 +187,7 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
                   </button>
                   <button
                     onClick={() => onDismissLearning(snap.id)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-xs text-slate-300 transition hover:border-white/[0.28] hover:text-white"
+                    className="glass-button inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs text-[#E6D2BA] hover:text-[#FFF9F0]"
                   >
                     <X className="h-3.5 w-3.5" /> 忽略
                   </button>
@@ -196,7 +196,7 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
               {effectiveStatus === 'applied' && (
                 <button
                   onClick={() => onRollback(snap.id)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-white/[0.13] bg-white/[0.09] px-3 py-1.5 text-xs text-slate-200 transition hover:border-amber-300/35 hover:text-amber-300"
+                  className="glass-button inline-flex shrink-0 items-center gap-1 rounded-xl px-3 py-1.5 text-xs text-[#F5E8D8] hover:border-amber-300/35 hover:text-[#FFD5A0]"
                 >
                   <RotateCcw className="h-3.5 w-3.5" /> 回滚此版本
                 </button>
@@ -208,7 +208,7 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
           <button
             type="button"
             onClick={onToggleShowAll}
-            className="w-full rounded-xl glass-well py-2 text-center text-xs text-slate-400 transition hover:border-white/[0.13] hover:text-slate-200"
+            className="glass-well glass-press w-full rounded-xl py-2 text-center text-xs tabular-nums text-[#D8C2AA]/72 hover:border-[#ffe8cc]/[0.20] hover:text-[#F5E8D8]"
           >
             {showAllLearning
               ? `收起（仅显示最近 ${RECENT_LIMIT} 条）`

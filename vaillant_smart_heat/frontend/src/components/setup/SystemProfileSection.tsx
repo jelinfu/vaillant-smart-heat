@@ -14,7 +14,7 @@ interface SystemProfileSectionProps {
   busy: boolean;
   onChange: (next: HeatingSystemProfile) => void;
   onSave: () => Promise<void>;
-  onResetOverrides: () => Promise<void>;
+  onResetOverrides: () => void | Promise<void>;
   onToast: (text: string, ok?: boolean) => void;
 }
 
@@ -120,8 +120,8 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
             <Sliders className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-base font-semibold text-white">3. 锅炉物理画像与舒适预设</h2>
-            <p className="text-xs text-slate-400">
+            <h2 className="text-base font-semibold tracking-[-0.015em] text-[#FFF9F0]">3. 锅炉物理画像与舒适预设</h2>
+            <p className="text-xs text-[#D8C2AA]/72">
               只需选择锅炉类型与舒适偏好；底层参数由策略自动推导。专家覆盖项直接生效，无隐藏上限。
             </p>
           </div>
@@ -145,7 +145,7 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
               key={opt.value}
               type="button"
               onClick={() => onChange({ ...profile, boiler_type: opt.value })}
-              className={`rounded-2xl border p-4 text-left transition ${
+              className={`glass-press rounded-2xl border p-4 text-left transition-colors duration-150 ${
                 selected
                   ? 'border-[#ffce8c]/50 bg-amber-400/14 shadow-[inset_0_1px_0_rgba(255,248,236,0.22)]'
                   : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/40 hover:border-[#ffe8cc]/[0.24]'
@@ -154,11 +154,11 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   {opt.value === 'standard_radiator' ? (
-                    <Flame className={`h-4 w-4 ${selected ? 'text-[#FFD5A0]' : 'text-slate-400'}`} />
+                    <Flame className={`h-4 w-4 ${selected ? 'text-[#FFD5A0]' : 'text-[#D8C2AA]/72'}`} />
                   ) : (
-                    <Wind className={`h-4 w-4 ${selected ? 'text-[#BEE4F5]' : 'text-slate-400'}`} />
+                    <Wind className={`h-4 w-4 ${selected ? 'text-[#BEE4F5]' : 'text-[#D8C2AA]/72'}`} />
                   )}
-                  <span className="text-sm font-semibold text-white">{opt.title}</span>
+                  <span className="text-sm font-semibold text-[#FFF9F0]">{opt.title}</span>
                 </div>
                 {selected && (
                   <span className="rounded-full border border-[#ffce8c]/40 bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold text-[#FFD5A0]">
@@ -166,7 +166,7 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
                   </span>
                 )}
               </div>
-              <p className="mt-1.5 text-xs text-slate-300/85">{opt.subtitle}</p>
+              <p className="mt-1.5 text-xs text-[#E6D2BA]/85">{opt.subtitle}</p>
               <div className="mt-2 text-[11px] font-medium text-[#FFD5A0]/90">{opt.highlight}</div>
             </button>
           );
@@ -175,7 +175,7 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
 
       {/* Comfort preset pills */}
       <div className="mt-4">
-        <div className="mb-2 text-xs font-medium text-slate-300">舒适偏好预设</div>
+        <div className="mb-2 text-xs font-medium text-[#E6D2BA]">舒适偏好预设</div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           {PRESET_OPTIONS.map((p) => {
             const selected = profile.comfort_preset === p.value;
@@ -184,14 +184,14 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
                 key={p.value}
                 type="button"
                 onClick={() => onChange({ ...profile, comfort_preset: p.value })}
-                className={`rounded-xl border px-3.5 py-2.5 text-left transition ${
+                className={`glass-press rounded-xl border px-3.5 py-2.5 text-left transition-colors duration-150 ${
                   selected
                     ? 'border-[#ffce8c]/45 bg-amber-400/16 text-[#FFF9F0]'
-                    : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/40 text-slate-300 hover:text-white'
+                    : 'border-[#ffe8cc]/[0.10] bg-[#140d09]/40 text-[#E6D2BA] hover:text-[#FFF9F0]'
                 }`}
               >
                 <div className="text-xs font-semibold">{p.label}</div>
-                <div className="mt-0.5 text-[11px] text-slate-400">{p.desc}</div>
+                <div className="mt-0.5 text-[11px] text-[#D8C2AA]/72">{p.desc}</div>
               </button>
             );
           })}
@@ -230,7 +230,7 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
       {/* Learned curve & retention */}
       <div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
         <div className="rounded-xl glass-well p-3">
-          <div className="text-[11px] text-slate-400">补偿曲线斜率 (自学习)</div>
+          <div className="text-[11px] text-[#D8C2AA]/72">补偿曲线斜率 (自学习)</div>
           <input
             type="number"
             step="0.01"
@@ -238,11 +238,11 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
             max="4.0"
             value={profile.curve_slope}
             onChange={(e) => onChange({ ...profile, curve_slope: Number(e.target.value) })}
-            className="mt-1.5 w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
+            className="mt-1.5 w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums text-[#FFF9F0]"
           />
         </div>
         <div className="rounded-xl glass-well p-3">
-          <div className="text-[11px] text-slate-400">基础水温截距 °C (自学习)</div>
+          <div className="text-[11px] text-[#D8C2AA]/72">基础水温截距 °C (自学习)</div>
           <input
             type="number"
             step="0.5"
@@ -250,11 +250,11 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
             max="65"
             value={profile.curve_intercept}
             onChange={(e) => onChange({ ...profile, curve_intercept: Number(e.target.value) })}
-            className="mt-1.5 w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
+            className="mt-1.5 w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums text-[#FFF9F0]"
           />
         </div>
         <div className="rounded-xl glass-well p-3">
-          <div className="text-[11px] text-slate-400">晨间预热速度 °C/h</div>
+          <div className="text-[11px] text-[#D8C2AA]/72">晨间预热速度 °C/h</div>
           <input
             type="number"
             step="0.05"
@@ -264,11 +264,11 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
             onChange={(e) =>
               onChange({ ...profile, estimated_warmup_rate_c_per_h: Number(e.target.value) })
             }
-            className="mt-1.5 w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
+            className="mt-1.5 w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums text-[#FFF9F0]"
           />
         </div>
         <div className="rounded-xl glass-well p-3">
-          <div className="text-[11px] text-slate-400">历史数据保留天数</div>
+          <div className="text-[11px] text-[#D8C2AA]/72">历史数据保留天数</div>
           <input
             type="number"
             step="1"
@@ -276,14 +276,14 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
             max="365"
             value={profile.retention_days}
             onChange={(e) => onChange({ ...profile, retention_days: Number(e.target.value) })}
-            className="mt-1.5 w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
+            className="mt-1.5 w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums text-[#FFF9F0]"
           />
         </div>
       </div>
 
       {/* Auto-apply learning toggle */}
       <div className="mt-3 rounded-2xl glass-well p-3.5 text-xs">
-        <label className="flex cursor-pointer items-center gap-2.5 text-slate-200">
+        <label className="flex cursor-pointer items-center gap-2.5 text-[#F5E8D8]">
           <input
             type="checkbox"
             checked={Boolean(profile.auto_apply_learning)}
@@ -299,7 +299,7 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
       {/* Gas meter calibration calculator */}
       <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-12">
         <div className="rounded-xl glass-well p-3 text-xs md:col-span-3">
-          <div className="text-[11px] text-slate-400">采暖燃气校准系数</div>
+          <div className="text-[11px] text-[#D8C2AA]/72">采暖燃气校准系数</div>
           <input
             type="number"
             step="0.005"
@@ -309,11 +309,11 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
             onChange={(e) =>
               onChange({ ...profile, gas_calibration_factor: Number(e.target.value) })
             }
-            className="mt-1.5 w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
+            className="mt-1.5 w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums text-[#FFF9F0]"
           />
         </div>
         <div className="rounded-xl glass-well p-3 text-xs md:col-span-3">
-          <div className="text-[11px] text-slate-400">生活热水校准系数</div>
+          <div className="text-[11px] text-[#D8C2AA]/72">生活热水校准系数</div>
           <input
             type="number"
             step="0.05"
@@ -323,15 +323,15 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
             onChange={(e) =>
               onChange({ ...profile, dhw_gas_calibration_factor: Number(e.target.value) })
             }
-            className="mt-1.5 w-full rounded-lg glass-input px-2.5 py-1.5 font-mono text-white"
+            className="mt-1.5 w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums text-[#FFF9F0]"
           />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl glass-well p-3 text-xs md:col-span-6">
           <div className="space-y-0.5">
-            <div className="font-medium text-slate-200">燃气表一键反算</div>
-            <div className="text-[11px] text-slate-400">
+            <div className="font-medium text-[#F5E8D8]">燃气表一键反算</div>
+            <div className="text-[11px] text-[#D8C2AA]/72">
               昨日原值：
-              <span className="font-mono text-amber-300">
+              <span className="font-mono tabular-nums text-[#FFD5A0]">
                 {snapshot?.boiler.gas_raw_yesterday_kwh != null
                   ? `${snapshot.boiler.gas_raw_yesterday_kwh.toFixed(1)} kWh`
                   : '--'}
@@ -346,7 +346,7 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
               value={meterYesterdayM3}
               onChange={(e) => setMeterYesterdayM3(e.target.value)}
               placeholder="实测 m³ (如 12.5)"
-              className="w-36 rounded-xl glass-input px-2.5 py-1.5 text-xs text-white"
+              className="w-36 rounded-xl glass-input px-2.5 py-1.5 text-xs tabular-nums text-[#FFF9F0]"
             />
             <button
               type="button"
@@ -368,7 +368,7 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
                 onChange({ ...profile, gas_calibration_factor: factor });
                 onToast(`已反算校准系数为 ${factor}（按 1 m³ ≈ 10 kWh 折算），请点击「保存画像配置」生效。`, true);
               }}
-              className="rounded-xl border border-amber-300/35 bg-amber-400/15 px-3 py-1.5 font-medium text-amber-300 transition hover:bg-amber-500/25"
+              className="glass-press rounded-xl border border-amber-300/35 bg-amber-400/15 px-3 py-1.5 font-medium text-[#FFD5A0] transition-colors duration-150 hover:bg-amber-500/25"
             >
               反算并填入
             </button>
@@ -381,32 +381,32 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
         <button
           type="button"
           onClick={() => setDrawerOpen((v) => !v)}
-          className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-[#F5E8D8] transition hover:bg-white/[0.04]"
+          className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-medium text-[#F5E8D8] transition-colors duration-150 hover:bg-[#fff0dc]/[0.04]"
         >
           <div className="flex flex-wrap items-center gap-2">
             <span>专家参数覆盖抽屉（留空则自动跟随预设）</span>
             {activeOverrideCount > 0 && (
-              <span className="rounded-full border border-amber-300/40 bg-amber-400/18 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+              <span className="rounded-full border border-amber-300/40 bg-amber-400/18 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#FFE1B3]">
                 当前有 {activeOverrideCount} 项手动覆盖
               </span>
             )}
           </div>
           {drawerOpen ? (
-            <ChevronUp className="h-4 w-4 text-slate-400" />
+            <ChevronUp className="h-4 w-4 text-[#D8C2AA]/72" />
           ) : (
-            <ChevronDown className="h-4 w-4 text-slate-400" />
+            <ChevronDown className="h-4 w-4 text-[#D8C2AA]/72" />
           )}
         </button>
 
         {drawerOpen && (
           <div className="border-t border-[#ffe8cc]/[0.09] p-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#D8C2AA]/72">
               <span>所有填写的覆盖值均无隐藏上限，会严格按你输入的数值下发。留空即可恢复跟随上方预设。</span>
               <button
                 type="button"
                 disabled={busy || activeOverrideCount === 0}
                 onClick={onResetOverrides}
-                className="inline-flex items-center gap-1 rounded-xl border border-amber-300/35 bg-amber-400/12 px-3 py-1.5 font-medium text-amber-200 transition hover:bg-amber-400/22 disabled:opacity-40"
+                className="glass-press inline-flex items-center gap-1 rounded-xl border border-amber-300/35 bg-amber-400/12 px-3 py-1.5 font-medium text-[#FFE1B3] transition-colors duration-150 hover:bg-amber-400/22 disabled:opacity-40"
               >
                 <RotateCcw className="h-3 w-3" /> 恢复推荐预设（清空手动覆盖）
               </button>
@@ -425,16 +425,16 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
                     className={`rounded-xl border p-2.5 ${
                       isOverridden
                         ? 'border-amber-300/45 bg-amber-400/[0.08]'
-                        : 'border-[#ffe8cc]/[0.08] bg-white/[0.03]'
+                        : 'border-[#ffe8cc]/[0.08] bg-[#fff0dc]/[0.03]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1 text-[10px]">
-                      <span className="truncate text-slate-300">
+                      <span className="truncate text-[#E6D2BA]">
                         {field.label}
                         {field.unit ? ` (${field.unit})` : ''}
                       </span>
                       {isOverridden && (
-                        <span className="shrink-0 rounded bg-amber-400/25 px-1 py-0.5 text-[9px] font-semibold text-amber-200">
+                        <span className="shrink-0 rounded bg-amber-400/25 px-1 py-0.5 text-[9px] font-semibold text-[#FFE1B3]">
                           覆盖
                         </span>
                       )}
@@ -447,7 +447,7 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
                       placeholder={presetPlaceholder}
                       value={isOverridden ? String(rawOverride) : ''}
                       onChange={(e) => updateOverride(field.key, e.target.value)}
-                      className="mt-1.5 w-full rounded-lg glass-input px-2 py-1 font-mono text-xs text-white placeholder:text-slate-500"
+                      className="mt-1.5 w-full rounded-lg glass-input px-2 py-1 font-mono text-xs tabular-nums text-[#FFF9F0] placeholder:text-[#D8C2AA]/45"
                     />
                   </div>
                 );
