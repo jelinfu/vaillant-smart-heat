@@ -244,3 +244,290 @@ def test_thermal_fsm_export_and_restore_roundtrip():
     fsm2 = ThermalFSM(boiler_type="standard_radiator")
     fsm2.restore_state(payload, t0 + timedelta(minutes=5))
     assert fsm2.state == "standby_coast"
+
+
+def test_floor_equilibrium_standby_triggers_after_60m_and_holds_above_wake_line():
+    profile = HeatingSystemProfile(boiler_type="standard_radiator", comfort_preset="balanced")
+    resolved = resolve_control_profile(profile)
+    fsm = ThermalFSM(boiler_type=resolved.boiler_type)
+    t0 = datetime(2026, 12, 24, 4, 0, tzinfo=timezone.utc)  # 12:00 BJT mild afternoon
+
+    # Burn at 64°C floor for 59 min with living room at target (20.3°C) and weighted at 20.25°C
+    r_mid = None
+    for minute in range(0, 60):
+        ts = t0 + timedelta(minutes=minute)
+        # At 30m insert a brief 0.1°C BLE quantization dip (20.16°C) and active burning burst
+        w_temp = 20.16 if minute == 30 else 20.25
+        p_temp = 20.2 if minute == 30 else 20.3
+        burning = 28 <= minute <= 35
+        r_mid = fsm.evaluate(
+            now=ts,
+            weighted_temp=w_temp,
+            target_temp=20.3,
+            indoor_slope_c_per_h=0.0,
+            outdoor_temp=10.5,
+            forecast_temp_2h=10.5,
+            resolved=resolved,
+            entities=ENTITIES,
+            boiler=BoilerStatus(burning=burning, flow_temp=60.0 if burning else 48.0, flow_setpoint=64.0),
+            climate_attrs=CLIMATE_ATTRS,
+            schedule_phase="steady",
+            primary_room_temp=p_temp,
+            dt_seconds=60.0,
+        )
+        assert r_mid.status.state == "active_burn"
+        assert r_mid.status.equilibrium_standby_triggered is False
+
+    # At 60m with boiler idle at 64°C floor ->主动切入低负荷热平衡待机
+    r_eq = fsm.evaluate(
+        now=t0 + timedelta(minutes=60),
+        weighted_temp=20.25,
+        target_temp=20.3,
+        indoor_slope_c_per_h=0.0,
+        outdoor_temp=10.5,
+        forecast_temp_2h=10.5,
+        resolved=resolved,
+        entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=48.0, flow_setpoint=64.0),
+        climate_attrs=CLIMATE_ATTRS,
+        schedule_phase="steady",
+        primary_room_temp=20.3,
+        dt_seconds=60.0,
+    )
+    assert r_eq.status.state == "standby_coast"
+    assert r_eq.status.equilibrium_standby_triggered is True
+    assert r_eq.command["value"] == 30.0
+    assert "低负荷热平衡" in r_eq.status.reason
+    assert "已达上死区" not in r_eq.status.reason
+
+    # Next tick stays in standby without oscillating, and reason still reflects equilibrium cruise
+    r_hold = fsm.evaluate(
+        now=t0 + timedelta(minutes=61),
+        weighted_temp=20.25,
+        target_temp=20.3,
+        indoor_slope_c_per_h=-0.05,
+        outdoor_temp=10.5,
+        forecast_temp_2h=10.5,
+        resolved=resolved,
+        entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=45.0, flow_setpoint=30.0),
+        climate_attrs=CLIMATE_ATTRS,
+        schedule_phase="steady",
+        primary_room_temp=20.3,
+        dt_seconds=60.0,
+    )
+    assert r_hold.status.state == "standby_coast"
+    assert r_hold.status.equilibrium_standby_triggered is True
+    assert "已达上死区" not in r_hold.status.reason
+
+    # Export / restore roundtrip preserves equilibrium standby state
+    exported = fsm.export_state()
+    assert exported["standby_reason_kind"] == "equilibrium"
+    fsm_restored = ThermalFSM(boiler_type=resolved.boiler_type)
+    fsm_restored.restore_state(exported, t0 + timedelta(minutes=62))
+    r_restored = fsm_restored.evaluate(
+        now=t0 + timedelta(minutes=62),
+        weighted_temp=20.24,
+        target_temp=20.3,
+        indoor_slope_c_per_h=-0.05,
+        outdoor_temp=10.5,
+        forecast_temp_2h=10.5,
+        resolved=resolved,
+        entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=43.0, flow_setpoint=30.0),
+        climate_attrs=CLIMATE_ATTRS,
+        schedule_phase="steady",
+        primary_room_temp=20.3,
+        dt_seconds=60.0,
+    )
+    assert r_restored.status.state == "standby_coast"
+    assert r_restored.status.equilibrium_standby_triggered is True
+
+    # Cooling below wake line (20.3 - 0.10 = 20.20°C) wakes back to active_burn
+    r_wake = fsm_restored.evaluate(
+        now=t0 + timedelta(minutes=75),
+        weighted_temp=20.19,
+        target_temp=20.3,
+        indoor_slope_c_per_h=-0.1,
+        outdoor_temp=10.5,
+        forecast_temp_2h=10.5,
+        resolved=resolved,
+        entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=36.0, flow_setpoint=30.0),
+        climate_attrs=CLIMATE_ATTRS,
+        schedule_phase="steady",
+        primary_room_temp=20.2,
+        dt_seconds=60.0,
+    )
+    assert r_wake.status.state == "active_burn"
+    assert r_wake.status.equilibrium_standby_triggered is False
+
+
+def test_floor_equilibrium_standby_blocked_for_cold_day_or_condensing_boiler():
+    t0 = datetime(2026, 12, 25, 0, 0, tzinfo=timezone.utc)
+
+    # Cold snap (outdoor 0°C -> desired flow > 65°C) must NOT trigger floor equilibrium standby
+    std_resolved = resolve_control_profile(
+        HeatingSystemProfile(boiler_type="standard_radiator", comfort_preset="balanced")
+    )
+    fsm_cold = ThermalFSM(boiler_type="standard_radiator")
+    for minute in range(0, 95, 5):
+        r = fsm_cold.evaluate(
+            now=t0 + timedelta(minutes=minute),
+            weighted_temp=20.25,
+            target_temp=20.3,
+            indoor_slope_c_per_h=0.0,
+            outdoor_temp=0.0,
+            forecast_temp_2h=0.0,
+            resolved=std_resolved,
+            entities=ENTITIES,
+            boiler=BoilerStatus(burning=False, flow_temp=52.0, flow_setpoint=68.0),
+            climate_attrs=CLIMATE_ATTRS,
+            schedule_phase="steady",
+            primary_room_temp=20.3,
+            dt_seconds=60.0,
+        )
+        assert r.status.state == "active_burn"
+        assert r.status.equilibrium_standby_triggered is False
+
+    # Condensing boiler must NOT trigger floor equilibrium standby
+    cond_resolved = resolve_control_profile(
+        HeatingSystemProfile(boiler_type="condensing_modulating", comfort_preset="balanced")
+    )
+    fsm_cond = ThermalFSM(boiler_type="condensing_modulating")
+    for minute in range(0, 95, 5):
+        r = fsm_cond.evaluate(
+            now=t0 + timedelta(minutes=minute),
+            weighted_temp=20.25,
+            target_temp=20.3,
+            indoor_slope_c_per_h=0.0,
+            outdoor_temp=10.5,
+            forecast_temp_2h=10.5,
+            resolved=cond_resolved,
+            entities=ENTITIES,
+            boiler=BoilerStatus(burning=False, flow_temp=38.0, flow_setpoint=38.0),
+            climate_attrs=CLIMATE_ATTRS,
+            schedule_phase="steady",
+            primary_room_temp=20.3,
+            dt_seconds=60.0,
+        )
+        assert r.status.state == "active_burn"
+        assert r.status.equilibrium_standby_triggered is False
+
+
+def test_ramp_down_never_triggers_preheat_boost_or_wakes_above_sleep_floor():
+    resolved = resolve_control_profile(
+        HeatingSystemProfile(boiler_type="standard_radiator", comfort_preset="balanced")
+    )
+    t0 = datetime(2026, 12, 24, 14, 41, tzinfo=timezone.utc)  # 22:41 BJT bedtime ramp_down
+
+    # Even with large gap to ramp target (20.11 - 19.55 = 0.56°C), must use active_burn and target sleep floor 19.8°C
+    fsm_a = ThermalFSM(boiler_type="standard_radiator")
+    r_a = fsm_a.evaluate(
+        now=t0,
+        weighted_temp=19.55,
+        target_temp=20.11,
+        indoor_slope_c_per_h=-0.1,
+        outdoor_temp=4.5,
+        forecast_temp_2h=4.0,
+        resolved=resolved,
+        entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=42.0, flow_setpoint=64.0),
+        climate_attrs=CLIMATE_ATTRS,
+        schedule_phase="ramp_down",
+        coast_floor_temp=19.8,
+    )
+    assert r_a.status.state == "active_burn"
+    assert r_a.status.state != "preheat_boost"
+
+    # Compare against steady burn anchored directly at 19.8°C floor: feedforward/P match and coasting suppresses D-boost
+    fsm_ref = ThermalFSM(boiler_type="standard_radiator")
+    r_ref = fsm_ref.evaluate(
+        now=t0,
+        weighted_temp=19.55,
+        target_temp=19.8,
+        indoor_slope_c_per_h=-0.1,
+        outdoor_temp=4.5,
+        forecast_temp_2h=4.0,
+        resolved=resolved,
+        entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=42.0, flow_setpoint=64.0),
+        climate_attrs=CLIMATE_ATTRS,
+        schedule_phase="steady",
+    )
+    assert r_a.breakdown.feedforward_flow_temp == r_ref.breakdown.feedforward_flow_temp
+    assert r_a.breakdown.p_term == r_ref.breakdown.p_term
+    assert r_a.breakdown.d_term == 0.0
+    assert r_a.breakdown.desired_flow_temp <= r_ref.breakdown.desired_flow_temp
+
+    # While already in standby above sleep floor (19.85°C > 19.8 - 0.1), must stay standby even if ramp target is 20.45°C
+    fsm_b = ThermalFSM(boiler_type="standard_radiator")
+    fsm_b.evaluate(
+        now=t0 - timedelta(minutes=5),
+        weighted_temp=20.4,
+        target_temp=20.3,
+        indoor_slope_c_per_h=0.0,
+        outdoor_temp=5.0,
+        forecast_temp_2h=5.0,
+        resolved=resolved,
+        entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=45.0, flow_setpoint=30.0),
+        climate_attrs=CLIMATE_ATTRS,
+        schedule_phase="steady",
+    )
+    assert fsm_b.in_standby is True
+    r_stay = fsm_b.evaluate(
+        now=t0,
+        weighted_temp=19.85,
+        target_temp=20.45,
+        indoor_slope_c_per_h=-0.1,
+        outdoor_temp=5.0,
+        forecast_temp_2h=5.0,
+        resolved=resolved,
+        entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=38.0, flow_setpoint=30.0),
+        climate_attrs=CLIMATE_ATTRS,
+        schedule_phase="ramp_down",
+        coast_floor_temp=19.8,
+    )
+    assert r_stay.status.state == "standby_coast"
+
+
+def test_steady_large_deficit_uses_deficit_fast_pull_reason():
+    resolved = resolve_control_profile(
+        HeatingSystemProfile(boiler_type="standard_radiator", comfort_preset="balanced")
+    )
+    t0 = datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc)
+    fsm = ThermalFSM(boiler_type="standard_radiator")
+
+    r_deficit = fsm.evaluate(
+        now=t0,
+        weighted_temp=19.8,
+        target_temp=20.3,
+        indoor_slope_c_per_h=-0.1,
+        outdoor_temp=5.0,
+        forecast_temp_2h=5.0,
+        resolved=resolved,
+        entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=38.0, flow_setpoint=64.0),
+        climate_attrs=CLIMATE_ATTRS,
+        schedule_phase="steady",
+    )
+    assert r_deficit.status.state == "preheat_boost"
+    assert "大欠温快拉" in r_deficit.status.reason
+
+    r_preheat = fsm.evaluate(
+        now=t0 + timedelta(minutes=1),
+        weighted_temp=19.8,
+        target_temp=20.3,
+        indoor_slope_c_per_h=0.1,
+        outdoor_temp=5.0,
+        forecast_temp_2h=5.0,
+        resolved=resolved,
+        entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=42.0, flow_setpoint=64.0),
+        climate_attrs=CLIMATE_ATTRS,
+        schedule_phase="preheat",
+    )
+    assert r_preheat.status.state == "preheat_boost"
+    assert "智能预热快拉" in r_preheat.status.reason

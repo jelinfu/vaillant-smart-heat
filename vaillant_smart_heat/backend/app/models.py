@@ -485,6 +485,7 @@ class ThermalStatus(BaseModel):
     sensor_lag_guard_active: bool = False
     sensor_lag_minutes: int = 0
     predictive_wake_triggered: bool = False
+    equilibrium_standby_triggered: bool = False
     trv_choking_alert: bool = False
     trv_alert_message: Optional[str] = None
     reason: str = ""

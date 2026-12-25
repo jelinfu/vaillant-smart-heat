@@ -472,6 +472,19 @@ class HeatingEngine:
 
             # Single authoritative ThermalFSM step
             sensor_lag_min = self.fusion.get_weighted_sensor_lag_minutes(now_utc, rooms)
+            primary_candidates = [
+                r for r in rooms
+                if r.effective_weight > 0.0
+                and r.temperature is not None
+                and not r.stale
+                and not r.open_window
+                and not r.spike_rejected
+            ]
+            primary_room_temp = (
+                max(primary_candidates, key=lambda r: r.effective_weight).temperature
+                if primary_candidates
+                else None
+            )
             res = self.fsm.evaluate(
                 now=now_utc, weighted_temp=weighted_temp, target_temp=occ_dec.effective_target,
                 indoor_slope_c_per_h=slope_c_per_h, outdoor_temp=outdoor_temp,
@@ -483,6 +496,7 @@ class HeatingEngine:
                 failsafe_max_flow_temp=self.config.reliability.failsafe_max_flow_temp,
                 weighted_from_simulation=all_sim, approaching_preheat=sched_eval.approaching_preheat,
                 arrival_boost_delta_c=occ_cfg.arrival_boost_delta_c,
+                primary_room_temp=primary_room_temp,
             )
 
             current_gw_target = boiler.flow_setpoint if res.breakdown.active_driver_mode == "flow_temp" else boiler.climate_target_temp

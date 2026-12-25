@@ -400,6 +400,7 @@ export interface ThermalStatus {
   sensor_lag_guard_active?: boolean;
   sensor_lag_minutes?: number;
   predictive_wake_triggered?: boolean;
+  equilibrium_standby_triggered?: boolean;
   trv_choking_alert: boolean;
   trv_alert_message?: string | null;
   reason: string;

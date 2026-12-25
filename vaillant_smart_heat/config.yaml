@@ -1,6 +1,6 @@
 name: "威能智能供暖 SmartHeat"
 description: "Home Assistant 威能壁挂炉全屋多传感器智能供暖控制系统（V5 双物理策略 · 多房间单向风扇协同 · 闭环回放与自学习 3.0）"
-version: "5.0.0"
+version: "5.0.1"
 slug: "vaillant_smart_heat"
 url: "https://github.com/jelinfu/vaillant-smart-heat"
 image: "ghcr.io/jelinfu/vaillant-smart-heat-{arch}"

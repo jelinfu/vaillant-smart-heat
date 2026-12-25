@@ -70,9 +70,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
 }) => {
   const { boiler, strategy, thermal, rooms } = snapshot;
   const occupancy = snapshot.occupancy_status;
+  const isScheduledPreheat =
+    snapshot.schedule_phase === 'preheat' ||
+    occupancy?.mode === 'commute_preheat' ||
+    occupancy?.mode === 'arrival_boost';
   const thermalBadge =
     thermal.state === 'active_burn' && strategy.boiler_type === 'condensing_modulating'
       ? { text: '连续低温燃烧', tone: THERMAL_LABELS.active_burn.tone }
+      : thermal.state === 'preheat_boost' && !isScheduledPreheat
+      ? { text: '大欠温快拉', tone: THERMAL_LABELS.preheat_boost.tone }
       : THERMAL_LABELS[thermal.state] ?? THERMAL_LABELS.standby_coast;
   const slopeSign = snapshot.indoor_slope_c_per_h >= 0 ? '+' : '';
   const weightedDisplay =
@@ -537,7 +543,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
             {(Boolean(thermal.post_dhw_recovery_remaining_sec) ||
               thermal.deficit_relaxed ||
               thermal.sensor_lag_guard_active ||
-              thermal.predictive_wake_triggered) && (
+              thermal.predictive_wake_triggered ||
+              thermal.equilibrium_standby_triggered) && (
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 {Boolean(thermal.post_dhw_recovery_remaining_sec) && (
                   <span className="rounded-full border border-sky-200/35 bg-sky-400/15 px-2 py-0.5 text-[#BEE4F5]">
@@ -557,6 +564,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 {thermal.predictive_wake_triggered && (
                   <span className="rounded-full border border-[#ffce8c]/35 bg-amber-400/15 px-2 py-0.5 text-[#FFD5A0]">
                     斜率预判提前唤醒
+                  </span>
+                )}
+                {thermal.equilibrium_standby_triggered && (
+                  <span className="rounded-full border border-[#91e0bc]/36 bg-emerald-400/16 px-2 py-0.5 text-[#A8E8CA]">
+                    低负荷热平衡滑行
                   </span>
                 )}
               </div>
