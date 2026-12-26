@@ -366,7 +366,10 @@ class RoomFanUnit:
                         requested_pct = fan_cfg.normal_speed_pct
                         reason = f"睡前降坡轻风协同（出水 {flow_temp:.1f}°C）"
                     elif occupancy_mode == "commute_preheat" or schedule_phase == "preheat" or thermal_state == "preheat_boost":
-                        if fan_cfg.allow_occupied_high_speed or occupancy_mode in ("away_eco", "commute_preheat"):
+                        if room_temp is not None and room_deficit < 0.05 - 1e-9:
+                            requested_pct = fan_cfg.normal_speed_pct
+                            reason = f"预热期间本室已达温（差 {room_deficit:+.2f}°C），维持轻风静音（出水 {flow_temp:.1f}°C）"
+                        elif fan_cfg.allow_occupied_high_speed or occupancy_mode in ("away_eco", "commute_preheat"):
                             requested_pct = fan_cfg.high_speed_pct
                             reason = f"预热/速暖强吹增效（出水 {flow_temp:.1f}°C）"
                         else:

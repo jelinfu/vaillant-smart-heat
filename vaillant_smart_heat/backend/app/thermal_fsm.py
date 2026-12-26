@@ -25,7 +25,13 @@ PREDICT_LEAD_MIN: float = 15.0
 PREDICT_MIN_SLOPE_C_PER_H: float = 0.30
 PREDICT_MIN_HOLD_MIN: float = 8.0
 FLOOR_EQUILIBRIUM_MIN: float = 60.0
-FLOOR_EQUILIBRIUM_MIN_SLOPE_C_PER_H: float = -0.15
+FLOOR_EQUILIBRIUM_MIN_SLOPE_C_PER_H: float = -0.05
+STALL_ESCALATION_MIN: float = 45.0
+STALL_ESCALATION_SHORT_CYCLE_MIN: float = 30.0
+STALL_ESCALATION_MAX_SLOPE_C_PER_H: float = 0.06
+AWAY_ECO_WAKE_MARGIN_C: float = 0.25
+AWAY_ECO_UPPER_DEADBAND_C: float = 0.05
+AWAY_ECO_FLOOR_BOOST_C: float = 3.0
 
 
 def is_sensor_lag_guard_active(
@@ -37,14 +43,19 @@ def is_sensor_lag_guard_active(
     weighted_temp: Optional[float],
     target_temp: float,
     approaching_preheat: bool = False,
+    indoor_slope_c_per_h: float = 0.0,
+    stall_escalation_active: bool = False,
 ) -> bool:
     """Protect against BLE step-reporting lag (12..35 min) within 0.15°C of target.
 
-    Automatically unlocks past 35 minutes (equilibrium stall) and skips preheat/arrival boost.
+    Automatically unlocks past 35 minutes (equilibrium stall), during cooling, stall escalation,
+    and skips preheat/arrival boost.
     """
     if (
         approaching_preheat
         or arrival_boost_active
+        or stall_escalation_active
+        or indoor_slope_c_per_h < -0.05
         or schedule_phase in ("early_coast", "ramp_down", "preheat")
         or sensor_lag_minutes < SENSOR_LAG_MIN_MINUTES
         or sensor_lag_minutes > SENSOR_LAG_MAX_HOLD_MINUTES
@@ -77,6 +88,9 @@ class ThermalFSM:
         self._standby_since: Optional[datetime] = None
         self._standby_reason_kind: str = "deadband"
         self._floor_cruise_since: Optional[datetime] = None
+        self._stall_since: Optional[datetime] = None
+        self._stall_escalation_stage: int = 0
+        self._last_target_temp: Optional[float] = None
         self._last_desired_flow: Optional[float] = None
 
         self._last_burning: Optional[bool] = None
@@ -121,6 +135,8 @@ class ThermalFSM:
         self._standby_since = None
         self._standby_reason_kind = "deadband"
         self._floor_cruise_since = None
+        self._stall_since = None
+        self._stall_escalation_stage = 0
         self.reset_command_cooldown()
 
     def reset_command_cooldown(self) -> None:
@@ -135,6 +151,9 @@ class ThermalFSM:
         self._standby_since = None
         self._standby_reason_kind = "deadband"
         self._floor_cruise_since = None
+        self._stall_since = None
+        self._stall_escalation_stage = 0
+        self._last_target_temp = None
         self._last_desired_flow = None
         self._last_burning = None
         self._state_changed_at = None
@@ -349,8 +368,46 @@ class ThermalFSM:
         t_in = weighted_temp if weighted_temp is not None else target_temp
         eff_primary_temp = primary_room_temp if primary_room_temp is not None else t_in
         floor_t = coast_floor_temp if coast_floor_temp is not None else target_temp
-        upper_deadband = resolved.upper_deadband_c
-        wake_margin = resolved.wake_margin_c
+
+        # Target step integral & stall hygiene
+        if self._last_target_temp is not None:
+            t_delta = target_temp - self._last_target_temp
+            if t_delta <= -0.2 + 1e-9:
+                self.strategy.clear_positive_integral()
+                self._stall_since = None
+                self._stall_escalation_stage = 0
+            elif t_delta >= 0.2 - 1e-9:
+                self.strategy.clear_negative_integral()
+                self._stall_since = None
+                self._stall_escalation_stage = 0
+        self._last_target_temp = target_temp
+
+        is_away_eco_std = (
+            resolved.boiler_type == "standard_radiator"
+            and occupancy_mode == "away_eco"
+            and schedule_phase == "steady"
+        )
+        overridden = set(resolved.overridden_fields or [])
+        upper_deadband = (
+            AWAY_ECO_UPPER_DEADBAND_C
+            if (is_away_eco_std and "upper_deadband_c" not in overridden)
+            else resolved.upper_deadband_c
+        )
+        wake_margin = (
+            AWAY_ECO_WAKE_MARGIN_C
+            if (is_away_eco_std and "wake_margin_c" not in overridden)
+            else resolved.wake_margin_c
+        )
+        eff_min_floor = (
+            min(resolved.max_flow_temp, resolved.min_active_flow_temp + AWAY_ECO_FLOOR_BOOST_C)
+            if (resolved.boiler_type == "standard_radiator" and occupancy_mode == "away_eco")
+            else min(resolved.min_active_flow_temp, resolved.max_flow_temp)
+        )
+        stall_cap = (
+            resolved.max_flow_temp
+            if (resolved.boiler_type == "standard_radiator" and occupancy_mode == "away_eco")
+            else min(resolved.max_flow_temp, eff_min_floor + 4.0)
+        )
         floor_eq_elapsed_sec = (
             (now - self._floor_cruise_since).total_seconds()
             if self._floor_cruise_since is not None
@@ -362,6 +419,49 @@ class ThermalFSM:
             entities.flow_temp_number or (climate_attrs and float(climate_attrs.get("max_temp", 0) or 0) >= 55.0)
         ) else boiler.climate_target_temp
 
+        # Pre-evaluate stall escalation stage from persisted timer (never resets mid-escalation)
+        stall_threshold_min = (
+            STALL_ESCALATION_SHORT_CYCLE_MIN if cycles_last_hour >= 4 else STALL_ESCALATION_MIN
+        )
+        stall_escalation_bias_c = 0.0
+        stall_stage_active = 0
+        if (
+            not self._in_standby
+            and not open_loop_failsafe
+            and not boiler.dhw_active
+            and not post_dhw_recovery
+            and resolved.boiler_type == "standard_radiator"
+            and schedule_phase == "steady"
+            and not arrival_active
+            and not approaching_preheat
+            and not weighted_from_simulation
+            and self._stall_since is not None
+            and weighted_temp is not None
+        ):
+            stall_elapsed_min = max(0.0, (now - self._stall_since).total_seconds() / 60.0)
+            # Keep already-active escalation latched until standby_coast (avoid dropping back to 64°C mud at target)
+            if self._stall_escalation_stage >= 1:
+                if stall_elapsed_min >= 2.0 * stall_threshold_min and t_in < target_temp - 1e-9:
+                    stall_stage_active = 2
+                    stall_escalation_bias_c = 4.0
+                else:
+                    stall_stage_active = self._stall_escalation_stage
+                    stall_escalation_bias_c = 4.0 if stall_stage_active >= 2 else 2.0
+            elif (
+                t_in < target_temp - 0.05 - 1e-9
+                and indoor_slope_c_per_h <= STALL_ESCALATION_MAX_SLOPE_C_PER_H + 1e-9
+            ):
+                if stall_elapsed_min >= 2.0 * stall_threshold_min:
+                    stall_stage_active = 2
+                    stall_escalation_bias_c = 4.0
+                elif stall_elapsed_min >= stall_threshold_min:
+                    stall_stage_active = 1
+                    stall_escalation_bias_c = 2.0
+            stall_escalation_bias_c = min(stall_escalation_bias_c, max(0.0, stall_cap - eff_min_floor))
+            if stall_escalation_bias_c <= 0.0:
+                stall_stage_active = 0
+        stall_escalation_active = stall_stage_active > 0
+
         sensor_lag_guard = is_sensor_lag_guard_active(
             arrival_boost_active=arrival_active,
             schedule_phase=schedule_phase,
@@ -370,9 +470,12 @@ class ThermalFSM:
             weighted_temp=weighted_temp,
             target_temp=target_temp,
             approaching_preheat=approaching_preheat,
+            indoor_slope_c_per_h=indoor_slope_c_per_h,
+            stall_escalation_active=stall_escalation_active,
         )
         est_unreported_rise = min(0.22, recent_burn_min * 0.018) if sensor_lag_guard else 0.0
         was_standby = self._in_standby
+        prev_state = self._state
         lag_triggered_standby = False
         predictive_wake = False
 
@@ -381,14 +484,38 @@ class ThermalFSM:
             self._in_standby = False
             self._standby_since = None
             self._standby_reason_kind = "deadband"
+            self._stall_since = None
+            self._stall_escalation_stage = 0
             next_state: ThermalState = "open_loop_failsafe"
-        elif boiler.dhw_active or post_dhw_recovery:
-            self._in_standby = False
-            self._standby_since = None
-            self._standby_reason_kind = "deadband"
+        elif boiler.dhw_active:
+            # Freeze PID and defer commands during DHW WITHOUT overwriting _in_standby memory
+            self._stall_since = None
+            self._stall_escalation_stage = 0
             next_state = "dhw_recover"
+        elif post_dhw_recovery:
+            # Never let post-DHW recovery erroneously wake standby_coast or early_coast
+            keep_standby_after_dhw = (
+                (self._in_standby and t_in > target_temp - wake_margin + 1e-9)
+                or (
+                    schedule_phase in ("early_coast", "ramp_down")
+                    and (t_in >= floor_t - 0.1 or self._in_standby)
+                    and t_in > floor_t - 0.1
+                )
+                or (not weighted_from_simulation and t_in >= target_temp + upper_deadband - 1e-9)
+            )
+            if keep_standby_after_dhw:
+                self._in_standby = True
+                if not was_standby:
+                    self._standby_since = now
+                    self._standby_reason_kind = "coast" if schedule_phase in ("early_coast", "ramp_down") else "deadband"
+                next_state = "standby_coast"
+            else:
+                self._in_standby = False
+                self._standby_since = None
+                self._standby_reason_kind = "deadband"
+                next_state = "dhw_recover"
         else:
-            eq_min_temp = target_temp - min(0.05, wake_margin * 0.5)
+            eq_min_temp = target_temp - min(0.06, wake_margin * 0.6)
             if schedule_phase in ("early_coast", "ramp_down"):
                 if not weighted_from_simulation and (
                     t_in >= target_temp + 0.1 or (t_in >= floor_t + 0.15 and t_in >= target_temp - 0.5)
@@ -425,13 +552,12 @@ class ThermalFSM:
                     and not arrival_active
                     and not approaching_preheat
                     and not weighted_from_simulation
-                    and not ch_burning
                     and weighted_temp is not None
                     and wake_margin >= 0.04
                     and floor_eq_elapsed_sec >= FLOOR_EQUILIBRIUM_MIN * 60.0
-                    and (current_gw_target is None or current_gw_target <= resolved.min_active_flow_temp + 1.5)
+                    and (current_gw_target is None or current_gw_target <= eff_min_floor + 1.5)
                     and t_in >= eq_min_temp - 1e-9
-                    and eff_primary_temp >= target_temp - 1e-9
+                    and eff_primary_temp >= eq_min_temp - 1e-9
                     and indoor_slope_c_per_h >= FLOOR_EQUILIBRIUM_MIN_SLOPE_C_PER_H
                 ):
                     self._in_standby = True
@@ -442,6 +568,7 @@ class ThermalFSM:
                     self._standby_reason_kind = "deadband"
                 elif (
                     schedule_phase == "steady"
+                    and not is_away_eco_std
                     and self._in_standby
                     and not weighted_from_simulation
                     and not ch_burning
@@ -458,12 +585,15 @@ class ThermalFSM:
                         current_gw_target is not None
                         and current_gw_target <= resolved.standby_flow_temp + 0.5
                         and t_in > target_temp - wake_margin
-                    ) or (t_in >= target_temp + 0.1 and not ch_burning):
+                    ) or (t_in >= target_temp + upper_deadband - 1e-9 and not ch_burning):
                         self._in_standby = True
                         self._standby_reason_kind = "restore"
 
             if self._in_standby and not was_standby:
                 self._standby_since = now
+                self.strategy.decay_positive_integral(0.4)
+                self._stall_since = None
+                self._stall_escalation_stage = 0
             elif not self._in_standby:
                 self._standby_since = None
 
@@ -475,6 +605,8 @@ class ThermalFSM:
                 or (schedule_phase not in ("early_coast", "ramp_down") and (target_temp - t_in) >= 0.45)
             ):
                 next_state = "preheat_boost"
+                if prev_state != "preheat_boost":
+                    self.strategy.clear_negative_integral()
             else:
                 next_state = "active_burn"
 
@@ -502,7 +634,10 @@ class ThermalFSM:
 
         # Compute physics strategy output strictly from explicit ThermalState
         lag_freeze_integral = bool(
-            weighted_temp is not None and weighted_temp < target_temp and sensor_lag_guard
+            weighted_temp is not None
+            and weighted_temp < target_temp
+            and sensor_lag_guard
+            and not stall_escalation_active
         )
         allow_integral = (
             next_state in ("active_burn", "preheat_boost")
@@ -530,10 +665,18 @@ class ThermalFSM:
             schedule_phase=schedule_phase,
             arrival_boost_delta_c=eff_boost_delta,
             failsafe_max_flow_temp=failsafe_max_flow_temp,
+            min_active_floor_override=eff_min_floor if resolved.boiler_type == "standard_radiator" else None,
+            stall_escalation_bias_c=stall_escalation_bias_c,
         )
 
         self._last_desired_flow = breakdown.desired_flow_temp
-        floor_cruise_eligible = (
+        # Update stall escalation timer (keep latched through target->upper_deadband until standby_coast;
+        # ignore transient burst slope ripples while accumulating stall duration)
+        # Check whether the boiler is actually stuck at the low-efficiency floor (gw setpoint or desired)
+        gw_pinned_at_floor = (
+            current_gw_target is not None and current_gw_target <= eff_min_floor + 1.0 + 1e-9
+        )
+        stall_eligible = (
             next_state == "active_burn"
             and resolved.boiler_type == "standard_radiator"
             and schedule_phase == "steady"
@@ -541,8 +684,34 @@ class ThermalFSM:
             and not approaching_preheat
             and not weighted_from_simulation
             and weighted_temp is not None
-            and breakdown.desired_flow_temp <= resolved.min_active_flow_temp + 0.5
-            and (current_gw_target is None or current_gw_target <= resolved.min_active_flow_temp + 1.5)
+            and (
+                stall_escalation_active
+                or (
+                    t_in < target_temp - 0.05 - 1e-9
+                    and (breakdown.desired_flow_temp <= eff_min_floor + 1.0 + 1e-9 or gw_pinned_at_floor)
+                )
+            )
+        )
+        if stall_eligible:
+            if self._stall_since is None:
+                self._stall_since = now
+            self._stall_escalation_stage = stall_stage_active
+        else:
+            self._stall_since = None
+            self._stall_escalation_stage = 0
+            stall_escalation_active = False
+
+        floor_cruise_eligible = (
+            next_state == "active_burn"
+            and resolved.boiler_type == "standard_radiator"
+            and schedule_phase == "steady"
+            and not arrival_active
+            and not approaching_preheat
+            and not weighted_from_simulation
+            and not stall_escalation_active
+            and weighted_temp is not None
+            and breakdown.desired_flow_temp <= eff_min_floor + 1.0 + 1e-9
+            and (current_gw_target is None or current_gw_target <= eff_min_floor + 1.5)
             and t_in >= target_temp - wake_margin - 0.08 - 1e-9
         )
         if floor_cruise_eligible:
@@ -595,6 +764,11 @@ class ThermalFSM:
                 reason = f"智能预热快拉中（目标 {target_temp:.1f}°C，建议水温 {breakdown.desired_flow_temp:.1f}°C）"
             else:
                 reason = f"大欠温快拉回补中（室温 {t_in:.1f}°C / 目标 {target_temp:.1f}°C，建议水温 {breakdown.desired_flow_temp:.1f}°C）"
+        elif stall_escalation_active:
+            reason = (
+                f"低负荷滞留抬温破局（阶段 {stall_stage_active}，+{stall_escalation_bias_c:.0f}°C → "
+                f"{breakdown.desired_flow_temp:.1f}°C）"
+            )
         else:
             mode_tag = "高穿透脉冲稳温" if resolved.boiler_type == "standard_radiator" else "冷凝连续低温补偿"
             reason = f"{mode_tag}运行中（目标 {target_temp:.1f}°C，建议 {breakdown.desired_flow_temp:.1f}°C）"
@@ -644,9 +818,19 @@ class ThermalFSM:
             is_downward = new_val < ref_val - 0.01
             mode_switch = self._last_command_standby is not None and self._last_command_standby != self._in_standby
             post_burn_lock_sec = max(900, resolved.command_min_interval_sec * 3)
+            fast_upward_lock_sec = max(300, resolved.command_min_interval_sec)
             since_burn_end = int((now - self._last_burn_ended_at).total_seconds()) if self._last_burn_ended_at else None
             is_hw_anti_cycle = (boiler.burn_status_code in (7, 8)) or boiler.s08_lockout
             is_hw_idle = boiler.burn_status_code == 0
+            eff_min_delta = 1.0 if stall_escalation_active else min_effective_delta
+            allow_s08_upward = bool(
+                is_upward
+                and (
+                    (eff_delta >= 2.0 and since_cmd >= resolved.command_min_interval_sec)
+                    or stall_escalation_active
+                    or next_state == "preheat_boost"
+                )
+            )
             same_as_last = (
                 self._last_command_value is not None
                 and abs(new_val - self._last_command_value) < 0.05
@@ -657,63 +841,87 @@ class ThermalFSM:
                 throttled = True
                 cooldown = max(0, 60 - since_cmd)
                 should_send = False
-            elif not mode_switch and eff_delta < min_effective_delta:
+            elif not mode_switch and eff_delta < eff_min_delta:
                 throttled = True
                 should_send = False
             elif is_hw_idle:
-                if mode_switch or (eff_delta >= min_effective_delta and since_cmd >= 60):
+                if mode_switch or (eff_delta >= eff_min_delta and since_cmd >= 60):
                     should_send = True
                 else:
                     throttled = True
                     cooldown = max(0, 60 - since_cmd)
                     should_send = False
             elif is_hw_anti_cycle:
-                if self._in_standby or is_downward:
+                # While active on a standard radiator boiler, don't let transient D-term slam a high-penetration
+                # pulse (>=66°C) back down into the 64°C short-cycle trap mid-climb during S.08.
+                suppress_mid_climb_drop = (
+                    resolved.boiler_type == "standard_radiator"
+                    and not self._in_standby
+                    and is_downward
+                    and new_val <= eff_min_floor + 0.5 + 1e-9
+                    and ref_val >= eff_min_floor + 1.5 - 1e-9
+                    and t_in < target_temp + upper_deadband - 1e-9
+                )
+                if self._in_standby or (is_downward and not suppress_mid_climb_drop):
                     should_send = True
+                elif suppress_mid_climb_drop:
+                    throttled = True
+                    cooldown = resolved.command_min_interval_sec
+                    should_send = False
+                    reason = f"脉冲升温收尾中，保持当前穿透水温 {ref_val:.1f}°C 避免跌回低负荷短循环"
                 elif boiler.burn_status_code == 7:
                     throttled = True
                     cooldown = post_burn_lock_sec
                     lock_remaining = cooldown
                     should_send = False
                     reason = "威能熄火水泵后循环（S.07），暂缓上调水温以防打断防短循环"
-                elif since_burn_end is not None and since_burn_end < post_burn_lock_sec:
-                    throttled = True
-                    cooldown = post_burn_lock_sec - since_burn_end
-                    lock_remaining = cooldown
-                    should_send = False
-                    reason = f"威能防短循环期间（S.08，剩 {max(1, (cooldown + 59) // 60)} 分钟），暂缓上调水温"
-                elif since_burn_end is None and since_cmd < post_burn_lock_sec:
-                    throttled = True
-                    cooldown = post_burn_lock_sec - since_cmd
-                    lock_remaining = cooldown
-                    should_send = False
-                    reason = f"威能防短循环期间（S.08，剩 {max(1, (cooldown + 59) // 60)} 分钟），暂缓上调水温"
+                elif since_burn_end is not None:
+                    req_lock = fast_upward_lock_sec if allow_s08_upward else post_burn_lock_sec
+                    if since_burn_end >= req_lock:
+                        should_send = True
+                    else:
+                        throttled = True
+                        cooldown = req_lock - since_burn_end
+                        lock_remaining = cooldown
+                        should_send = False
+                        reason = f"威能防短循环期间（S.08，剩 {max(1, (cooldown + 59) // 60)} 分钟），暂缓上调水温"
+                else:
+                    req_lock = fast_upward_lock_sec if allow_s08_upward else post_burn_lock_sec
+                    if since_cmd >= req_lock:
+                        should_send = True
+                    else:
+                        throttled = True
+                        cooldown = req_lock - since_cmd
+                        lock_remaining = cooldown
+                        should_send = False
+                        reason = f"威能防短循环期间（S.08，剩 {max(1, (cooldown + 59) // 60)} 分钟），暂缓上调水温"
             elif boiler.burn_status_code is None:
                 if (
                     is_upward
                     and not mode_switch
                     and since_burn_end is not None
-                    and since_burn_end < post_burn_lock_sec
+                    and since_burn_end < (fast_upward_lock_sec if allow_s08_upward else post_burn_lock_sec)
                     and eff_delta < 4.0
                 ):
+                    req_lock = fast_upward_lock_sec if allow_s08_upward else post_burn_lock_sec
                     throttled = True
-                    cooldown = post_burn_lock_sec - since_burn_end
+                    cooldown = req_lock - since_burn_end
                     lock_remaining = cooldown
                     should_send = False
                     reason = f"防短循环冷却期（剩 {max(1, (cooldown + 59) // 60)} 分钟），暂缓上调水温"
-                elif not mode_switch and (eff_delta < min_effective_delta or since_cmd < resolved.command_min_interval_sec):
+                elif not mode_switch and (eff_delta < eff_min_delta or since_cmd < resolved.command_min_interval_sec):
                     throttled = True
                     cooldown = max(0, resolved.command_min_interval_sec - since_cmd)
                     should_send = False
-            elif not mode_switch and (eff_delta < min_effective_delta or since_cmd < resolved.command_min_interval_sec):
+            elif not mode_switch and (eff_delta < eff_min_delta or since_cmd < resolved.command_min_interval_sec):
                 throttled = True
                 cooldown = max(0, resolved.command_min_interval_sec - since_cmd)
                 should_send = False
 
-            if should_send and deficit_relaxed and not mode_switch and eff_delta < 2.0:
+            if should_send and deficit_relaxed and not mode_switch and eff_delta < 2.0 and not stall_escalation_active:
                 reason = f"室温持续偏低满 {deficit_min} 分钟，放宽节流微调水温至 {new_val:.1f}°C"
 
-        # Never let BLE lag guard block waking up from standby_coast
+        # Never let BLE lag guard block waking up from standby_coast or stall escalation
         is_waking = (
             (self._last_command_standby is True and not self._in_standby)
             or (
@@ -722,7 +930,7 @@ class ThermalFSM:
                 and new_val > resolved.standby_flow_temp + 0.5
             )
         )
-        if not self._in_standby and not is_waking and sensor_lag_guard and should_send and new_val > ref_val + 0.01:
+        if not self._in_standby and not is_waking and not stall_escalation_active and sensor_lag_guard and should_send and new_val > ref_val + 0.01:
             throttled = True
             should_send = False
             reason = f"主力温度传感器已 {int(round(sensor_lag_minutes))} 分钟未刷新且近期已供热，暂缓上调水温防过冲"
@@ -775,6 +983,9 @@ class ThermalFSM:
             "standby_since": _dt(self._standby_since),
             "standby_reason_kind": self._standby_reason_kind,
             "floor_cruise_since": _dt(self._floor_cruise_since),
+            "stall_since": _dt(self._stall_since),
+            "stall_escalation_stage": self._stall_escalation_stage,
+            "last_target_temp": self._last_target_temp,
             "last_desired_flow": self._last_desired_flow,
             "pid_integral": self.strategy.export_integral(),
             "last_burning": self._last_burning,
@@ -821,6 +1032,16 @@ class ThermalFSM:
         else:
             self._standby_reason_kind = "deadband"
         self._floor_cruise_since = None if self._in_standby else _parse(data.get("floor_cruise_since"))
+        self._stall_since = None if self._in_standby else _parse(data.get("stall_since"))
+        try:
+            self._stall_escalation_stage = max(0, min(2, int(data.get("stall_escalation_stage", 0) or 0))) if not self._in_standby else 0
+        except (TypeError, ValueError):
+            self._stall_escalation_stage = 0
+        raw_lt = data.get("last_target_temp")
+        try:
+            self._last_target_temp = float(raw_lt) if raw_lt is not None else None
+        except (TypeError, ValueError):
+            self._last_target_temp = None
         raw_desired = data.get("last_desired_flow")
         try:
             self._last_desired_flow = float(raw_desired) if raw_desired is not None else None

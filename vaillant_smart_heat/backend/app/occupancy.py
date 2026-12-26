@@ -331,6 +331,7 @@ class OccupancyEngine:
         self._shift_away_overridden_key: Optional[str] = None
         self._arrival_boost_until: Optional[datetime] = None
         self._coming_home_until: Optional[datetime] = None
+        self._preheat_latched_key: Optional[str] = None
 
     def trigger_coming_home(self, now_utc: datetime, minutes: int) -> None:
         mins = max(15, int(minutes))
@@ -340,6 +341,65 @@ class OccupancyEngine:
     def cancel_arrival_boost(self) -> None:
         self._arrival_boost_until = None
         self._coming_home_until = None
+
+    def reset_state(self) -> None:
+        self._prev_home_occupied = None
+        self._prev_primary_occupied = None
+        self._prev_mode = "disabled"
+        self._away_since = None
+        self._shift_checked_key = None
+        self._shift_checked_result = None
+        self._shift_away_overridden_key = None
+        self._arrival_boost_until = None
+        self._coming_home_until = None
+        self._preheat_latched_key = None
+
+    def export_state(self) -> Dict[str, Any]:
+        def _dt(v: Optional[datetime]) -> Optional[str]:
+            return v.isoformat() if v is not None else None
+
+        return {
+            "prev_home_occupied": self._prev_home_occupied,
+            "prev_primary_occupied": self._prev_primary_occupied,
+            "prev_mode": self._prev_mode,
+            "away_since": _dt(self._away_since),
+            "shift_checked_key": self._shift_checked_key,
+            "shift_checked_result": self._shift_checked_result,
+            "shift_away_overridden_key": self._shift_away_overridden_key,
+            "arrival_boost_until": _dt(self._arrival_boost_until),
+            "coming_home_until": _dt(self._coming_home_until),
+            "preheat_latched_key": self._preheat_latched_key,
+        }
+
+    def restore_state(self, data: Dict[str, Any], now_utc: datetime) -> None:
+        if not isinstance(data, dict):
+            return
+
+        def _parse(raw: Any) -> Optional[datetime]:
+            if not raw or not isinstance(raw, str):
+                return None
+            try:
+                dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            except ValueError:
+                return None
+
+        if data.get("prev_home_occupied") is not None:
+            self._prev_home_occupied = bool(data["prev_home_occupied"])
+        if data.get("prev_primary_occupied") is not None:
+            self._prev_primary_occupied = bool(data["prev_primary_occupied"])
+        raw_mode = data.get("prev_mode")
+        if raw_mode in ("disabled", "occupied_comfort", "away_eco", "partner_home_hold", "commute_preheat", "arrival_boost"):
+            self._prev_mode = raw_mode
+        self._away_since = _parse(data.get("away_since"))
+        self._shift_checked_key = data.get("shift_checked_key") if isinstance(data.get("shift_checked_key"), str) else None
+        self._shift_checked_result = data.get("shift_checked_result") if isinstance(data.get("shift_checked_result"), str) else None
+        self._shift_away_overridden_key = data.get("shift_away_overridden_key") if isinstance(data.get("shift_away_overridden_key"), str) else None
+        self._preheat_latched_key = data.get("preheat_latched_key") if isinstance(data.get("preheat_latched_key"), str) else None
+        arr_until = _parse(data.get("arrival_boost_until"))
+        self._arrival_boost_until = arr_until if (arr_until and arr_until > now_utc) else None
+        com_until = _parse(data.get("coming_home_until"))
+        self._coming_home_until = com_until if (com_until and com_until > now_utc) else None
 
     def _fuse_presence(
         self,
@@ -703,9 +763,11 @@ class OccupancyEngine:
 
         if not cfg.enabled:
             mode = "disabled"
+            self._preheat_latched_key = None
             detail_msg = "排班通勤节能未开启"
         elif override_active:
             mode = "occupied_comfort"
+            self._preheat_latched_key = None
             detail_msg = "临时手动调温覆盖中，排班节能暂停"
         elif boost_active or coming_active:
             mode = "arrival_boost" if boost_active else "commute_preheat"
@@ -717,6 +779,9 @@ class OccupancyEngine:
             )
             eff_detail = detail_msg
         elif active_shift is not None:
+            active_shift_key = f"{active_shift.start_iso}|{active_shift.summary}"
+            if self._preheat_latched_key is not None and self._preheat_latched_key != active_shift_key:
+                self._preheat_latched_key = None
             arrival_dt = parse_iso_utc(active_shift.arrival_home_iso)
             mins_to_arrival = (arrival_dt - now_utc).total_seconds() / 60.0
             outdoor = outdoor_temp if outdoor_temp is not None else 5.0
@@ -731,16 +796,26 @@ class OccupancyEngine:
                 bedtime_coast_start_utc is not None
                 and (bedtime_coast_start_utc - arrival_dt).total_seconds() < 3600.0
             )
-            if mins_to_arrival <= req_preheat_min and not near_bedtime:
+            preheat_triggered = (
+                (mins_to_arrival <= req_preheat_min or self._preheat_latched_key == active_shift_key)
+                and not near_bedtime
+                and base_phase not in ("early_coast", "ramp_down")
+            )
+            if preheat_triggered:
                 if home_occupied is True:
+                    self._preheat_latched_key = None
                     mode = "partner_home_hold"
                     detail_msg = f"排班尾声（{active_shift.summary}）· 家中有人，维持 {base_target:.1f}°C"
                 else:
+                    # Monotonic latch: once commute_preheat starts, shrinking deficit never bounces back to away_eco
+                    self._preheat_latched_key = active_shift_key
                     mode = "commute_preheat"
                     eff_phase = "preheat"
                     detail_msg = f"预计 {arrival_hhmm} 下班到家，归家预升温中 → {base_target:.1f}°C"
                     eff_detail = detail_msg
             else:
+                if near_bedtime or base_phase in ("early_coast", "ramp_down"):
+                    self._preheat_latched_key = None
                 shift_start_dt = parse_iso_utc(active_shift.start_iso)
                 outbound_window = now_utc < shift_start_dt
                 if home_occupied is True:
@@ -754,6 +829,8 @@ class OccupancyEngine:
                     eco_t = round(min(base_target, cfg.eco_target_temp), 1)
                     mode = "away_eco"
                     eff_target = eco_t
+                    if eff_phase == "preheat":
+                        eff_phase = "steady"
                     if near_bedtime:
                         detail_msg = (
                             f"排班通勤节能（{active_shift.summary} · {eco_t:.1f}°C）· "
@@ -766,6 +843,7 @@ class OccupancyEngine:
                         )
                     eff_detail = detail_msg
         elif grace_shift is not None and home_occupied is not True and base_phase not in ("early_coast", "ramp_down"):
+            self._preheat_latched_key = None
             arrival_dt = parse_iso_utc(grace_shift.arrival_home_iso)
             grace_end_dt = arrival_dt + grace_td
             near_bedtime = (
@@ -781,12 +859,16 @@ class OccupancyEngine:
                 detail_msg = f"已过预计到家时间（{arrival_hhmm}），保温等待归家至 {grace_end_hhmm} → {base_target:.1f}°C"
                 eff_detail = detail_msg
         elif cfg.away_mode_scope == "any_away" and home_occupied is False:
+            self._preheat_latched_key = None
             eco_t = round(min(base_target, cfg.eco_target_temp), 1)
             mode = "away_eco"
             eff_target = eco_t
+            if eff_phase == "preheat":
+                eff_phase = "steady"
             detail_msg = f"全员离家节能中（{eco_t:.1f}°C）· 回家自动触发速暖脉冲"
             eff_detail = detail_msg
         elif next_shift is not None:
+            self._preheat_latched_key = None
             dep_dt = (
                 parse_iso_utc(next_shift.depart_home_iso)
                 if next_shift.depart_home_iso
@@ -794,6 +876,8 @@ class OccupancyEngine:
             )
             dep_bj = dep_dt.astimezone(BEIJING_TZ)
             detail_msg = f"居家常规运行 · 预计 {dep_bj.strftime('%m/%d %H:%M')} 出门（{next_shift.summary}）"
+        else:
+            self._preheat_latched_key = None
 
         if away_debounce_rem > 0 and cfg.enabled:
             rem_min = max(1, (away_debounce_rem + 59) // 60)

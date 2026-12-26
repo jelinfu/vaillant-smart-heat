@@ -11,7 +11,7 @@ from app.models import (
     ExpertOverrides,
     HeatingSystemProfile,
 )
-from app.thermal_fsm import ThermalFSM
+from app.thermal_fsm import ThermalFSM, is_sensor_lag_guard_active
 
 CLIMATE_ATTRS = {"min_temp": 30.0, "max_temp": 75.0, "target_temp_step": 0.5}
 ENTITIES = EntityBinding(climate_entity="climate.vaillant_boiler")
@@ -531,3 +531,123 @@ def test_steady_large_deficit_uses_deficit_fast_pull_reason():
     )
     assert r_preheat.status.state == "preheat_boost"
     assert "智能预热快拉" in r_preheat.status.reason
+
+
+def test_standard_radiator_control_base_anchors_at_floor_and_preserves_raw_ff():
+    """P0-1: 温和季原始 feedforward 保留供自学习，但 PID 控制基线锚定活跃地板 64°C。"""
+    resolved = resolve_control_profile(HeatingSystemProfile(boiler_type="standard_radiator", comfort_preset="balanced"))
+    strat = build_boiler_strategy(resolved.boiler_type)
+    bd, _ = strat.compute(
+        thermal_state="active_burn",
+        weighted_temp=20.1,
+        target_temp=20.3,
+        indoor_slope_c_per_h=0.0,
+        outdoor_temp=10.5,
+        forecast_temp_2h=10.5,
+        resolved=resolved,
+        entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=50.0, flow_setpoint=64.0),
+        climate_attrs=CLIMATE_ATTRS,
+        dt_seconds=30.0,
+    )
+    assert bd.feedforward_flow_temp < 64.0
+    assert bd.desired_flow_temp >= 64.5
+
+    # P1-3: error > 1.0 unwinds negative integral toward 0; sat_low + error < 0 bleeds positive integral
+    strat.restore_integral(-2.0)
+    strat.compute(
+        thermal_state="active_burn", weighted_temp=18.8, target_temp=20.3,
+        indoor_slope_c_per_h=0.0, outdoor_temp=5.0, forecast_temp_2h=5.0,
+        resolved=resolved, entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=45.0, flow_setpoint=64.0),
+        climate_attrs=CLIMATE_ATTRS, dt_seconds=60.0,
+    )
+    assert strat.export_integral() > -2.0
+
+    strat.restore_integral(1.0)
+    strat.compute(
+        thermal_state="active_burn", weighted_temp=20.4, target_temp=20.3,
+        indoor_slope_c_per_h=0.0, outdoor_temp=15.0, forecast_temp_2h=15.0,
+        resolved=resolved, entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=45.0, flow_setpoint=64.0),
+        climate_attrs=CLIMATE_ATTRS, dt_seconds=60.0,
+    )
+    assert strat.export_integral() < 1.0
+
+
+def test_away_eco_aggressive_deadband_no_predictive_wake_and_67c_to_70c_escalation():
+    """离家 away_eco 最狠省气方案：19.55 唤醒 / 19.85 待机 / 禁预测唤醒 / 67°C 起步并可阶梯抬至 70°C。"""
+    resolved = resolve_control_profile(HeatingSystemProfile(boiler_type="standard_radiator", comfort_preset="balanced"))
+    fsm = ThermalFSM(boiler_type=resolved.boiler_type)
+    t0 = datetime(2026, 12, 26, 4, 0, tzinfo=timezone.utc)
+
+    # 19.85°C (= 19.8 + 0.05) -> enters standby_coast
+    r_sby = fsm.evaluate(
+        now=t0, weighted_temp=19.85, target_temp=19.8, indoor_slope_c_per_h=0.0,
+        outdoor_temp=9.3, forecast_temp_2h=9.3, resolved=resolved, entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=45.0, flow_setpoint=67.0),
+        climate_attrs=CLIMATE_ATTRS, occupancy_mode="away_eco",
+    )
+    assert r_sby.status.state == "standby_coast"
+
+    # Rapid cooling slope at 19.65°C must NOT predictive_wake in away_eco
+    r_hold = fsm.evaluate(
+        now=t0 + timedelta(minutes=12), weighted_temp=19.65, target_temp=19.8,
+        indoor_slope_c_per_h=-0.6, outdoor_temp=9.3, forecast_temp_2h=9.3,
+        resolved=resolved, entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=36.0, flow_setpoint=30.0),
+        climate_attrs=CLIMATE_ATTRS, occupancy_mode="away_eco",
+    )
+    assert r_hold.status.state == "standby_coast"
+    assert r_hold.status.predictive_wake_triggered is False
+
+    # Drop to 19.55°C (= 19.8 - 0.25) -> wakes straight into >= 67.0°C floor
+    r_wake = fsm.evaluate(
+        now=t0 + timedelta(minutes=25), weighted_temp=19.55, target_temp=19.8,
+        indoor_slope_c_per_h=-0.2, outdoor_temp=9.3, forecast_temp_2h=9.3,
+        resolved=resolved, entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=34.0, flow_setpoint=30.0),
+        climate_attrs=CLIMATE_ATTRS, occupancy_mode="away_eco",
+    )
+    assert r_wake.status.state == "active_burn"
+    assert r_wake.breakdown.min_active_floor_temp == 67.0
+    assert r_wake.breakdown.desired_flow_temp >= 67.0
+
+    # Sustained stall at 67°C escalates up to 70.0°C max_flow_temp
+    r_esc = None
+    for m in range(1, 96):
+        r_esc = fsm.evaluate(
+            now=t0 + timedelta(minutes=25 + m), weighted_temp=19.62, target_temp=19.8,
+            indoor_slope_c_per_h=0.0, outdoor_temp=9.3, forecast_temp_2h=9.3,
+            resolved=resolved, entities=ENTITIES,
+            boiler=BoilerStatus(burning=False, burn_status_code=8, s08_lockout=True, flow_temp=55.0, flow_setpoint=67.0),
+            climate_attrs=CLIMATE_ATTRS, occupancy_mode="away_eco", dt_seconds=60.0,
+        )
+    assert r_esc is not None
+    assert r_esc.breakdown.desired_flow_temp == 70.0
+
+
+def test_sensor_lag_guard_skips_cooling_and_condensing_restart_uses_upper_deadband():
+    """P2-1 & P2-2: 降温或滞留抬温期不触发 BLE 滞后冻结；冷凝炉重启待机使用 upper_deadband(0.18°C)。"""
+    assert is_sensor_lag_guard_active(
+        arrival_boost_active=False, schedule_phase="steady", sensor_lag_minutes=20.0,
+        recent_burn_min=10.0, weighted_temp=20.2, target_temp=20.3,
+        indoor_slope_c_per_h=-0.12,
+    ) is False
+    assert is_sensor_lag_guard_active(
+        arrival_boost_active=False, schedule_phase="steady", sensor_lag_minutes=20.0,
+        recent_burn_min=10.0, weighted_temp=20.2, target_temp=20.3,
+        stall_escalation_active=True,
+    ) is False
+
+    cond_res = resolve_control_profile(HeatingSystemProfile(boiler_type="condensing_modulating", comfort_preset="balanced"))
+    fsm = ThermalFSM(boiler_type="condensing_modulating")
+    r_cold_start = fsm.evaluate(
+        now=datetime(2026, 12, 26, 6, 0, tzinfo=timezone.utc),
+        weighted_temp=20.42,  # +0.12°C (< condensing upper_deadband 0.18°C, > old hardcoded 0.10°C)
+        target_temp=20.3, indoor_slope_c_per_h=0.0, outdoor_temp=10.0, forecast_temp_2h=10.0,
+        resolved=cond_res, entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=42.0, flow_setpoint=45.0),
+        climate_attrs=CLIMATE_ATTRS,
+    )
+    assert r_cold_start.status.state == "active_burn"

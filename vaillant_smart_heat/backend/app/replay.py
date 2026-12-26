@@ -117,6 +117,11 @@ class ThermalReplayEngine:
         ble_lag_minutes: float = 0.0,
         fan_room_cfg: Optional[RoomSensorConfig] = None,
         step_sec: int = 30,
+        short_cycle_model: bool = False,
+        short_cycle_burn_sec: float = 150.0,
+        short_cycle_lock_sec: float = 450.0,
+        short_cycle_power_kw: float = 23.52,
+        short_cycle_rad_scale: float = 0.55,
     ) -> Tuple[ReplayMetrics, List[Dict[str, Any]], List[Dict[str, Any]]]:
         """Run one deterministic closed-loop simulation; returns metrics, series, and fan logs."""
         if not steps:
@@ -145,6 +150,7 @@ class ThermalReplayEngine:
         gw_setpoint = resolved.max_flow_temp
         flow_temp = initial_indoor_temp + 2.0
         burning = False
+        burn_elapsed_sec = 0.0
         s08_until: Optional[datetime] = None
         last_burn_off_at: Optional[datetime] = None
         prev_t_in = initial_indoor_temp
@@ -261,25 +267,45 @@ class ThermalReplayEngine:
                 if burning:
                     last_burn_off_at = now_utc
                 burning = False
+                burn_elapsed_sec = 0.0
                 flow_temp += (max(t_in + 1.0, 25.0) - flow_temp) * min(1.0, step_sec / 240.0)
             else:
+                # Calibrated short-cycling efficiency decay (model b):
+                # At ~64°C on oversized standard boilers, minimum output exceeds radiator dissipation,
+                # causing ~2.5 min burn / ~7.5 min S.08 cycles (6 cph, ~6.72 kWh/h, lower effective transfer).
+                # Above 66°C the boiler sustains a higher-penetration burn before cleanly entering standby.
+                sc_blend = 0.0
+                if high_output_boiler and short_cycle_model:
+                    if gw_setpoint <= 64.5:
+                        sc_blend = 1.0
+                    elif gw_setpoint < 66.0:
+                        sc_blend = max(0.0, min(1.0, (66.0 - gw_setpoint) / 1.5))
+
                 if burning:
-                    # High-min-output boilers race past low (<64°C) setpoints quickly -> short-cycling
+                    burn_elapsed_sec += step_sec
                     if high_output_boiler and gw_setpoint < 64.0:
                         heat_rate_c_per_s = 0.085
                         burn_power_kw = max(boiler_min_output_kw, 12.5)
                         sub_64c_sec += step_sec
+                    elif sc_blend > 0.0:
+                        heat_rate_c_per_s = 0.032 + sc_blend * (0.085 - 0.032)
+                        burn_power_kw = 15.0 + sc_blend * (short_cycle_power_kw - 15.0)
                     else:
                         heat_rate_c_per_s = 0.032 if high_output_boiler else 0.020
                         burn_power_kw = 15.0 if high_output_boiler else 6.0
                     flow_temp += heat_rate_c_per_s * step_sec
                     gas_kwh += burn_power_kw * dt_h
-                    if flow_temp >= gw_setpoint + 2.0:
+                    sc_trip = bool(sc_blend >= 0.99 and burn_elapsed_sec >= short_cycle_burn_sec - 1e-9)
+                    if flow_temp >= gw_setpoint + 2.0 or sc_trip:
                         burning = False
+                        burn_elapsed_sec = 0.0
                         last_burn_off_at = now_utc
                         # Vaillant d.02 anti-cycling lock scales inversely with setpoint
                         if high_output_boiler and gw_setpoint < 64.0:
                             lock_sec = max(180.0, d02_minutes * 60.0 * 0.25)
+                        elif sc_blend > 0.0:
+                            normal_lock = max(300.0, d02_minutes * 60.0 * 0.42)
+                            lock_sec = normal_lock + sc_blend * (short_cycle_lock_sec - normal_lock)
                         else:
                             lock_sec = max(300.0, d02_minutes * 60.0 * 0.42)
                         s08_until = now_utc + timedelta(seconds=lock_sec)
@@ -288,12 +314,15 @@ class ThermalReplayEngine:
                     can_ignite = (s08_until is None or now_utc >= s08_until) and flow_temp <= gw_setpoint - 5.0
                     if can_ignite:
                         burning = True
+                        burn_elapsed_sec = 0.0
                         ignitions += 1
                         # Ignition flue purge loss penalty (real efficiency cost of short-cycling)
                         gas_kwh += 0.14
 
             # 1R1C indoor room temperature evolution
             rad_eff = 1.0 if burning else (0.18 if flow_temp > t_in + 5.0 else 0.0)
+            if high_output_boiler and short_cycle_model and gw_setpoint <= 64.5:
+                rad_eff *= short_cycle_rad_scale
             gain_rate = heat_gain * fan_active_boost * rad_eff * max(0.0, flow_temp - t_in)
             loss_rate = loss_u * (t_in - inp.outdoor_temp)
             prev_t_in = t_in

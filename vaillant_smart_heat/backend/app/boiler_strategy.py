@@ -264,8 +264,38 @@ class BaseBoilerStrategy:
     def restore_integral(self, value: float) -> None:
         self._integral = max(-3.5, min(4.2, float(value)))
 
-    def _clamp_active_flow(self, raw_flow: float, resolved: ResolvedControlProfile) -> float:
-        return max(resolved.min_active_flow_temp, min(resolved.max_flow_temp, raw_flow))
+    def decay_positive_integral(self, factor: float = 0.4) -> None:
+        if self._integral > 0.0:
+            self._integral *= max(0.0, min(1.0, float(factor)))
+
+    def clear_positive_integral(self) -> None:
+        if self._integral > 0.0:
+            self._integral = 0.0
+
+    def clear_negative_integral(self) -> None:
+        if self._integral < 0.0:
+            self._integral = 0.0
+
+    def _clamp_active_flow(
+        self,
+        raw_flow: float,
+        resolved: ResolvedControlProfile,
+        floor_override: Optional[float] = None,
+    ) -> float:
+        floor_t = (
+            min(resolved.max_flow_temp, float(floor_override))
+            if floor_override is not None
+            else min(resolved.min_active_flow_temp, resolved.max_flow_temp)
+        )
+        return max(floor_t, min(resolved.max_flow_temp, raw_flow))
+
+    def _compute_control_base(
+        self,
+        feedforward: float,
+        resolved: ResolvedControlProfile,
+        floor_override: Optional[float] = None,
+    ) -> float:
+        return feedforward
 
     def _compute_feedforward(
         self,
@@ -293,12 +323,20 @@ class BaseBoilerStrategy:
         schedule_phase: SchedulePhase = "steady",
         arrival_boost_delta_c: float = 0.0,
         failsafe_max_flow_temp: float = 55.0,
+        min_active_floor_override: Optional[float] = None,
+        stall_escalation_bias_c: float = 0.0,
     ) -> Tuple[StrategyBreakdown, Dict[str, Any]]:
         t_out = outdoor_temp if outdoor_temp is not None else 5.0
         t_fc = forecast_temp_2h if forecast_temp_2h is not None else t_out
         w_f = resolved.forecast_weight
         t_out_eff = (1.0 - w_f) * t_out + w_f * t_fc
         feedforward = self._compute_feedforward(target_temp, t_out_eff, resolved)
+        eff_min_floor = (
+            min(resolved.max_flow_temp, float(min_active_floor_override))
+            if min_active_floor_override is not None
+            else min(resolved.min_active_flow_temp, resolved.max_flow_temp)
+        )
+        control_base = self._compute_control_base(feedforward, resolved, floor_override=eff_min_floor)
         t_in = weighted_temp if weighted_temp is not None else (boiler.climate_current_temp or target_temp)
         error = target_temp - t_in
         is_coasting = schedule_phase in ("early_coast", "ramp_down")
@@ -339,19 +377,22 @@ class BaseBoilerStrategy:
             if is_coasting and self._integral > 0.0:
                 self._integral = 0.0
 
+            esc_bias = max(0.0, float(stall_escalation_bias_c)) if (not is_dhw_recover and not is_coasting) else 0.0
             pre_i = resolved.ki * self._integral * 6.0
-            pre_raw = feedforward + p_term + pre_i - d_term
+            pre_raw = control_base + p_term + pre_i - d_term + esc_bias
             sat_high = pre_raw >= resolved.max_flow_temp - 0.05
-            sat_low = pre_raw <= resolved.min_active_flow_temp + 0.05
+            sat_low = pre_raw <= eff_min_floor + 0.05
 
             if allow_integral and not is_dhw_recover:
                 if sat_high and error > 0.0:
                     if self._integral < 0.0:
                         self._integral = min(0.0, self._integral + error * dt_h)
                 elif sat_low and error < 0.0:
-                    pass
+                    if self._integral > 0.0:
+                        self._integral = max(0.0, self._integral + error * dt_h)
                 elif error > 1.0 and not is_coasting:
-                    pass
+                    if self._integral < 0.0:
+                        self._integral = min(0.0, self._integral + error * dt_h)
                 elif error > 0.6 and not is_coasting:
                     self._integral += 0.5 * error * dt_h
                 elif self._integral > 0.0 and error <= 0.0 and indoor_slope_c_per_h > 0.05 and not is_coasting:
@@ -368,12 +409,12 @@ class BaseBoilerStrategy:
             self._integral = max(min_int, min(max_int, self._integral))
 
             i_term = resolved.ki * self._integral * 6.0
-            raw_flow = feedforward + p_term + i_term - d_term
-            desired_flow = self._clamp_active_flow(raw_flow, resolved)
+            raw_flow = control_base + p_term + i_term - d_term + esc_bias
+            desired_flow = self._clamp_active_flow(raw_flow, resolved, floor_override=eff_min_floor)
 
             if is_dhw_recover:
                 cap_raw = (feedforward - 2.0) if (schedule_phase != "preheat" and error <= 0.6) else (feedforward + 1.0)
-                rec_cap = self._clamp_active_flow(cap_raw, resolved)
+                rec_cap = self._clamp_active_flow(cap_raw, resolved, floor_override=resolved.min_active_flow_temp)
                 desired_flow = min(desired_flow, rec_cap)
 
         # Thermodynamic 30-min forward prediction
@@ -414,7 +455,7 @@ class BaseBoilerStrategy:
             p_term=round(p_term, 2),
             i_term=round(i_term, 2),
             d_term=round(d_term, 2),
-            min_active_floor_temp=round(resolved.min_active_flow_temp, 1),
+            min_active_floor_temp=round(eff_min_floor, 1),
             desired_flow_temp=round(desired_flow, 1),
             recommended_command_value=round(cmd_val, 2),
             recommended_command_unit=cmd_unit,
@@ -433,8 +474,31 @@ class StandardRadiatorStrategy(BaseBoilerStrategy):
     eliminate the <64°C warm-water short-cycling trap; mild-weather modulation uses 30°C standby duty cycle.
     """
 
-    def _clamp_active_flow(self, raw_flow: float, resolved: ResolvedControlProfile) -> float:
-        floor_t = min(resolved.min_active_flow_temp, resolved.max_flow_temp)
+    def _compute_control_base(
+        self,
+        feedforward: float,
+        resolved: ResolvedControlProfile,
+        floor_override: Optional[float] = None,
+    ) -> float:
+        floor_t = (
+            min(resolved.max_flow_temp, float(floor_override))
+            if floor_override is not None
+            else min(resolved.min_active_flow_temp, resolved.max_flow_temp)
+        )
+        # Anchor PID baseline to the active floor while preserving raw feedforward for telemetry/learning
+        return max(floor_t, feedforward)
+
+    def _clamp_active_flow(
+        self,
+        raw_flow: float,
+        resolved: ResolvedControlProfile,
+        floor_override: Optional[float] = None,
+    ) -> float:
+        floor_t = (
+            min(resolved.max_flow_temp, float(floor_override))
+            if floor_override is not None
+            else min(resolved.min_active_flow_temp, resolved.max_flow_temp)
+        )
         return max(floor_t, min(resolved.max_flow_temp, raw_flow))
 
 

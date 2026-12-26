@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.clock import VirtualClock
 from app.main import create_app
+from app.version import APP_VERSION
 
 
 def _make_client(tmp_path: Path) -> TestClient:
@@ -22,7 +23,7 @@ def test_v5_health_status_profile_and_reset_overrides(tmp_path: Path):
 
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
-    assert r_health.json()["version"] == "5.0.2"
+    assert r_health.json()["version"] == APP_VERSION
 
     r_status = client.get("/api/status")
     assert r_status.status_code == 200

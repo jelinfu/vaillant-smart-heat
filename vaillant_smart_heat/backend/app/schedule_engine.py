@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import math
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .models import ManualOverride, ScheduleBlock, SchedulePhase
 
@@ -21,13 +21,19 @@ def _format_hhmm(minutes_of_day: int) -> str:
 
 
 def _block_matches_time(blk: ScheduleBlock, weekday: int, now_min: int) -> bool:
-    if blk.days and weekday not in blk.days:
-        return False
     start_m = _parse_hhmm(blk.start_time)
     end_m = _parse_hhmm(blk.end_time)
     if start_m <= end_m:
+        if blk.days and weekday not in blk.days:
+            return False
         return start_m <= now_min < end_m
-    return now_min >= start_m or now_min < end_m
+    # Cross-midnight block: >= start_m belongs to today; < end_m belongs to yesterday's weekday
+    if now_min >= start_m:
+        return (not blk.days) or (weekday in blk.days)
+    prev_wd = (weekday - 1) % 7
+    if now_min < end_m:
+        return (not blk.days) or (prev_wd in blk.days)
+    return False
 
 
 def _blend_weights(
@@ -109,17 +115,27 @@ def resolve_next_bedtime_coast_start(
     """Return local datetime when the next overnight sleep early-coast begins, if configured."""
     if not schedules:
         return None
+    day_base = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    best: Optional[datetime] = None
     for blk in schedules:
         start_m = _parse_hhmm(blk.start_time)
         end_m = _parse_hhmm(blk.end_time)
-        if start_m > end_m:
-            coast_m = max(0, start_m - max(0, int(blk.early_coast_minutes)))
-            day_base = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
-            candidate = day_base + timedelta(minutes=coast_m)
-            if candidate < now_local - timedelta(hours=4):
-                candidate += timedelta(days=1)
-            return candidate
-    return None
+        is_night = (start_m > end_m) or (start_m == 0 and 0 < end_m <= 720)
+        if not is_night:
+            continue
+        effective_start_m = 1440 if start_m == 0 else start_m
+        coast_m = max(0, effective_start_m - max(0, int(blk.early_coast_minutes)))
+        for day_offset in (0, 1):
+            # Block starting at 00:00 belongs to next day's weekday; late-evening belongs to day_offset weekday
+            eff_wd = (now_local.weekday() + day_offset + (1 if start_m == 0 else 0)) % 7
+            if blk.days and eff_wd not in blk.days:
+                continue
+            candidate = day_base + timedelta(days=day_offset, minutes=coast_m)
+            if candidate >= now_local - timedelta(hours=4):
+                if best is None or candidate < best:
+                    best = candidate
+                break
+    return best
 
 
 @dataclass
@@ -148,6 +164,7 @@ def evaluate_schedule(
     warmup_rate_c_per_h: float = 1.2,
     preheat_target_cap: Optional[float] = None,
     approaching_lead_min: int = 20,
+    preheat_latch: Optional[Dict[str, Any]] = None,
 ) -> ScheduleEvaluation:
     """Single source of truth for active schedule, Optimal Start, ramp-down, and preheat anticipation."""
     if now_utc.tzinfo is None:
@@ -176,6 +193,8 @@ def evaluate_schedule(
         matched_block = schedules[0]
 
     if eff_override.active:
+        if preheat_latch is not None:
+            preheat_latch.clear()
         weights = dict(matched_block.room_weights) if matched_block else {}
         return ScheduleEvaluation(
             schedule_name=f"临时调温 ({eff_override.reason or '手动覆盖'})",
@@ -230,19 +249,37 @@ def evaluate_schedule(
                     outdoor_temp,
                     warmup_rate_c_per_h,
                 )
-                if mins_to_next <= required_min:
-                    progress = 1.0 - (mins_to_next / float(max(1, required_min)))
-                    ramp_target = round(
+                latch_key = f"{next_blk.id}|{next_blk.start_time}|{capped_target:.1f}"
+                latched = bool(preheat_latch is not None and preheat_latch.get("key") == latch_key)
+                if mins_to_next <= required_min or latched:
+                    eff_required_min = required_min
+                    prev_max_ramp = matched_block.target_temp
+                    if latched and preheat_latch is not None:
+                        try:
+                            eff_required_min = max(required_min, int(preheat_latch.get("required_min", required_min)))
+                        except (TypeError, ValueError):
+                            eff_required_min = required_min
+                        try:
+                            prev_max_ramp = float(preheat_latch.get("max_ramp_target", matched_block.target_temp))
+                        except (TypeError, ValueError):
+                            prev_max_ramp = matched_block.target_temp
+                    progress = max(0.0, min(1.0, 1.0 - (mins_to_next / float(max(1, eff_required_min)))))
+                    raw_ramp_target = round(
                         matched_block.target_temp + (capped_target - matched_block.target_temp) * progress,
                         2,
                     )
+                    ramp_target = round(max(prev_max_ramp, raw_ramp_target), 2)
+                    if preheat_latch is not None:
+                        preheat_latch["key"] = latch_key
+                        preheat_latch["required_min"] = eff_required_min
+                        preheat_latch["max_ramp_target"] = ramp_target
                     blended = _blend_weights(matched_block.room_weights, next_blk.room_weights, progress)
                     detail = (
                         f"早班日温和预升温中：预计 {next_blk.start_time} 达温 {capped_target:.1f}°C"
-                        f"（提前 {required_min} 分钟启动，当前斜坡目标 {ramp_target:.1f}°C）"
+                        f"（提前 {eff_required_min} 分钟启动，当前斜坡目标 {ramp_target:.1f}°C）"
                         if is_capped
                         else f"智能预升温中：预计 {next_blk.start_time} 准时达温 {capped_target:.1f}°C"
-                        f"（提前 {required_min} 分钟启动，当前斜坡目标 {ramp_target:.1f}°C）"
+                        f"（提前 {eff_required_min} 分钟启动，当前斜坡目标 {ramp_target:.1f}°C）"
                     )
                     return ScheduleEvaluation(
                         schedule_name=sched_name,
@@ -255,6 +292,8 @@ def evaluate_schedule(
                         is_night_block=is_night_block,
                         approaching_preheat=True,
                     )
+                if preheat_latch is not None:
+                    preheat_latch.clear()
                 if mins_to_next <= required_min + max(0, int(approaching_lead_min)):
                     return ScheduleEvaluation(
                         schedule_name=sched_name,
@@ -326,6 +365,8 @@ def evaluate_schedule(
                     approaching_preheat=False,
                 )
 
+    if preheat_latch is not None:
+        preheat_latch.clear()
     return ScheduleEvaluation(
         schedule_name=sched_name,
         target_temp=target_temp,

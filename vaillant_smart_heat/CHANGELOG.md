@@ -1,5 +1,16 @@
 # 更新日志 · Changelog
 
+## 5.0.3 (2026-12-26)
+
+基于 `2026-12-26` 线上 `v5.0.2` 离家节能 `64°C` 死锁复盘与 **Swarm 全气候 15 组工况压测及代码监督复审**，全面根除常规炉低负荷死锁、积分地下室盲区与 `S.08` 短循环上调饥饿问题（保留 `:5.0.2` / `:5.0.1` / `:5.0.0` 随时回退）：
+
+- **常规炉 PID 地下室盲区消除与双向积分卫生**：`StandardRadiatorStrategy` 将 PID 控制基线锚定至活跃地板（`max(min_active, feedforward)`），同时保留原始 `feedforward` 遥测供自学习 3.0 校准；修复 `sat_low` 正积分泄放与大欠温负积分冻结，进入 `standby_coast` 正积分按 `0.4×` 衰减，目标切换 `>=0.2°C` 或进入 `preheat_boost` 时清零反向积分。
+- **全模式通用滞留阶梯抬温破局与 `floor_equilibrium` 优化**：常规炉在家与离家均生效——在 `active_burn + steady` 下滞留地板未达标且平顶满 `45 min`（`cycles_last_hour >= 4` 短循环缩至 `30 min`），自动阶梯抬温 `+2°C → +4°C` 并锁存至进待机/切目标（最高 `70.0°C`）；`floor_equilibrium` 仅用于实质达标工况，放宽 BLE 量化容差至 `target - 0.06°C` 并移除冗余 `not ch_burning` 拦截。
+- **离家节能 `away_eco` 高穿透脉冲省气策略**（仅 `standard_radiator`）：唤醒下限放宽至 `target - 0.25°C`、停机上限收紧至 `target + 0.05°C`、禁用离家期间 `predictive_wake` 斜率提前唤醒，活跃地板起步提至 `min(max_flow, min_active + 3.0)`（`67.0°C`）避开 `64°C` 短循环泥潭，滞留仍可阶梯升至 `70.0°C`；实测标定回放离家耗气降 **`35.7%–41.0%`**。
+- **解除 `S.08` 10 分钟短循环上调饥饿死锁**：保持 `S.07` 禁上调，但在 `S.08` 与无状态码下熄火满 `5 min` 且满足 `>=2°C` 跳变、滞留抬温或预热时放行上调，并抑制爬坡期瞬态 D 项将脉冲砸回 `64°C`。
+- **全路径状态机与稳定性加固**：`dhw_recover` 守住洗浴前已达标的 `standby_coast` / 睡前滑行不误唤醒；`commute_preheat` 与晨间预热单调锁存防回退；`OccupancyEngine` 与预热锁存接入跨重启持久化；`away_eco` 覆写 `preheat → steady`；WebSocket 增订 `flame_sensor` 且同权主控室取最冷；风扇预热强吹增加本室欠温 `>=0.05°C` 门限（保持 100% 单向协同）；修复跨午夜排程星期判定与 `00:00` 夜间起算。
+- **回放沙盒与黄金回归扩展**：`replay.py` 新增可选 `short_cycle_model=True`（默认 `False` 兼容既有 API 与 Golden #1–#5）；补齐 **Golden #6–#12** 全气候与边界测试用例（`47 passed`）。
+
 ## 5.0.2
 
 按 `precision-ui-craft` 规范完成 A1 琥珀烟熏液态玻璃前端 **P0 + P1 + P2 全量精修**（零后端控制逻辑改动，保留 `:5.0.1` 随时回退）：

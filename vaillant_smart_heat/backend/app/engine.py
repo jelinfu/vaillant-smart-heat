@@ -122,6 +122,7 @@ class HeatingEngine:
         self._last_calendar_sync: Optional[datetime] = None
         self._calendar_sync_error: Optional[str] = None
         self._was_gateway_offline = False
+        self._preheat_latch: Dict[str, Any] = {}
 
         self._step_lock: Optional[asyncio.Lock] = None
         self._step_lock_loop: Optional[asyncio.AbstractEventLoop] = None
@@ -208,12 +209,14 @@ class HeatingEngine:
         if occ.illuminance_sensor_entity:
             occ_set.add(occ.illuminance_sensor_entity.strip())
         flow_eid = (self.config.entities.flow_temp_sensor or "").strip()
+        flame_eid = (self.config.entities.flame_sensor or "").strip()
         watched = (
             "domestic_hot_water_burning" in eid_low
             or eid_low.startswith("water_heater.")
             or "cloud_connection" in eid_low
             or entity_id == self.config.entities.climate_entity
             or (bool(flow_eid) and entity_id == flow_eid)
+            or (bool(flame_eid) and entity_id == flame_eid)
             or entity_id in occ_set
         )
         if watched:
@@ -277,6 +280,10 @@ class HeatingEngine:
             return
         if isinstance(saved.get("fsm"), dict):
             self.fsm.restore_state(saved["fsm"], now_utc)
+        if isinstance(saved.get("occupancy"), dict):
+            self.occupancy.restore_state(saved["occupancy"], now_utc)
+        if isinstance(saved.get("preheat_latch"), dict):
+            self._preheat_latch = dict(saved["preheat_latch"])
         if saved.get("last_applied_output") is not None:
             self._last_applied_output = _safe_float(saved.get("last_applied_output"))
         if saved.get("last_applied_at"):
@@ -292,6 +299,8 @@ class HeatingEngine:
             {
                 "saved_at": now_utc.isoformat(),
                 "fsm": self.fsm.export_state(),
+                "occupancy": self.occupancy.export_state(),
+                "preheat_latch": dict(self._preheat_latch),
                 "watchdog": self.watchdog.export_state(),
                 "last_applied_output": self._last_applied_output,
                 "last_applied_at": self._last_applied_at,
@@ -329,6 +338,8 @@ class HeatingEngine:
 
     def reset_runtime_state(self) -> None:
         self.fsm.reset_all()
+        self.occupancy.reset_state()
+        self._preheat_latch.clear()
         self._last_applied_output = None
         self._last_applied_at = None
         self._last_telemetry_persist = None
@@ -414,6 +425,7 @@ class HeatingEngine:
                 outdoor_temp=outdoor_temp,
                 warmup_rate_c_per_h=resolved.estimated_warmup_rate_c_per_h,
                 preheat_target_cap=20.1 if early_shift else None,
+                preheat_latch=self._preheat_latch,
             )
             if sched_eval.override.active != self.config.override.active:
                 self.config.override = sched_eval.override
@@ -481,7 +493,10 @@ class HeatingEngine:
                 and not r.spike_rejected
             ]
             primary_room_temp = (
-                max(primary_candidates, key=lambda r: r.effective_weight).temperature
+                min(
+                    primary_candidates,
+                    key=lambda r: (-r.effective_weight, r.temperature if r.temperature is not None else 999.0),
+                ).temperature
                 if primary_candidates
                 else None
             )
