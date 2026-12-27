@@ -29,9 +29,11 @@ FLOOR_EQUILIBRIUM_MIN_SLOPE_C_PER_H: float = -0.05
 STALL_ESCALATION_MIN: float = 45.0
 STALL_ESCALATION_SHORT_CYCLE_MIN: float = 30.0
 STALL_ESCALATION_MAX_SLOPE_C_PER_H: float = 0.06
-AWAY_ECO_WAKE_MARGIN_C: float = 0.25
+AWAY_ECO_WAKE_MARGIN_C: float = 0.15
 AWAY_ECO_UPPER_DEADBAND_C: float = 0.05
 AWAY_ECO_FLOOR_BOOST_C: float = 3.0
+AWAY_ECO_PREDICT_LEAD_MIN: float = 10.0
+AWAY_ECO_PREDICT_MIN_SLOPE_C_PER_H: float = 0.60
 
 
 def is_sensor_lag_guard_active(
@@ -398,6 +400,10 @@ class ThermalFSM:
             if (is_away_eco_std and "wake_margin_c" not in overridden)
             else resolved.wake_margin_c
         )
+        eff_predict_lead_min = AWAY_ECO_PREDICT_LEAD_MIN if is_away_eco_std else PREDICT_LEAD_MIN
+        eff_predict_min_slope = (
+            AWAY_ECO_PREDICT_MIN_SLOPE_C_PER_H if is_away_eco_std else PREDICT_MIN_SLOPE_C_PER_H
+        )
         eff_min_floor = (
             min(resolved.max_flow_temp, resolved.min_active_flow_temp + AWAY_ECO_FLOOR_BOOST_C)
             if (resolved.boiler_type == "standard_radiator" and occupancy_mode == "away_eco")
@@ -568,14 +574,13 @@ class ThermalFSM:
                     self._standby_reason_kind = "deadband"
                 elif (
                     schedule_phase == "steady"
-                    and not is_away_eco_std
                     and self._in_standby
                     and not weighted_from_simulation
                     and not ch_burning
-                    and indoor_slope_c_per_h <= -PREDICT_MIN_SLOPE_C_PER_H
+                    and indoor_slope_c_per_h <= -eff_predict_min_slope
                     and self._standby_since is not None
                     and (now - self._standby_since).total_seconds() >= PREDICT_MIN_HOLD_MIN * 60.0
-                    and t_in + indoor_slope_c_per_h * (PREDICT_LEAD_MIN / 60.0) <= target_temp - wake_margin + 1e-9
+                    and t_in + indoor_slope_c_per_h * (eff_predict_lead_min / 60.0) <= target_temp - wake_margin + 1e-9
                 ):
                     self._in_standby = False
                     self._standby_reason_kind = "deadband"
@@ -757,7 +762,7 @@ class ThermalFSM:
         elif predictive_wake:
             reason = (
                 f"斜率预测提前唤醒：室温 {t_in:.1f}°C 正以 {indoor_slope_c_per_h:.2f}°C/h 下降，"
-                f"预计 {int(PREDICT_LEAD_MIN)} 分钟内触及唤醒线，提前点火防掉温"
+                f"预计 {int(eff_predict_lead_min)} 分钟内触及唤醒线，提前点火防掉温"
             )
         elif next_state == "preheat_boost":
             if schedule_phase == "preheat" or arrival_active:

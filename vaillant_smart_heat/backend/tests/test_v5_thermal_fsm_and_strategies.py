@@ -575,8 +575,8 @@ def test_standard_radiator_control_base_anchors_at_floor_and_preserves_raw_ff():
     assert strat.export_integral() < 1.0
 
 
-def test_away_eco_aggressive_deadband_no_predictive_wake_and_67c_to_70c_escalation():
-    """离家 away_eco 最狠省气方案：19.55 唤醒 / 19.85 待机 / 禁预测唤醒 / 67°C 起步并可阶梯抬至 70°C。"""
+def test_away_eco_balanced_deadband_gentle_predictive_wake_and_67c_to_70c_escalation():
+    """离家 away_eco 档位 2：19.65 唤醒 / 19.85 待机 / 温和预测唤醒(≤-0.60°C/h, 10m) / 67°C 起步并可阶梯抬至 70°C。"""
     resolved = resolve_control_profile(HeatingSystemProfile(boiler_type="standard_radiator", comfort_preset="balanced"))
     fsm = ThermalFSM(boiler_type=resolved.boiler_type)
     t0 = datetime(2026, 12, 26, 4, 0, tzinfo=timezone.utc)
@@ -590,10 +590,10 @@ def test_away_eco_aggressive_deadband_no_predictive_wake_and_67c_to_70c_escalati
     )
     assert r_sby.status.state == "standby_coast"
 
-    # Rapid cooling slope at 19.65°C must NOT predictive_wake in away_eco
+    # Moderate cooling slope (-0.40°C/h) must NOT predictive_wake in away_eco
     r_hold = fsm.evaluate(
-        now=t0 + timedelta(minutes=12), weighted_temp=19.65, target_temp=19.8,
-        indoor_slope_c_per_h=-0.6, outdoor_temp=9.3, forecast_temp_2h=9.3,
+        now=t0 + timedelta(minutes=12), weighted_temp=19.72, target_temp=19.8,
+        indoor_slope_c_per_h=-0.40, outdoor_temp=9.3, forecast_temp_2h=9.3,
         resolved=resolved, entities=ENTITIES,
         boiler=BoilerStatus(burning=False, flow_temp=36.0, flow_setpoint=30.0),
         climate_attrs=CLIMATE_ATTRS, occupancy_mode="away_eco",
@@ -601,15 +601,39 @@ def test_away_eco_aggressive_deadband_no_predictive_wake_and_67c_to_70c_escalati
     assert r_hold.status.state == "standby_coast"
     assert r_hold.status.predictive_wake_triggered is False
 
-    # Drop to 19.55°C (= 19.8 - 0.25) -> wakes straight into >= 67.0°C floor
+    # Steep cooling slope (-0.80°C/h reaching 19.65°C within 10m) MUST predictive_wake
+    r_pred = fsm.evaluate(
+        now=t0 + timedelta(minutes=14), weighted_temp=19.75, target_temp=19.8,
+        indoor_slope_c_per_h=-0.80, outdoor_temp=9.3, forecast_temp_2h=9.3,
+        resolved=resolved, entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=35.0, flow_setpoint=30.0),
+        climate_attrs=CLIMATE_ATTRS, occupancy_mode="away_eco",
+    )
+    assert r_pred.status.state == "active_burn"
+    assert r_pred.status.predictive_wake_triggered is True
+    assert "10 分钟" in r_pred.status.reason
+    assert r_pred.breakdown.min_active_floor_temp == 67.0
+    assert r_pred.breakdown.desired_flow_temp >= 67.0
+
+    # Re-enter standby to verify direct wake line at 19.65°C (= 19.8 - 0.15)
+    r_sby2 = fsm.evaluate(
+        now=t0 + timedelta(minutes=20), weighted_temp=19.85, target_temp=19.8,
+        indoor_slope_c_per_h=0.0, outdoor_temp=9.3, forecast_temp_2h=9.3,
+        resolved=resolved, entities=ENTITIES,
+        boiler=BoilerStatus(burning=False, flow_temp=45.0, flow_setpoint=67.0),
+        climate_attrs=CLIMATE_ATTRS, occupancy_mode="away_eco",
+    )
+    assert r_sby2.status.state == "standby_coast"
+
     r_wake = fsm.evaluate(
-        now=t0 + timedelta(minutes=25), weighted_temp=19.55, target_temp=19.8,
+        now=t0 + timedelta(minutes=30), weighted_temp=19.65, target_temp=19.8,
         indoor_slope_c_per_h=-0.2, outdoor_temp=9.3, forecast_temp_2h=9.3,
         resolved=resolved, entities=ENTITIES,
         boiler=BoilerStatus(burning=False, flow_temp=34.0, flow_setpoint=30.0),
         climate_attrs=CLIMATE_ATTRS, occupancy_mode="away_eco",
     )
     assert r_wake.status.state == "active_burn"
+    assert r_wake.status.predictive_wake_triggered is False
     assert r_wake.breakdown.min_active_floor_temp == 67.0
     assert r_wake.breakdown.desired_flow_temp >= 67.0
 
@@ -617,7 +641,7 @@ def test_away_eco_aggressive_deadband_no_predictive_wake_and_67c_to_70c_escalati
     r_esc = None
     for m in range(1, 96):
         r_esc = fsm.evaluate(
-            now=t0 + timedelta(minutes=25 + m), weighted_temp=19.62, target_temp=19.8,
+            now=t0 + timedelta(minutes=30 + m), weighted_temp=19.62, target_temp=19.8,
             indoor_slope_c_per_h=0.0, outdoor_temp=9.3, forecast_temp_2h=9.3,
             resolved=resolved, entities=ENTITIES,
             boiler=BoilerStatus(burning=False, burn_status_code=8, s08_lockout=True, flow_temp=55.0, flow_setpoint=67.0),
