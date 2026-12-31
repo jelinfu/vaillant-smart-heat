@@ -166,9 +166,9 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
     const matched = (scanResult?.suggested_rooms ?? []).find((s) => s.temp_entity === tempEid);
     if (matched) {
       if (!addName.trim()) setAddName(matched.name);
-      if (matched.humidity_entity) setAddHumEntity(matched.humidity_entity);
-      if (matched.battery_entity) setAddBatEntity(matched.battery_entity);
     }
+    setAddHumEntity(matched?.humidity_entity ?? '');
+    setAddBatEntity(matched?.battery_entity ?? '');
   };
 
   const handleConfirmManualAdd = () => {
@@ -582,8 +582,16 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                               : '__custom__'
                           }
                           onChange={(e) => {
-                            if (e.target.value !== '__custom__') {
-                              updateRoomField(r.id, { temp_entity: e.target.value });
+                            const nextTemp = e.target.value;
+                            if (nextTemp !== '__custom__' && nextTemp !== r.temp_entity) {
+                              const matched = (scanResult?.suggested_rooms ?? []).find(
+                                (s) => s.temp_entity === nextTemp,
+                              );
+                              updateRoomField(r.id, {
+                                temp_entity: nextTemp,
+                                humidity_entity: matched?.humidity_entity ?? null,
+                                battery_entity: matched?.battery_entity ?? null,
+                              });
                             }
                           }}
                           className="mb-1.5 w-full rounded-lg glass-input px-2 py-1 text-xs text-[#FFF9F0]"
@@ -653,6 +661,35 @@ export const RoomSensorsSection: React.FC<RoomSensorsSectionProps> = ({
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <div>
                         <label className="mb-1 block text-[#D8C2AA]/72">湿度实体 (可选)</label>
+                        {humOptions.length > 0 ? (
+                          <select
+                            value={
+                              !r.humidity_entity
+                                ? ''
+                                : humOptions.some((c) => c.entity_id === r.humidity_entity)
+                                ? r.humidity_entity
+                                : '__custom__'
+                            }
+                            onChange={(e) => {
+                              if (e.target.value !== '__custom__') {
+                                updateRoomField(r.id, { humidity_entity: e.target.value || null });
+                              }
+                            }}
+                            className="mb-1.5 w-full rounded-lg glass-input px-2 py-1 text-xs text-[#FFF9F0]"
+                          >
+                            <option value="">-- 不绑定湿度 --</option>
+                            {humOptions.map((c) => (
+                              <option key={c.entity_id} value={c.entity_id}>
+                                {c.friendly_name} ({c.entity_id} = {c.state}
+                                {c.unit ?? '%'})
+                              </option>
+                            ))}
+                            {r.humidity_entity &&
+                              !humOptions.some((c) => c.entity_id === r.humidity_entity) && (
+                                <option value="__custom__">自定义：{r.humidity_entity}</option>
+                              )}
+                          </select>
+                        ) : null}
                         <input
                           value={r.humidity_entity ?? ''}
                           onChange={(e) =>

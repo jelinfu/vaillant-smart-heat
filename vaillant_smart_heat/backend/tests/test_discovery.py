@@ -279,3 +279,34 @@ def test_discovery_penalizes_dhw_binary_burning_and_experimental_curve():
     ]
 
 
+def test_discovery_pairs_aqara_matter_pinyin_suffixes():
+    states = [
+        {
+            "entity_id": "sensor.aqara_tvoc_air_quality_monitor_wen_du",
+            "state": "20.24",
+            "attributes": {"friendly_name": "Aqara TVOC Air Quality Monitor 温度", "device_class": "temperature", "unit_of_measurement": "°C"},
+        },
+        {
+            "entity_id": "sensor.aqara_tvoc_air_quality_monitor_shi_du",
+            "state": "52.88",
+            "attributes": {"friendly_name": "Aqara TVOC Air Quality Monitor 湿度", "device_class": "humidity", "unit_of_measurement": "%"},
+        },
+        {
+            "entity_id": "sensor.aqara_temp_humidity_sensor_wen_du",
+            "state": "21.83",
+            "attributes": {"friendly_name": "Aqara Temp/Humidity Sensor 温度", "device_class": "temperature", "unit_of_measurement": "°C"},
+        },
+        {
+            "entity_id": "sensor.aqara_temp_humidity_sensor_shi_du",
+            "state": "55.21",
+            "attributes": {"friendly_name": "Aqara Temp/Humidity Sensor 湿度", "device_class": "humidity", "unit_of_measurement": "%"},
+        },
+    ]
+    res = scan_entities(states)
+    assert len(res.suggested_rooms) == 2
+    by_temp = {r.temp_entity: r for r in res.suggested_rooms}
+    assert by_temp["sensor.aqara_tvoc_air_quality_monitor_wen_du"].humidity_entity == "sensor.aqara_tvoc_air_quality_monitor_shi_du"
+    assert by_temp["sensor.aqara_temp_humidity_sensor_wen_du"].humidity_entity == "sensor.aqara_temp_humidity_sensor_shi_du"
+
+
+

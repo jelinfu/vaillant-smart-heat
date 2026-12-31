@@ -267,6 +267,10 @@ def _miot_device_key(entity_id: str) -> str:
         "_battery",
         "_temp",
         "_humi",
+        "_wen_du",
+        "_shi_du",
+        "_dian_liang",
+        "_dian_chi",
     ):
         base = base.replace(token, "")
     return re.sub(r"[^a-zA-Z0-9_]+", "_", base).strip("_") or "room"

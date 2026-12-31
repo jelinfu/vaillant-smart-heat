@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.boiler_strategy import resolve_control_profile
 from app.clock import BEIJING_TZ
-from app.fusion import SensorFusion
+from app.fusion import SensorFusion, _extract_device_prefix
 from app.models import (
     HeatingSystemProfile,
     ManualOverride,
@@ -246,3 +246,42 @@ def test_integration_watchdog_enters_failsafe_on_long_freeze():
     )
     assert dec.sensor_cohort_frozen is True
     assert dec.reload_targets == [("sensors", "sensor.living_temp")]
+
+
+def test_sensor_fusion_pinyin_device_prefix_sibling_heartbeat():
+    assert (
+        _extract_device_prefix("sensor.aqara_tvoc_air_quality_monitor_wen_du")
+        == "aqara_tvoc_air_quality_monitor"
+    )
+    fusion = SensorFusion()
+    resolved = resolve_control_profile(HeatingSystemProfile())
+    now = datetime(2026, 12, 31, 11, 30, tzinfo=timezone.utc)
+    stale_ts = now - timedelta(minutes=resolved.sensor_stale_minutes + 15)
+    fresh_ts = now - timedelta(minutes=2)
+    rooms = [
+        RoomSensorConfig(
+            id="living",
+            name="客厅",
+            temp_entity="sensor.aqara_tvoc_air_quality_monitor_wen_du",
+            humidity_entity=None,
+            default_weight=1.0,
+        ),
+    ]
+    states = {
+        "sensor.aqara_tvoc_air_quality_monitor_wen_du": {
+            "state": "20.24",
+            "last_updated": stale_ts.isoformat(),
+        },
+        "sensor.aqara_tvoc_air_quality_monitor_shi_du": {
+            "state": "52.88",
+            "last_updated": fresh_ts.isoformat(),
+        },
+    }
+    w_temp, _, readings = fusion.compute(
+        now, states, rooms, {"living": 1.0}, resolved, True, 60.0, 5.0, 0.04, 0.028, 30.0
+    )
+    living = next(r for r in readings if r.id == "living")
+    assert living.stale is False
+    assert living.active_source == "primary"
+    assert w_temp == 20.24
+

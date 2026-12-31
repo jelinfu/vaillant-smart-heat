@@ -42,7 +42,7 @@ def _extract_device_prefix(entity_id: str) -> Optional[str]:
     if not entity_id:
         return None
     obj = entity_id.split(".", 1)[-1].lower()
-    prefix = re.sub(r"_(temperature|temp)(?:_p_\d+_\d+)?$", "", obj)
+    prefix = re.sub(r"_(temperature|temp|wen_du)(?:_p_\d+_\d+)?$", "", obj)
     if prefix == obj or len(prefix) < 6:
         return None
     return prefix
