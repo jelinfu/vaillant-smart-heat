@@ -5,12 +5,15 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 import math
 import os
 from pathlib import Path
 import sqlite3
 import threading
 from typing import Any, Dict, Iterator, List, Optional
+
+logger = logging.getLogger("smartheat.database")
 
 from .clock import BEIJING_TZ, Clock, SystemClock
 from .migration import backup_v4_before_ddl_if_needed, migrate_v4_to_v5_if_needed
@@ -582,8 +585,11 @@ class Database:
         except sqlite3.OperationalError:
             pass
         if (tel_del + act_del) > 500:
-            with self._connect() as conn:
-                conn.execute("VACUUM;")
+            try:
+                with self._connect() as conn:
+                    conn.execute("VACUUM;")
+            except sqlite3.OperationalError as exc:
+                logger.warning("SQLite VACUUM skipped due to operational error: %s", exc)
         return {"telemetry_deleted": tel_del, "actions_deleted": act_del}
 
     def insert_action(

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle, Zap } from 'lucide-react';
 
 interface GlassConfirmModalProps {
@@ -14,6 +14,9 @@ interface GlassConfirmModalProps {
   onCancel: () => void;
 }
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export const GlassConfirmModal: React.FC<GlassConfirmModalProps> = ({
   open,
   title,
@@ -27,6 +30,11 @@ export const GlassConfirmModal: React.FC<GlassConfirmModalProps> = ({
   onCancel,
 }) => {
   const [rendered, setRendered] = useState(open);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevFocusedRef = useRef<HTMLElement | null>(null);
+  const titleId = useId();
+  const descId = useId();
 
   useEffect(() => {
     if (open) {
@@ -41,13 +49,60 @@ export const GlassConfirmModal: React.FC<GlassConfirmModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+
+    prevFocusedRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const focusTimer = window.setTimeout(() => {
+      if (cancelBtnRef.current && !cancelBtnRef.current.disabled) {
+        cancelBtnRef.current.focus();
+      } else {
+        const firstFocusable = panelRef.current?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+        firstFocusable?.focus();
+      }
+    }, 0);
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !busy) {
+        e.preventDefault();
         onCancel();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const panel = panelRef.current;
+        if (!panel) return;
+        const focusables = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+        if (focusables.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey) {
+          if (active === first || !panel.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !panel.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+      if (prevFocusedRef.current && prevFocusedRef.current.isConnected) {
+        prevFocusedRef.current.focus();
+      }
+    };
   }, [open, busy, onCancel]);
 
   if (!rendered && !open) {
@@ -61,7 +116,8 @@ export const GlassConfirmModal: React.FC<GlassConfirmModalProps> = ({
       data-open={open ? 'true' : 'false'}
       role="dialog"
       aria-modal="true"
-      aria-label={title}
+      aria-labelledby={titleId}
+      aria-describedby={description ? descId : undefined}
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) {
           onCancel();
@@ -70,12 +126,14 @@ export const GlassConfirmModal: React.FC<GlassConfirmModalProps> = ({
       className="glass-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
     >
       <div
+        ref={panelRef}
         className={`glass-modal-panel glass-surface w-full max-w-md rounded-[28px] p-5 sm:p-6 ${
           isDanger ? '!border-rose-300/35' : '!border-[#ffce8c]/35'
         }`}
       >
         <div className="flex items-start gap-3">
           <div
+            aria-hidden="true"
             className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border ${
               isDanger
                 ? 'border-rose-300/35 bg-rose-500/16 text-rose-200'
@@ -85,11 +143,16 @@ export const GlassConfirmModal: React.FC<GlassConfirmModalProps> = ({
             {isDanger ? <AlertTriangle className="h-5 w-5" /> : <Zap className="h-5 w-5" />}
           </div>
           <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-semibold tracking-[-0.015em] text-[#FFF9F0] sm:text-base">
+            <h3
+              id={titleId}
+              className="text-sm font-semibold tracking-[-0.015em] text-[#FFF9F0] sm:text-base"
+            >
               {title}
             </h3>
             {description && (
-              <p className="mt-1.5 text-xs leading-relaxed text-[#E6D2BA]/85">{description}</p>
+              <p id={descId} className="mt-1.5 text-xs leading-relaxed text-[#E6D2BA]/85">
+                {description}
+              </p>
             )}
             {bullets && bullets.length > 0 && (
               <ul className="mt-2.5 list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-[#E6D2BA]/82">
@@ -102,6 +165,7 @@ export const GlassConfirmModal: React.FC<GlassConfirmModalProps> = ({
         </div>
         <div className="mt-5 flex items-center justify-end gap-2.5">
           <button
+            ref={cancelBtnRef}
             type="button"
             disabled={busy}
             onClick={onCancel}

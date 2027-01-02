@@ -5,12 +5,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import sqlite3
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .clock import SystemClock
+from .numerics import safe_float as _num_safe_float
 from .models import (
     AppConfig,
     EntityBinding,
@@ -170,27 +172,72 @@ def _create_atomic_v4_backup(db_path: Path, conn: sqlite3.Connection) -> Optiona
     backup_path = db_path.with_name("smartheat.v4.bak.db")
     if backup_path.exists():
         return backup_path
-    bak_conn = sqlite3.connect(str(backup_path))
+    tmp_path = backup_path.with_name(f"{backup_path.name}.tmp")
+    bak_conn: Optional[sqlite3.Connection] = None
     try:
+        if tmp_path.exists():
+            tmp_path.unlink()
+        bak_conn = sqlite3.connect(str(tmp_path))
         conn.backup(bak_conn)
-    finally:
+        bak_conn.commit()
         bak_conn.close()
+        bak_conn = None
+        os.replace(tmp_path, backup_path)
+    except Exception:
+        if bak_conn is not None:
+            try:
+                bak_conn.close()
+            except sqlite3.Error:
+                pass
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
     logger.info("Created atomic V4 backup at %s", backup_path)
     return backup_path
 
 
 def _safe_float(val: Any) -> Optional[float]:
-    if val is None or isinstance(val, bool):
-        return None
-    try:
-        return float(val)
-    except (TypeError, ValueError):
-        return None
+    return _num_safe_float(val, default=None)
 
 
 def _safe_int(val: Any) -> Optional[int]:
     f = _safe_float(val)
     return int(round(f)) if f is not None else None
+
+
+def _clamp_fan_speeds(
+    raw_normal: Optional[int],
+    raw_boost: Optional[int],
+    raw_high: Optional[int],
+) -> Tuple[int, int, int]:
+    normal = _clamp_int(raw_normal if raw_normal is not None else 25, 1, 100)
+    boost = _clamp_int(raw_boost if raw_boost is not None else 50, normal, 100)
+    high = _clamp_int(raw_high if raw_high is not None else 75, boost, 100)
+    return normal, boost, high
+
+
+def _sanitize_room_dict(raw_room: Dict[str, Any]) -> Dict[str, Any]:
+    room = dict(raw_room)
+    raw_weight = _safe_float(room.get("default_weight"))
+    room["default_weight"] = _clamp_float(raw_weight if raw_weight is not None else 1.0, 0.0, 10.0)
+    fan_raw = room.get("fan")
+    if isinstance(fan_raw, dict):
+        normal, boost, high = _clamp_fan_speeds(
+            _safe_int(fan_raw.get("normal_speed_pct")),
+            _safe_int(fan_raw.get("boost_speed_pct")),
+            _safe_int(fan_raw.get("high_speed_pct")),
+        )
+        fan = dict(fan_raw)
+        fan["normal_speed_pct"] = normal
+        fan["boost_speed_pct"] = boost
+        fan["high_speed_pct"] = high
+        fan["quiet_start"] = _safe_hhmm(fan_raw.get("quiet_start"), "22:00")
+        fan["quiet_end"] = _safe_hhmm(fan_raw.get("quiet_end"), "07:00")
+        room["fan"] = fan
+    return room
 
 
 def _migrate_v4_config_dict(raw: Dict[str, Any]) -> AppConfig:
@@ -226,12 +273,13 @@ def _migrate_v4_config_dict(raw: Dict[str, Any]) -> AppConfig:
                 raw_high = _safe_int(beta_raw.get("high_speed_pct"))
                 if raw_high is None:
                     raw_high = _safe_int(beta_raw.get("preheat_unoccupied_speed_pct"))
+                normal, boost, high = _clamp_fan_speeds(raw_normal, raw_boost, raw_high)
                 target_room["fan"] = RoomFanConfig(
                     enabled=bool(beta_raw.get("enabled", False) and beta_raw.get("fan_enabled", True)),
                     fan_entity=fan_eid,
-                    normal_speed_pct=_clamp_int(raw_normal if raw_normal is not None else 25, 1, 100),
-                    boost_speed_pct=_clamp_int(raw_boost if raw_boost is not None else 50, 1, 100),
-                    high_speed_pct=_clamp_int(raw_high if raw_high is not None else 75, 1, 100),
+                    normal_speed_pct=normal,
+                    boost_speed_pct=boost,
+                    high_speed_pct=high,
                     allow_occupied_high_speed=bool(beta_raw.get("allow_occupied_high_speed", True)),
                     quiet_hours_enabled=bool(beta_raw.get("quiet_hours_enabled", True)),
                     quiet_start=_safe_hhmm(beta_raw.get("quiet_start"), "22:00"),
@@ -240,7 +288,7 @@ def _migrate_v4_config_dict(raw: Dict[str, Any]) -> AppConfig:
 
     rooms: List[RoomSensorConfig] = []
     for r in rooms_raw:
-        rooms.append(RoomSensorConfig.model_validate(r))
+        rooms.append(RoomSensorConfig.model_validate(_sanitize_room_dict(r)))
     entities_raw["rooms"] = [r.model_dump() for r in rooms]
     entities = EntityBinding.model_validate(entities_raw)
 
@@ -272,7 +320,7 @@ def _migrate_v4_config_dict(raw: Dict[str, Any]) -> AppConfig:
         leave_early_minutes=_clamp_int(raw_leave if raw_leave is not None else 60, 0, 180),
         commute_minutes=_clamp_int(raw_commute if raw_commute is not None else 35, 0, 180),
         preheat_grace_minutes=_clamp_int(raw_grace if raw_grace is not None else 45, 0, 180),
-        eco_target_temp=_clamp_float(raw_eco if raw_eco is not None else 19.9, 15.0, 25.0),
+        eco_target_temp=_clamp_float(raw_eco if raw_eco is not None else 19.9, 18.0, 25.0),
         away_mode_scope=wcal.get("away_mode_scope", "shift_only")
         if wcal.get("away_mode_scope") in ("shift_only", "any_away")
         else "shift_only",

@@ -21,13 +21,16 @@ import { BoilerTelemetryCard } from '../components/dashboard/BoilerTelemetryCard
 import { GlassGlintLayer, useGlassGlint } from '../components/GlassGlintLayer';
 import { WeatherWeekCard } from '../components/WeatherWeekCard';
 import { useBeijingClock } from '../hooks/useBeijingClock';
+import type { BeijingClockValue } from '../hooks/useBeijingClock';
+import { formatBeijingHM } from '../utils/time';
 import type { ControlSnapshot } from '../types';
 
 interface DashboardProps {
   snapshot: ControlSnapshot;
-  onQuickOverride: (target: number) => Promise<void>;
-  onClearOverride: () => Promise<void>;
-  onControlDHW: (body: { operation_mode?: 'on' | 'off'; temperature?: number }) => Promise<void>;
+  clock?: BeijingClockValue;
+  onQuickOverride: (target: number) => Promise<boolean | void>;
+  onClearOverride: () => Promise<boolean | void>;
+  onControlDHW: (body: { operation_mode?: 'on' | 'off'; temperature?: number }) => Promise<boolean | void>;
   onComingHome?: () => Promise<void>;
   onCancelBoost?: () => Promise<void>;
   onHeroClockVisibilityChange?: (visible: boolean) => void;
@@ -52,6 +55,7 @@ const FAN_BADGE_LABELS: Record<string, { text: string; cls: string }> = {
 
 export const Dashboard: React.FC<DashboardProps> = ({
   snapshot,
+  clock: clockProp,
   onQuickOverride,
   onClearOverride,
   onControlDHW,
@@ -77,7 +81,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
     snapshot.weighted_temp !== null && snapshot.weighted_temp !== undefined
       ? snapshot.weighted_temp.toFixed(1)
       : '--';
-  const clock = useBeijingClock(snapshot.timestamp);
+  const localClock = useBeijingClock(snapshot.timestamp, !clockProp);
+  const clock = clockProp ?? localClock;
   const heroClockRef = useRef<HTMLDivElement | null>(null);
   const { orbRef: heroGlintRef, glintHandlers: heroGlintHandlers } = useGlassGlint();
 
@@ -89,6 +94,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const dhwTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dhwTempSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dhwModeSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const overrideSeqRef = useRef(0);
+  const dhwTempSeqRef = useRef(0);
+  const dhwModeSeqRef = useRef(0);
 
   useEffect(() => {
     const el = heroClockRef.current;
@@ -155,13 +163,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const displayedTarget = pendingTarget ?? snapshot.target_temp;
 
-  const formatOverrideExpiry = (expiresAt?: string | null): string | null => {
-    if (!expiresAt) return null;
-    const d = new Date(expiresAt);
-    if (Number.isNaN(d.getTime())) return null;
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  };
-  const overrideUntil = formatOverrideExpiry(snapshot.manual_override.expires_at);
+  const overrideUntil = formatBeijingHM(snapshot.manual_override.expires_at);
 
   const nudgeTarget = (delta: number) => {
     const base = pendingTarget ?? snapshot.target_temp;
@@ -171,23 +173,47 @@ export const Dashboard: React.FC<DashboardProps> = ({
     if (debounceTimerRef.current !== null) {
       clearTimeout(debounceTimerRef.current);
     }
+    const seq = ++overrideSeqRef.current;
     debounceTimerRef.current = setTimeout(async () => {
       debounceTimerRef.current = null;
       try {
-        await onQuickOverride(next);
-      } finally {
+        const ok = await onQuickOverride(next);
+        if (overrideSeqRef.current !== seq) return;
+        if (ok === false) {
+          setPendingTarget(null);
+          return;
+        }
         setPendingTarget(null);
+      } catch {
+        if (overrideSeqRef.current === seq) {
+          setPendingTarget(null);
+        }
       }
     }, 350);
   };
 
   const handleClear = async () => {
+    overrideSeqRef.current += 1;
     if (debounceTimerRef.current !== null) {
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
     setPendingTarget(null);
     await onClearOverride();
+  };
+
+  const clearDhwTempSyncTimer = () => {
+    if (dhwTempSyncTimerRef.current !== null) {
+      clearTimeout(dhwTempSyncTimerRef.current);
+      dhwTempSyncTimerRef.current = null;
+    }
+  };
+
+  const clearDhwModeSyncTimer = () => {
+    if (dhwModeSyncTimerRef.current !== null) {
+      clearTimeout(dhwModeSyncTimerRef.current);
+      dhwModeSyncTimerRef.current = null;
+    }
   };
 
   const dhwMin = boiler.dhw_min_temp ?? 35;
@@ -204,32 +230,61 @@ export const Dashboard: React.FC<DashboardProps> = ({
     if (dhwTimerRef.current !== null) {
       clearTimeout(dhwTimerRef.current);
     }
+    const seq = ++dhwTempSeqRef.current;
     dhwTimerRef.current = setTimeout(async () => {
       dhwTimerRef.current = null;
+      if (dhwTempSeqRef.current !== seq) return;
       setSyncingDhwTemp(next);
       setPendingDhwTemp(null);
-      if (dhwTempSyncTimerRef.current !== null) {
-        clearTimeout(dhwTempSyncTimerRef.current);
-      }
+      clearDhwTempSyncTimer();
       dhwTempSyncTimerRef.current = setTimeout(() => {
         dhwTempSyncTimerRef.current = null;
-        setSyncingDhwTemp(null);
+        if (dhwTempSeqRef.current === seq) {
+          setSyncingDhwTemp(null);
+        }
       }, 15000);
-      await onControlDHW({ temperature: next });
+      try {
+        const ok = await onControlDHW({ temperature: next });
+        if (dhwTempSeqRef.current !== seq) return;
+        if (ok === false) {
+          clearDhwTempSyncTimer();
+          setSyncingDhwTemp(null);
+          setPendingDhwTemp(null);
+        }
+      } catch {
+        if (dhwTempSeqRef.current === seq) {
+          clearDhwTempSyncTimer();
+          setSyncingDhwTemp(null);
+          setPendingDhwTemp(null);
+        }
+      }
     }, 350);
   };
 
   const toggleDhwMode = async () => {
     const nextMode: 'on' | 'off' = dhwIsOn ? 'off' : 'on';
+    const seq = ++dhwModeSeqRef.current;
     setSyncingDhwMode(nextMode);
-    if (dhwModeSyncTimerRef.current !== null) {
-      clearTimeout(dhwModeSyncTimerRef.current);
-    }
+    clearDhwModeSyncTimer();
     dhwModeSyncTimerRef.current = setTimeout(() => {
       dhwModeSyncTimerRef.current = null;
-      setSyncingDhwMode(null);
+      if (dhwModeSeqRef.current === seq) {
+        setSyncingDhwMode(null);
+      }
     }, 15000);
-    await onControlDHW({ operation_mode: nextMode });
+    try {
+      const ok = await onControlDHW({ operation_mode: nextMode });
+      if (dhwModeSeqRef.current !== seq) return;
+      if (ok === false) {
+        clearDhwModeSyncTimer();
+        setSyncingDhwMode(null);
+      }
+    } catch {
+      if (dhwModeSeqRef.current === seq) {
+        clearDhwModeSyncTimer();
+        setSyncingDhwMode(null);
+      }
+    }
   };
 
   const allFaults = [...(boiler.boiler_faults ?? []), ...(boiler.gateway_faults ?? [])];
@@ -489,9 +544,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
               )}
               <div className="mt-2.5 flex items-center justify-between gap-3 sm:justify-center">
                 <button
+                  type="button"
                   disabled={busy || displayedTarget <= 12.0}
                   onClick={() => nudgeTarget(-0.1)}
                   className="glass-button flex h-11 w-11 items-center justify-center rounded-2xl text-[#FFF9F0] disabled:opacity-45"
+                  aria-label="目标室温降温 0.1 摄氏度"
                   title="降温 0.1°C"
                 >
                   <Minus className="h-4 w-4" />
@@ -501,9 +558,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   <span className="ml-0.5 text-sm text-[#E6D2BA]/70">°C</span>
                 </div>
                 <button
+                  type="button"
                   disabled={busy || displayedTarget >= 28.0}
                   onClick={() => nudgeTarget(0.1)}
                   className="glass-button flex h-11 w-11 items-center justify-center rounded-2xl text-[#FFF9F0] disabled:opacity-45"
+                  aria-label="目标室温升温 0.1 摄氏度"
                   title="升温 0.1°C"
                 >
                   <Plus className="h-4 w-4" />

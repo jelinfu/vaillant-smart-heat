@@ -1,7 +1,7 @@
 FROM --platform=$BUILDPLATFORM node:20-alpine AS frontend-builder
 WORKDIR /build
 COPY frontend/package*.json ./
-RUN npm install --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
@@ -24,4 +24,6 @@ COPY run.sh /run.sh
 RUN chmod +x /run.sh
 
 EXPOSE 8099
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8099/api/health", timeout=5)' || exit 1
 CMD ["/run.sh"]

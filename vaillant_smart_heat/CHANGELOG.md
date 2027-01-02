@@ -1,5 +1,32 @@
 # 更新日志 · Changelog
 
+## 5.1.0 (2027-01-02)
+
+汇总实施 **V5.0.6 + V5.1 全量审查加固项**（不包含 v5.2 长期规划项，如后端单一 Schema 动态表单下发、ICS `RRULE` 周期展开、分段阶梯计费及 8099 非 Ingress 可选鉴权/loopback 开关；保留 `:5.0.5` 随时回退）：
+
+- **安全与隐私**
+  - **凭据响应脱敏与只写契约**：`HAConfig` / `OccupancyConfig` 新增 `ha_token_configured` 与 `ics_url_configured`，所有返回 `AppConfig` 的接口统一经 `redact_app_config()` 剥离明文令牌与 ICS 链接；前端改为密码框留空保持不变、显式清除开关交互。
+  - **异常与日志敏感信息脱敏**：新增 `numerics.py` 的 `sanitize_sensitive_text()`，剥离 `http(s)://`、`webcal://` 与 `Bearer` 凭证，API 上游 `502` 等错误响应截断脱敏，防止私有日历 URL 经 API/WS/推送泄露。
+  - **CORS 收窄与 SPA 路径穿越防护**：`main.py` 默认不再挂载 `allow_origins=["*"]` + `allow_credentials=True`（仅在显式配置 `SMARTHEAT_CORS_ORIGINS` 时按需开启）；`serve_spa` 使用 `resolve().is_relative_to()` 阻止越界文件读取。
+- **控制闭环与热力学**
+  - **全链路数值有限性与防时钟回拨**：新增 `safe_float()`（拒绝 `bool`、`unavailable`/`unknown`、`NaN`/`Inf`）与 `safe_elapsed_sec()`，全量覆盖 `boiler_parser.py`、`boiler_strategy.py`、`thermal_fsm.py`、`fan_synergy.py` 与 `engine.py`（防范 NTP 时钟回拨误丢热态、负积分或冷却/确认倒计时异常；重启恢复容忍 ≤5 分钟轻微回拨）。
+  - **威能实体作用域、驱动单一真源与并发锁**：`boiler_parser.py` 新增 `is_boiler_entity_in_scope` 防止第三方 `*_cloud_connection` 实体误触发 `gateway_offline`，过滤负压毛刺；`thermal_fsm.py` 复用 `ActuatorDriver.resolve_driver_mode()` 作为驱动模式单一真源（修复 `heating_curve` 对账错配）并完善 `weighted_temp is None` 防护；`engine.py` 所有公共写接口统一持 `_step_lock`（无死锁 `_step_once_locked()`），修复 `shadow` 模式停用风扇误下发停机、`test_room_fan` 闭包陈旧配置与 WS 去抖重入防丢事件，天气拉取失败保留旧缓存并缩短至 2 分钟退避。
+  - **契约校验与宠物友好护栏**：`models.py` 补齐 `ScheduleBlock` 时间/星期、`RoomFanConfig` 档位单调性、`GasBillingConfig` 阶梯顺序、`ReliabilityConfig` 故障温度关系校验，并为 `eco_target_temp` 增设后端下限护栏（`ge=18.0`，默认保持温和 `19.9°C`）。
+  - **平台连接与持久化可靠性**：`ha_client.py` 透传 `force_refresh`、WS 重连后失效全量状态缓存并补充握手超时、惰性初始化会话锁及 Python 3.9 `asyncio.TimeoutError` 兼容；`migration.py` 采用 `.tmp` + `os.replace` 原子备份并对脏老库房间/风扇参数做夹钳；`database.py` 为 `VACUUM;` 增加 `OperationalError` 容错；WS `finally` 块回收已取消任务且 `scope` 收窄为 `Literal["today", "rolling"]`。
+- **感知与能耗算法**
+  - **传感器融合、实体发现、排程与时钟加固**：`fusion.py` 预热过滤非 `clean` 遥测并限制兄弟前缀/湿度心跳兜底最长 `sensor_stale_minutes * 2`（防无限掩盖温度卡死）；`discovery.py` 收紧 `unit == "%"` 湿度匹配、扩展排除家电/水温关键词并去重 `room_id` 冲突；`schedule_engine.py` 统一夜间判定、按 `days` 过滤前驱/空白回退并按墙钟日期计算睡前滑行避免 DST 偏移；`clock.py` 修复 `resolve_local_time` 对显式 UTC 时区误转北京时间。
+  - **燃气账本与阶梯计费防双倍计费**：`gas_ledger.py` 收紧日表归零重置判定（防小幅回退双倍计费）、`bootstrap_ch_ledger_from_telemetry` 补齐 `last_year_bj` 跨年保护并确保归零落盘；`billing.py` 拒绝将缺失（`None`）累计读数静默折算为 `0.0` 锚定，计费全程保留高精度未舍入中间值仅在输出时舍入 2 位小数。
+  - **回放沙盒、自学习、水力顾问与异步通知**：`replay.py` 固定同一物理锅炉模型 `high_output_boiler`（支持透传 `short_cycle_model`）并将空库 24h 室外温改为连续正弦曲线修复 19:00 断崖；`learner.py` 排除 `preheat`/`arrival_boost`/`commute_preheat`/`preheat_boost` 瞬态阶段并统一 UTC 时间解析；`hydronic.py` 过滤 `bool`/`NaN`、动态化分析窗口文案并修复零值比率误覆盖；`notifier.py` 统一 URL 脱敏与 UTC 归一化，支持 `background` 异步后台投递及 `export_cooldown_state`/`restore_cooldown_state` 冷却态持久化。
+  - **ICS 拉取防护**：`occupancy.py` 为 `fetch_ics_text` 增加 2MB 读取上限与异常脱敏，同步脱敏 `calendar_warning`。
+- **前端体验与无障碍**
+  - **交互竞态、草稿保护与专家边界对齐**：`SetupWizard` 与 `ReliabilitySection` 引入 `isDirty` 草稿保护；`SystemProfileSection` 与 `ReplaySandboxCard` 对齐后端参数上下限并消除双重类型断言；`Dashboard` 修复乐观更新并发回滚竞态；`Schedule` 按目标日星期过滤预览并校验非空星期；`Analytics` 切换时间窗支持 `AbortController` 取消并展示可见错误，图表区间改用唯一时间戳键。
+  - **网络弹性、大组件拆分与无障碍（a11y）**：`api.ts` 封装 15s 默认超时、`AbortSignal` 与 WS 指数退避重连并在顶栏提示断连状态；抽离 `src/utils/time.ts` 统一北京时间格式；拆分 `RoomSensorsSection.tsx` 为高内聚子模块；`GlassConfirmModal` 补齐聚焦、Focus Trap、ESC 关闭与滚动锁定，补充 `aria-label`、`aria-current`、`aria-live` 及 `prefers-reduced-motion` 下禁用 `.animate-spin`。
+- **工程与发布加固**
+  - **依赖拆分与镜像瘦身**：将 `pytest`、`httpx` 从 `backend/requirements.txt` 移至新增的 `backend/requirements-dev.txt`（`-r requirements.txt`），保持两份文件全部依赖严格 `==` 锁死。
+  - **Dockerfile 与启动迁移加固**：构建阶段改为 `npm ci --no-audit --no-fund`，生产镜像增设基于 Python 标准库 `/api/health` 的 `HEALTHCHECK`；`run.sh` 初始导入 `/share/.../smartheat.db` 时同步复制伴生 `-wal` / `-shm` 文件防止 WAL 数据丢失，保留 `log_level` 白名单与 `exec` PID 1 语义。
+  - **CI 最小权限与 6 处版本门禁**：`.github/workflows/build.yaml` 将 `packages: write` 下放至 `build` job，测试改用 `requirements-dev.txt`，前端改用 `npm ci`，并新增 6 处版本号一致性校验（校验 `config.yaml`、`backend/app/version.py`、`frontend/package.json`、`frontend/src/App.tsx`、`CHANGELOG.md` 一致及 `main.py` / `routes.py` 引用 `APP_VERSION`）。
+  - **文档同步**：更新 `AGENTS.md` 与 `DOCS.md` 以准确反映 V5.1 模块清单（含 `version.py` 单一真源说明、产品边界与安全说明）。
+
 ## 5.0.5 (2026-12-31)
 
 针对切换 Aqara Zigbee（Matter）主温湿度传感器时的实体绑定体验与后端拼音后缀识别修复（保留 `:5.0.4` 随时回退）：

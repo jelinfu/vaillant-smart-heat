@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -8,6 +8,7 @@ import {
   Radar,
   Save,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
 import { GlassConfirmModal } from '../components/GlassConfirmModal';
@@ -31,8 +32,16 @@ interface SetupWizardProps {
   onRefresh: () => Promise<void>;
 }
 
+function normalizeHaForForm(src: HAConfig): HAConfig {
+  return {
+    ...src,
+    ha_token: '',
+    ha_token_configured: Boolean(src.ha_token_configured),
+  };
+}
+
 export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRefresh }) => {
-  const [ha, setHa] = useState<HAConfig>(config.ha);
+  const [ha, setHa] = useState<HAConfig>(() => normalizeHaForForm(config.ha));
   const [entities, setEntities] = useState<EntityBinding>(config.entities);
   const [profile, setProfile] = useState<HeatingSystemProfile>(config.profile);
   const [scanResult, setScanResult] = useState<DiscoveredEntities | null>(null);
@@ -49,7 +58,19 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
     tone?: 'amber' | 'danger';
     onConfirm: () => Promise<void> | void;
   } | null>(null);
-  const prevConfigJsonRef = useRef<string>(JSON.stringify(config));
+  const serverHaJsonRef = useRef<string>(JSON.stringify(normalizeHaForForm(config.ha)));
+  const serverEntitiesJsonRef = useRef<string>(JSON.stringify(config.entities));
+  const serverProfileJsonRef = useRef<string>(JSON.stringify(config.profile));
+
+  const haDirty = useMemo(() => JSON.stringify(ha) !== serverHaJsonRef.current, [ha]);
+  const entitiesDirty = useMemo(
+    () => JSON.stringify(entities) !== serverEntitiesJsonRef.current,
+    [entities]
+  );
+  const profileDirty = useMemo(
+    () => JSON.stringify(profile) !== serverProfileJsonRef.current,
+    [profile]
+  );
 
   const showToast = (text: string, ok = true) => setToast({ ok, text });
 
@@ -88,14 +109,23 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
   };
 
   useEffect(() => {
-    const incoming = JSON.stringify(config);
-    if (incoming !== prevConfigJsonRef.current) {
-      prevConfigJsonRef.current = incoming;
-      setHa(config.ha);
+    const normalizedHa = normalizeHaForForm(config.ha);
+    const nextHaJson = JSON.stringify(normalizedHa);
+    if (nextHaJson !== serverHaJsonRef.current && !haDirty) {
+      serverHaJsonRef.current = nextHaJson;
+      setHa(normalizedHa);
+    }
+    const nextEntJson = JSON.stringify(config.entities);
+    if (nextEntJson !== serverEntitiesJsonRef.current && !entitiesDirty) {
+      serverEntitiesJsonRef.current = nextEntJson;
       setEntities(config.entities);
+    }
+    const nextProfJson = JSON.stringify(config.profile);
+    if (nextProfJson !== serverProfileJsonRef.current && !profileDirty) {
+      serverProfileJsonRef.current = nextProfJson;
       setProfile(config.profile);
     }
-  }, [config]);
+  }, [config, haDirty, entitiesDirty, profileDirty]);
 
   useEffect(() => {
     api
@@ -108,11 +138,17 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
       .catch(() => {});
   }, []);
 
+  const buildHaPayload = (): HAConfig => ({
+    ...ha,
+    ha_token: ha.ha_token,
+    ha_token_configured: Boolean(ha.ha_token_configured),
+  });
+
   const handleTest = async () => {
     setBusy(true);
     setTestResult(null);
     try {
-      const res = await api.testHAConnection(ha);
+      const res = await api.testHAConnection(buildHaPayload());
       setTestResult(res);
     } catch (e: unknown) {
       setTestResult({ ok: false, message: e instanceof Error ? e.message : '测试失败' });
@@ -125,7 +161,10 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
     setBusy(true);
     setToast(null);
     try {
-      await api.saveHAConfig(ha);
+      const saved = await api.saveHAConfig(buildHaPayload());
+      const normalized = normalizeHaForForm(saved.ha);
+      serverHaJsonRef.current = JSON.stringify(normalized);
+      setHa(normalized);
       const [scanned, notifyRes] = await Promise.all([
         api.scanEntities(),
         api.getNotifyServices().catch(() => ({ services: [] })),
@@ -147,7 +186,10 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
     setBusy(true);
     setToast(null);
     try {
-      await api.saveHAConfig(ha);
+      const saved = await api.saveHAConfig(buildHaPayload());
+      const normalized = normalizeHaForForm(saved.ha);
+      serverHaJsonRef.current = JSON.stringify(normalized);
+      setHa(normalized);
       const res = await api.sendTestNotification();
       showToast(res.message, res.ok);
       await onRefresh();
@@ -179,7 +221,9 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
     setBusy(true);
     setToast(null);
     try {
-      await api.saveEntities(entities);
+      const saved = await api.saveEntities(entities);
+      serverEntitiesJsonRef.current = JSON.stringify(saved.entities);
+      setEntities(saved.entities);
       showToast('威能与房间传感器绑定已保存并立即应用到控温引擎。', true);
       await onRefresh();
     } catch (e: unknown) {
@@ -220,7 +264,9 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
     setBusy(true);
     setToast(null);
     try {
-      await api.saveProfile(profile);
+      const saved = await api.saveProfile(profile);
+      serverProfileJsonRef.current = JSON.stringify(saved.profile);
+      setProfile(saved.profile);
       showToast('锅炉物理画像、舒适预设与覆盖参数已保存并生效。', true);
       await onRefresh();
     } catch (e: unknown) {
@@ -242,6 +288,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
         setToast(null);
         try {
           const updated = await api.resetExpertOverrides();
+          serverProfileJsonRef.current = JSON.stringify(updated.profile);
           setProfile(updated.profile);
           showToast('已清空全部手动覆盖，恢复推荐预设值。', true);
           await onRefresh();
@@ -265,18 +312,30 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
     <div className="space-y-6">
       {toast && (
         <div
-          className={`flex items-center gap-2 rounded-2xl border px-4 py-3 text-xs ${
+          role="status"
+          aria-live="polite"
+          className={`flex items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-xs ${
             toast.ok
               ? 'border-amber-300/30 bg-amber-500/10 text-amber-200'
               : 'border-rose-400/35 bg-rose-500/12 text-rose-300'
           }`}
         >
-          {toast.ok ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-400" />
-          ) : (
-            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
-          )}
-          <span>{toast.text}</span>
+          <div className="flex items-center gap-2">
+            {toast.ok ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-400" />
+            ) : (
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            )}
+            <span>{toast.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="关闭提示"
+            className="shrink-0 rounded-lg p-1 text-current opacity-75 hover:bg-white/10 hover:opacity-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
@@ -350,8 +409,11 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
           {ha.connection_mode === 'ha' && (
             <>
               <div>
-                <label className="mb-1.5 block text-xs text-[#D8C2AA]/72">Home Assistant URL</label>
+                <label htmlFor="setup-ha-url" className="mb-1.5 block text-xs text-[#D8C2AA]/72">
+                  Home Assistant URL
+                </label>
                 <input
+                  id="setup-ha-url"
                   value={ha.ha_url}
                   onChange={(e) => setHa({ ...ha, ha_url: e.target.value })}
                   placeholder="例如 http://homeassistant.local:8123 或 http://192.168.1.100:8123"
@@ -359,14 +421,43 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ config, snapshot, onRe
                 />
               </div>
               <div>
-                <label className="mb-1.5 block text-xs text-[#D8C2AA]/72">长期访问令牌 (Long-Lived Access Token)</label>
+                <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+                  <label htmlFor="setup-ha-token" className="text-[#D8C2AA]/72">
+                    长期访问令牌 (Long-Lived Access Token)
+                  </label>
+                  {ha.ha_token_configured && (
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-full border border-emerald-300/30 bg-emerald-400/15 px-2 py-0.5 text-[10px] font-medium text-[#A8E8CA]">
+                        已配置
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setHa({ ...ha, ha_token: '', ha_token_configured: false })}
+                        className="text-[11px] text-rose-300 hover:underline"
+                      >
+                        清除令牌
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <input
+                  id="setup-ha-token"
                   type="password"
+                  autoComplete="new-password"
                   value={ha.ha_token}
                   onChange={(e) => setHa({ ...ha, ha_token: e.target.value })}
-                  placeholder="eyJhbGciOi..."
+                  placeholder={
+                    ha.ha_token_configured
+                      ? '已配置（留空保持不变，输入新值将覆盖）'
+                      : 'eyJhbGciOi...'
+                  }
                   className="w-full rounded-xl glass-input px-3 py-2 text-xs"
                 />
+                {ha.ha_token_configured && (
+                  <p className="mt-1 text-[11px] text-[#D8C2AA]/65">
+                    已配置（留空保持不变，输入新值将覆盖）。若需移除请在上方点击「清除令牌」后保存。
+                  </p>
+                )}
               </div>
             </>
           )}

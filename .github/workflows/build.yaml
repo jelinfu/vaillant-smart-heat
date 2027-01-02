@@ -11,7 +11,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   test:
@@ -19,6 +18,57 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Verify version consistency across 6 release locations
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          root = Path(".")
+          patterns = {
+              "config.yaml": (
+                  root / "vaillant_smart_heat/config.yaml",
+                  re.compile(r'^\s*version:\s*["\']?([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)["\']?', re.M),
+              ),
+              "backend/app/version.py": (
+                  root / "vaillant_smart_heat/backend/app/version.py",
+                  re.compile(r'^APP_VERSION\s*=\s*["\']([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)["\']', re.M),
+              ),
+              "frontend/src/App.tsx": (
+                  root / "vaillant_smart_heat/frontend/src/App.tsx",
+                  re.compile(r"\bV([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)\b"),
+              ),
+              "CHANGELOG.md": (
+                  root / "vaillant_smart_heat/CHANGELOG.md",
+                  re.compile(r"^##\s+v?([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)\b", re.M),
+              ),
+          }
+          versions = {}
+          for name, (path, pat) in patterns.items():
+              text = path.read_text(encoding="utf-8")
+              m = pat.search(text)
+              versions[name] = m.group(1) if m else None
+
+          pkg = json.loads((root / "vaillant_smart_heat/frontend/package.json").read_text(encoding="utf-8"))
+          versions["frontend/package.json"] = pkg.get("version")
+
+          missing = [k for k, v in versions.items() if not v]
+          unique = {v for v in versions.values() if v}
+          if missing or len(unique) != 1:
+              print(f"Version mismatch detected: {versions}", file=sys.stderr)
+              sys.exit(1)
+
+          for rel in ("vaillant_smart_heat/backend/app/main.py", "vaillant_smart_heat/backend/app/api/routes.py"):
+              text = (root / rel).read_text(encoding="utf-8")
+              if not re.search(r"from\s+\.*version\s+import\s+APP_VERSION\b", text) or "APP_VERSION" not in text:
+                  print(f"Missing APP_VERSION reference in {rel}", file=sys.stderr)
+                  sys.exit(1)
+
+          print(f"Version check passed: {next(iter(unique))} ({versions}; main.py & routes.py reference APP_VERSION)")
+          PY
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -29,7 +79,7 @@ jobs:
         working-directory: vaillant_smart_heat/backend
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
           python -m pytest
 
       - name: Set up Node.js 20
@@ -40,11 +90,14 @@ jobs:
       - name: Build frontend
         working-directory: vaillant_smart_heat/frontend
         run: |
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm run build
 
   build:
     needs: test
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

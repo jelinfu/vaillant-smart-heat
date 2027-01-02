@@ -510,6 +510,7 @@ class HAClient:
         self._last_full_sync_at: Optional[datetime] = None
         self._http_session: Optional[aiohttp.ClientSession] = None
         self._http_session_url: str = ""
+        self._session_lock: Optional[asyncio.Lock] = None
         self.on_state_change: Optional[
             Callable[[str, Optional[Dict[str, Any]], Dict[str, Any]], None]
         ] = None
@@ -521,23 +522,34 @@ class HAClient:
 
     async def _get_session(self, base_url: str) -> aiohttp.ClientSession:
         """Return a pooled ClientSession bound to base_url, recreating if closed or URL changed."""
-        if (
-            self._http_session is None
-            or self._http_session.closed
-            or self._http_session_url != base_url
-        ):
-            if self._http_session is not None and not self._http_session.closed:
-                await self._http_session.close()
-            self._http_session = aiohttp.ClientSession(connector=self._make_connector(base_url))
-            self._http_session_url = base_url
-        return self._http_session
+        if self._session_lock is None:
+            self._session_lock = asyncio.Lock()
+        async with self._session_lock:
+            if (
+                self._http_session is None
+                or self._http_session.closed
+                or self._http_session_url != base_url
+            ):
+                old_session = self._http_session
+                self._http_session = aiohttp.ClientSession(connector=self._make_connector(base_url))
+                self._http_session_url = base_url
+                if old_session is not None and not old_session.closed:
+                    await old_session.close()
+            return self._http_session
 
     async def close(self) -> None:
         """Close pooled HTTP client session cleanly."""
-        if self._http_session is not None and not self._http_session.closed:
-            await self._http_session.close()
-        self._http_session = None
-        self._http_session_url = ""
+        if self._session_lock is None:
+            if self._http_session is not None and not self._http_session.closed:
+                await self._http_session.close()
+            self._http_session = None
+            self._http_session_url = ""
+            return
+        async with self._session_lock:
+            if self._http_session is not None and not self._http_session.closed:
+                await self._http_session.close()
+            self._http_session = None
+            self._http_session_url = ""
 
     def _effective_base_and_token(self) -> Dict[str, str]:
         sup_token = os.environ.get("SUPERVISOR_TOKEN")
@@ -615,7 +627,7 @@ class HAClient:
                     self._state_cache = {s["entity_id"]: s for s in states}
                     self._last_full_sync_at = self.clock.now_utc()
                     return states
-            except (aiohttp.ClientError, OSError):
+            except (asyncio.TimeoutError, TimeoutError, aiohttp.ClientError, OSError):
                 if attempt == 0:
                     await asyncio.sleep(0.5)
                     continue
@@ -635,7 +647,10 @@ class HAClient:
         ):
             return self._state_cache
 
-        states = await self.get_states()
+        if force_refresh:
+            states = await self.get_states(force_refresh=True)
+        else:
+            states = await self.get_states()
         if isinstance(states, list):
             self._state_cache = {s["entity_id"]: s for s in states if "entity_id" in s}
         return self._state_cache
@@ -730,7 +745,7 @@ class HAClient:
                             body = await resp.text()
                             raise RuntimeError(f"HA service {domain}.{service} failed ({resp.status}): {body[:200]}")
                         return True
-            except (aiohttp.ClientError, OSError):
+            except (asyncio.TimeoutError, TimeoutError, aiohttp.ClientError, OSError):
                 if attempt == 0:
                     await asyncio.sleep(0.5)
                     continue
@@ -844,15 +859,17 @@ class HAClient:
             try:
                 async with aiohttp.ClientSession(connector=self._make_connector(creds["url"])) as session:
                     async with session.ws_connect(ws_url, heartbeat=30) as ws:
-                        msg = await ws.receive_json()
+                        msg = await asyncio.wait_for(ws.receive_json(), timeout=15)
                         if msg.get("type") == "auth_required":
                             await ws.send_json({"type": "auth", "access_token": creds["token"]})
-                            auth_resp = await ws.receive_json()
+                            auth_resp = await asyncio.wait_for(ws.receive_json(), timeout=15)
                             if auth_resp.get("type") != "auth_ok":
                                 logger.warning("HA WebSocket auth failed: %s", auth_resp)
                                 await asyncio.sleep(15)
                                 continue
 
+                        # Invalidate full-state sync cache after reconnect so next poll refreshes cleanly
+                        self._last_full_sync_at = None
                         self._ws_connected = True
                         backoff = 3
                         await ws.send_json({"id": 1, "type": "subscribe_events", "event_type": "state_changed"})
@@ -879,6 +896,8 @@ class HAClient:
                                 break
             except asyncio.CancelledError:
                 raise
+            except (asyncio.TimeoutError, TimeoutError, aiohttp.ClientError) as exc:
+                logger.debug("HA WebSocket transport/timeout error (%s), retrying in %ss", exc, backoff)
             except Exception as exc:
                 logger.debug("HA WebSocket disconnected (%s), retrying in %ss", exc, backoff)
             finally:

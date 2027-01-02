@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from .models import HydronicBalanceReport, HydronicRoomMetric, RoomSensorConfig, ScheduleBlock
+from .numerics import safe_elapsed_sec, safe_float
 
 TelemetryRowTuple = Tuple[datetime, bool, Dict[str, Any]]
 
@@ -21,15 +22,17 @@ def analyze_hydronic_balance(
     telemetry_rows: List[Dict[str, Any]],
     rooms_cfg: List[RoomSensorConfig],
     schedules: List[ScheduleBlock],
+    window_hours: Optional[int] = None,
 ) -> HydronicBalanceReport:
     """Compare per-room firing heating rates and steady-state spreads to guide TRV/valve tuning."""
     participating: List[RoomSensorConfig] = []
     for r in rooms_cfg:
         if not r.enabled:
             continue
+        def_w = safe_float(r.default_weight, 0.0) or 0.0
         max_w = max(
-            [float(r.default_weight or 0.0)]
-            + [float((blk.room_weights or {}).get(r.id, 0.0) or 0.0) for blk in schedules]
+            [def_w]
+            + [safe_float((blk.room_weights or {}).get(r.id), 0.0) or 0.0 for blk in schedules]
         )
         if max_w > 0.0:
             participating.append(r)
@@ -47,7 +50,7 @@ def analyze_hydronic_balance(
                 HydronicRoomMetric(
                     room_id=r.id,
                     name=r.name,
-                    weight_pct=round(float(r.default_weight or 0.0) * 100),
+                    weight_pct=round((safe_float(r.default_weight, 0.0) or 0.0) * 100),
                 )
                 for r in participating
             ],
@@ -63,9 +66,9 @@ def analyze_hydronic_balance(
             continue
         rtemps = row.get("room_temps") or {}
         for r in participating:
-            val = rtemps.get(r.id)
-            if isinstance(val, (int, float)):
-                mean_acc[r.id].append(float(val))
+            val = safe_float(rtemps.get(r.id))
+            if val is not None:
+                mean_acc[r.id].append(val)
         raw_dated_rows.append((ts, row))
 
     raw_dated_rows.sort(key=lambda item: item[0])
@@ -75,14 +78,12 @@ def analyze_hydronic_balance(
     prev_ts: Optional[datetime] = None
     for ts, row in raw_dated_rows:
         burning = bool(row.get("boiler_burning"))
-        raw_gas = row.get("gas_today_kwh")
-        gas_val = float(raw_gas) if isinstance(raw_gas, (int, float)) else None
-        raw_app = row.get("applied_output")
-        app_val = float(raw_app) if isinstance(raw_app, (int, float)) else None
+        gas_val = safe_float(row.get("gas_today_kwh"))
+        app_val = safe_float(row.get("applied_output"))
 
         gas_increased = False
         if gas_val is not None and prev_gas is not None and prev_ts is not None:
-            dt_min = (ts - prev_ts).total_seconds() / 60.0
+            dt_min = safe_elapsed_sec(ts.timestamp(), prev_ts.timestamp()) / 60.0
             dg = gas_val - prev_gas
             if 0.0 < dt_min <= 15.0 and dg >= 0.05 and (app_val is None or app_val >= 35.0):
                 gas_increased = True
@@ -119,7 +120,7 @@ def analyze_hydronic_balance(
     for ep in episodes:
         avg_temps: List[float] = []
         for _, _, rt in ep:
-            vals = [float(rt[r.id]) for r in participating if isinstance(rt.get(r.id), (int, float))]
+            vals = [v for r in participating if (v := safe_float(rt.get(r.id))) is not None]
             avg_temps.append((sum(vals) / len(vals)) if vals else -999.0)
         peak_avg = max(avg_temps)
         end_idx = len(ep) - 1
@@ -133,10 +134,10 @@ def analyze_hydronic_balance(
             continue
         deltas: Dict[str, float] = {}
         for r in participating:
-            v0 = ep[0][2].get(r.id)
-            v1 = ep[end_idx][2].get(r.id)
-            if isinstance(v0, (int, float)) and isinstance(v1, (int, float)):
-                deltas[r.id] = float(v1) - float(v0)
+            v0 = safe_float(ep[0][2].get(r.id))
+            v1 = safe_float(ep[end_idx][2].get(r.id))
+            if v0 is not None and v1 is not None:
+                deltas[r.id] = v1 - v0
         if len(deltas) < 2:
             continue
         avg_rise = sum(deltas.values()) / len(deltas)
@@ -162,18 +163,19 @@ def analyze_hydronic_balance(
 
     max_rate = max(raw_rates.values()) if raw_rates else 0.0
 
-    total_w = sum(max(0.0, float(r.default_weight or 0.0)) for r in participating)
+    total_w = sum(max(0.0, safe_float(r.default_weight, 0.0) or 0.0) for r in participating)
     metrics: List[HydronicRoomMetric] = []
     for r in participating:
         m = room_means[r.id]
         spread = round(m - house_avg, 2) if (m is not None and house_avg is not None) else None
         rate = raw_rates.get(r.id)
         ratio = (
-            int(round(max(0.0, (rate / max_rate) * 100.0)))
+            int(round(max(0.0, min(100.0, (rate / max_rate) * 100.0))))
             if (rate is not None and max_rate > 0.05)
             else None
         )
-        wpct = round((float(r.default_weight or 0.0) / total_w) * 100) if total_w > 0 else 0
+        rw = max(0.0, safe_float(r.default_weight, 0.0) or 0.0)
+        wpct = round((rw / total_w) * 100) if total_w > 0 else 0
         metrics.append(
             HydronicRoomMetric(
                 room_id=r.id,
@@ -186,6 +188,14 @@ def analyze_hydronic_balance(
             )
         )
 
+    if window_hours is not None and window_hours > 0:
+        win_label = f"近 {int(window_hours)}h"
+    elif len(raw_dated_rows) >= 2:
+        span_h = max(1, int(round((raw_dated_rows[-1][0] - raw_dated_rows[0][0]).total_seconds() / 3600.0)))
+        win_label = f"近 {span_h}h"
+    else:
+        win_label = "当前统计窗口"
+
     if (valid_ep_count < 3 and not (valid_ep_count >= 2 and total_firing_min >= 60)) or len(raw_rates) < 2:
         spread_vals = [m.spread_from_avg_c for m in metrics if m.spread_from_avg_c is not None]
         spread_span = (max(spread_vals) - min(spread_vals)) if len(spread_vals) >= 2 else 0.0
@@ -194,33 +204,49 @@ def analyze_hydronic_balance(
             firing_episodes=valid_ep_count,
             firing_minutes=total_firing_min,
             clean_samples=len(clean_rows),
-            headline=f"近 72h 有效升温波段 {valid_ep_count} 次（累计 {total_firing_min} 分钟），当前稳态室间温差 {spread_span:.2f}°C",
+            headline=f"{win_label} 有效升温波段 {valid_ep_count} 次（累计 {total_firing_min} 分钟），当前稳态室间温差 {spread_span:.2f}°C",
             advice="由于系统长期稳定恒温且间歇小火维持，明显升温波段较少；继续运行积累更多晨起或归家升温段后会自动给出阀门微调建议。",
             rooms=metrics,
         )
 
     with_rates = [m for m in metrics if m.heating_rate_c_per_h is not None and m.rate_ratio_pct is not None]
-    slowest = min(with_rates, key=lambda m: m.rate_ratio_pct or 100)
-    fastest = max(with_rates, key=lambda m: m.rate_ratio_pct or 0)
+    slowest = min(with_rates, key=lambda m: (m.heating_rate_c_per_h if m.heating_rate_c_per_h is not None else 0.0))
+    fastest = max(with_rates, key=lambda m: (m.heating_rate_c_per_h if m.heating_rate_c_per_h is not None else 0.0))
     spread_vals = [m.spread_from_avg_c for m in metrics if m.spread_from_avg_c is not None]
     spread_span = (max(spread_vals) - min(spread_vals)) if len(spread_vals) >= 2 else 0.0
 
+    slow_ratio = slowest.rate_ratio_pct if slowest.rate_ratio_pct is not None else 100
+    slow_spread = slowest.spread_from_avg_c if slowest.spread_from_avg_c is not None else 0.0
     if (
         slowest.room_id != fastest.room_id
-        and (slowest.rate_ratio_pct or 100) < 75
-        and (slowest.spread_from_avg_c or 0.0) <= -0.25
+        and slow_ratio < 75
+        and slow_spread <= -0.25
     ):
-        lag_pct = 100 - (slowest.rate_ratio_pct or 100)
+        slow_rate = slowest.heating_rate_c_per_h if slowest.heating_rate_c_per_h is not None else 0.0
+        fast_rate = fastest.heating_rate_c_per_h if fastest.heating_rate_c_per_h is not None else 0.0
+        if slow_rate < 0.0:
+            headline = (
+                f"{slowest.name}在升温波段反而下降 {abs(slow_rate):.2f}°C/h"
+                f"（{fastest.name}升温 +{fast_rate:.2f}°C/h），稳态低 {abs(slow_spread):.2f}°C"
+            )
+            advice = (
+                f"检测到「{slowest.name}」在采暖点火期间室温不升反降，建议优先排查门窗漏风/冷风渗透、"
+                "机械温控阀（TRV）是否误关小或暖气片积气；若确认无冷风，再微开该房下回水角阀 1/4 圈。"
+            )
+        else:
+            lag_pct = max(0, 100 - slow_ratio)
+            headline = f"{slowest.name}升温比{fastest.name}慢 {lag_pct}%，稳态低 {abs(slow_spread):.2f}°C"
+            advice = (
+                f"建议将「{slowest.name}」暖气片下回水角阀逆时针微开 1/4 圈（同时确认机械温控阀已在 5 档全开）；"
+                f"若「{fastest.name}」经常先过热，可把该房回水阀顺时针微关 1/4 圈分流，能减少锅炉盲目拉高出水温度。"
+            )
         return HydronicBalanceReport(
             status="tune_recommended",
             firing_episodes=valid_ep_count,
             firing_minutes=total_firing_min,
             clean_samples=len(clean_rows),
-            headline=f"{slowest.name}升温比{fastest.name}慢 {lag_pct}%，稳态低 {abs(slowest.spread_from_avg_c or 0):.2f}°C",
-            advice=(
-                f"建议将「{slowest.name}」暖气片下回水角阀逆时针微开 1/4 圈（同时确认机械温控阀已在 5 档全开）；"
-                f"若「{fastest.name}」经常先过热，可把该房回水阀顺时针微关 1/4 圈分流，能减少锅炉盲目拉高出水温度。"
-            ),
+            headline=headline,
+            advice=advice,
             rooms=metrics,
         )
 

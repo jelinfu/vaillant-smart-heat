@@ -129,6 +129,7 @@ export const WeatherWeekCard: React.FC = () => {
             disabled={refreshing}
             onClick={() => load(true)}
             className="glass-button flex h-6 w-6 items-center justify-center rounded-lg text-[#E6D2BA] hover:text-[#FFF9F0] disabled:opacity-50"
+            aria-label="刷新天气预报"
             title="刷新天气预报"
           >
             <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />

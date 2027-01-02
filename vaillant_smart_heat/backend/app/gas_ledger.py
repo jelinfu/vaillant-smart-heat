@@ -6,15 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from .database import BEIJING_TZ, Database
-
-
-def _safe_float(val: Any) -> Optional[float]:
-    try:
-        if val in (None, "", "unknown", "unavailable"):
-            return None
-        return float(val)
-    except (ValueError, TypeError):
-        return None
+from .numerics import safe_float as _safe_float
 
 
 class BeijingGasLedgerService:
@@ -78,8 +70,8 @@ class BeijingGasLedgerService:
             if prev_cal is not None:
                 if val >= prev_cal:
                     delta_cal = val - prev_cal
-                elif (prev_cal - val) > 0.2:
-                    # Vaillant gateway daily counter rolled over mid-day
+                elif prev_cal > 0 and val <= prev_cal * 0.2:
+                    # Vaillant gateway daily counter rolled over mid-day (near-zero / sharp drop)
                     delta_cal = val
                 else:
                     delta_cal = 0.0
@@ -95,9 +87,13 @@ class BeijingGasLedgerService:
             "last_raw_today": round(prev_cal / scale, 4),
             "last_day_bj": last_dt_bj.strftime("%Y-%m-%d"),
             "last_month_bj": last_dt_bj.strftime("%Y-%m"),
+            "last_year_bj": last_dt_bj.strftime("%Y"),
             "daily_raw": daily_raw,
             "day_started_at": day_started_at,
             "monthly_raw": {},
+            "yearly_raw": {},
+            "yearly_cloud_synced": False,
+            "prev_year_cloud_ref": None,
         }
 
     def step_ledger(
@@ -154,15 +150,49 @@ class BeijingGasLedgerService:
         yearly_raw: Dict[str, float] = dict(ledger.get("yearly_raw") or {})
 
         prev = _safe_float(ledger.get("last_raw_today"))
+        pending_reset_count = int(_safe_float(ledger.get("pending_reset_count"), 0.0) or 0)
+        pending_reset_val = _safe_float(ledger.get("pending_reset_val"))
+        prev_pending_count = pending_reset_count
+        next_last_raw_today = raw_today
+        reset_confirmed = False
+        safe_raw_today = _safe_float(raw_today)
+        if safe_raw_today is None or safe_raw_today < 0:
+            return ledger, raw_today, raw_yesterday, raw_monthly, raw_yesterday
+        raw_today = safe_raw_today
+
         if prev is None:
             delta = 0.0
+            pending_reset_count = 0
+            pending_reset_val = None
         elif raw_today >= prev:
             delta = raw_today - prev
-        elif (prev - raw_today) > reset_drop_threshold:
-            # Vaillant counter reset mid-day (e.g. ~13:20 CST)
+            pending_reset_count = 0
+            pending_reset_val = None
+        elif prev > 0 and raw_today <= prev * 0.2:
+            # Immediate confirmation for sharp drop / near-zero gateway reset (e.g. ~13:20 CST)
             delta = raw_today
+            pending_reset_count = 0
+            pending_reset_val = None
+            reset_confirmed = True
+        elif (prev - raw_today) > reset_drop_threshold:
+            # Moderate drop exceeding jitter threshold requires 2 consecutive confirmations
+            pending_reset_count += 1
+            pending_reset_val = raw_today
+            if pending_reset_count >= 2:
+                delta = raw_today
+                pending_reset_count = 0
+                pending_reset_val = None
+                reset_confirmed = True
+            else:
+                delta = 0.0
+                next_last_raw_today = prev
         else:
+            # Minor cloud rollback / jitter: keep previous high-water mark and ignore
             delta = 0.0
+            next_last_raw_today = prev
+            pending_reset_count = 0
+            pending_reset_val = None
+        pending_reset_changed = pending_reset_count != prev_pending_count
 
         day_rolled = today_bj != ledger.get("last_day_bj")
         month_rolled = month_bj != ledger.get("last_month_bj")
@@ -228,7 +258,9 @@ class BeijingGasLedgerService:
             keep_years = sorted(yearly_raw.keys())[-3:]
             yearly_raw = {k: yearly_raw[k] for k in keep_years}
 
-        ledger["last_raw_today"] = round(raw_today, 4)
+        ledger["last_raw_today"] = round(next_last_raw_today, 4)
+        ledger["pending_reset_count"] = pending_reset_count
+        ledger["pending_reset_val"] = round(pending_reset_val, 4) if pending_reset_val is not None else None
         ledger["last_day_bj"] = today_bj
         ledger["last_month_bj"] = month_bj
         ledger["last_year_bj"] = year_bj
@@ -239,7 +271,16 @@ class BeijingGasLedgerService:
         ledger["yearly_cloud_synced"] = yearly_cloud_synced
         ledger["prev_year_cloud_ref"] = round(prev_year_cloud_ref, 4) if prev_year_cloud_ref is not None else None
 
-        if delta > 0 or day_rolled or month_rolled or year_rolled or seeded_month or seeded_year:
+        if (
+            delta > 0
+            or reset_confirmed
+            or pending_reset_changed
+            or day_rolled
+            or month_rolled
+            or year_rolled
+            or seeded_month
+            or seeded_year
+        ):
             save_fn(ledger)
 
         today_out = float(daily_raw.get(today_bj, 0.0))

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, FlaskConical, Play } from 'lucide-react';
 import {
   CartesianGrid,
@@ -12,18 +12,18 @@ import {
 } from 'recharts';
 import { api } from '../../api';
 import type { BoilerType, ComfortPreset, HeatingSystemProfile, ReplayReport } from '../../types';
+import { formatBeijingHM } from '../../utils/time';
 
 interface ReplaySandboxCardProps {
   profile: HeatingSystemProfile;
   onApplyProfile?: (next: HeatingSystemProfile) => Promise<void>;
 }
 
+const CURVE_INTERCEPT_MIN = 15;
+const CURVE_INTERCEPT_MAX = 48;
+
 function formatTsShort(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(11, 16);
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
+  return formatBeijingHM(iso) ?? iso.slice(11, 16);
 }
 
 export const ReplaySandboxCard: React.FC<ReplaySandboxCardProps> = ({
@@ -40,13 +40,21 @@ export const ReplaySandboxCard: React.FC<ReplaySandboxCardProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [appliedMsg, setAppliedMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    setBoilerType(profile.boiler_type);
+    setPreset(profile.comfort_preset);
+    setInterceptDelta(0);
+  }, [profile.boiler_type, profile.comfort_preset, profile.curve_intercept]);
+
+  const effectiveIntercept = Number(
+    Math.max(CURVE_INTERCEPT_MIN, Math.min(CURVE_INTERCEPT_MAX, profile.curve_intercept + interceptDelta)).toFixed(1)
+  );
+
   const buildCandidate = (): HeatingSystemProfile => ({
     ...profile,
     boiler_type: boilerType,
     comfort_preset: preset,
-    curve_intercept: Number(
-      Math.max(10, Math.min(65, profile.curve_intercept + interceptDelta)).toFixed(1)
-    ),
+    curve_intercept: effectiveIntercept,
   });
 
   const handleRun = async () => {
@@ -158,20 +166,27 @@ export const ReplaySandboxCard: React.FC<ReplaySandboxCardProps> = ({
 
         <div className="rounded-xl glass-well p-3">
           <div className="mb-1.5 flex items-center justify-between text-[11px] text-[#D8C2AA]/72">
-            <span>曲线截距微调 (Δ°C)</span>
+            <label htmlFor="replay-intercept-delta">曲线截距微调 (Δ°C)</label>
             <span className="font-mono tabular-nums text-[#FFD5A0]">
-              {interceptDelta > 0 ? `+${interceptDelta.toFixed(1)}` : interceptDelta.toFixed(1)}°C
+              {interceptDelta > 0 ? `+${interceptDelta.toFixed(1)}` : interceptDelta.toFixed(1)}°C（→ {effectiveIntercept.toFixed(1)}°C）
             </span>
           </div>
           <input
+            id="replay-intercept-delta"
             type="range"
-            min="-4"
-            max="4"
+            min={Math.max(-4, CURVE_INTERCEPT_MIN - profile.curve_intercept)}
+            max={Math.min(4, CURVE_INTERCEPT_MAX - profile.curve_intercept)}
             step="0.5"
-            value={interceptDelta}
+            value={Math.max(
+              Math.max(-4, CURVE_INTERCEPT_MIN - profile.curve_intercept),
+              Math.min(Math.min(4, CURVE_INTERCEPT_MAX - profile.curve_intercept), interceptDelta)
+            )}
             onChange={(e) => setInterceptDelta(Number(e.target.value))}
             className="h-5 w-full cursor-pointer accent-amber-500"
           />
+          <div className="mt-0.5 text-[10px] text-[#D8C2AA]/55 tabular-nums">
+            允许范围 {CURVE_INTERCEPT_MIN}–{CURVE_INTERCEPT_MAX}°C
+          </div>
         </div>
       </div>
 

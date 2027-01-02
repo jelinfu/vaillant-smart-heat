@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Calendar, Check, Home, Minus, Plus, RefreshCw, Save, SunMedium, Users, X } from 'lucide-react';
 import type { EntityCandidate, OccupancyConfig, OccupancyStatus } from '../../types';
+import { formatBeijingHM, formatBeijingMMDD } from '../../utils/time';
 
 interface CommutePresenceCardProps {
   calCfg: OccupancyConfig;
@@ -143,20 +144,51 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
 
       <div className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
         <div className="sm:col-span-2">
-          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">
-            日历订阅链接 ICS（支持 iCloud / Google / 飞书 / 钉钉等 webcal:// 或 https://）
-          </label>
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <label htmlFor="occ-ics-url" className="text-[#D8C2AA]/72">
+              日历订阅链接 ICS（支持 iCloud / Google / 飞书 / 钉钉等 webcal:// 或 https://）
+            </label>
+            {calCfg.ics_url_configured && (
+              <div className="flex items-center gap-2">
+                <span className="rounded-full border border-emerald-300/30 bg-emerald-400/15 px-2 py-0.5 text-[10px] font-medium text-[#A8E8CA]">
+                  已配置
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onChange({ ...calCfg, ics_url: '', ics_url_configured: false })}
+                  className="text-[11px] text-rose-300 hover:underline"
+                >
+                  清除链接
+                </button>
+              </div>
+            )}
+          </div>
           <input
+            id="occ-ics-url"
+            type="password"
+            autoComplete="new-password"
             value={calCfg.ics_url}
             onChange={(e) => onChange({ ...calCfg, ics_url: e.target.value })}
-            placeholder="webcal://p...-caldav.icloud.com/... 或 demo://shifts"
+            placeholder={
+              calCfg.ics_url_configured
+                ? '已配置（留空保持不变，输入新值将覆盖）'
+                : 'webcal://p...-caldav.icloud.com/... 或 demo://shifts'
+            }
             className="w-full rounded-xl glass-input px-3 py-2 text-xs"
           />
+          {calCfg.ics_url_configured && (
+            <p className="mt-1 text-[10px] text-[#D8C2AA]/65">
+              链接已脱敏保护，留空保存将保持原链接不变；如需移除请点击「清除链接」后保存。
+            </p>
+          )}
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">上班日程标题关键词（逗号分隔，留空匹配全日程）</label>
+          <label htmlFor="occ-work-keywords" className="mb-1 block text-[11px] text-[#D8C2AA]/72">
+            上班日程标题关键词（逗号分隔，留空匹配全日程）
+          </label>
           <input
+            id="occ-work-keywords"
             value={calCfg.work_keywords}
             onChange={(e) => onChange({ ...calCfg, work_keywords: e.target.value })}
             placeholder="例如 班,值班"
@@ -233,6 +265,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
                     type="button"
                     onClick={() => toggleEntity(eid)}
                     className="text-sky-300 hover:text-rose-300"
+                    aria-label={`移除实体 ${eid}`}
                     title="移除该实体"
                   >
                     <X className="h-3 w-3" />
@@ -458,17 +491,19 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
         </div>
 
         <div>
-          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">离家节能目标室温 (°C)</label>
+          <div className="mb-1 block text-[11px] text-[#D8C2AA]/72">离家节能目标室温 (°C)</div>
           <div className="flex items-center justify-between rounded-xl glass-input px-2.5 py-1">
             <button
               type="button"
+              aria-label="离家节能目标室温降低 0.1 摄氏度"
+              disabled={calCfg.eco_target_temp <= 18}
               onClick={() =>
                 onChange({
                   ...calCfg,
-                  eco_target_temp: Math.max(15, Number((calCfg.eco_target_temp - 0.1).toFixed(1))),
+                  eco_target_temp: Math.max(18, Number((calCfg.eco_target_temp - 0.1).toFixed(1))),
                 })
               }
-              className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-[#F5E8D8]"
+              className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-[#F5E8D8] disabled:opacity-40"
             >
               <Minus className="h-3 w-3" />
             </button>
@@ -477,13 +512,15 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
             </span>
             <button
               type="button"
+              aria-label="离家节能目标室温升高 0.1 摄氏度"
+              disabled={calCfg.eco_target_temp >= 25}
               onClick={() =>
                 onChange({
                   ...calCfg,
                   eco_target_temp: Math.min(25, Number((calCfg.eco_target_temp + 0.1).toFixed(1))),
                 })
               }
-              className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-[#F5E8D8]"
+              className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-[#F5E8D8] disabled:opacity-40"
             >
               <Plus className="h-3 w-3" />
             </button>
@@ -583,13 +620,11 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {occupancyStatus.upcoming_shifts.slice(0, 6).map((sh) => {
-              const s = new Date(sh.start_iso);
-              const e = new Date(sh.end_iso);
-              const dep = sh.depart_home_iso ? new Date(sh.depart_home_iso) : null;
-              const arr = new Date(sh.arrival_home_iso);
-              const mmdd = `${String(s.getMonth() + 1).padStart(2, '0')}/${String(s.getDate()).padStart(2, '0')}`;
-              const hm = (d: Date) =>
-                `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+              const mmdd = formatBeijingMMDD(sh.start_iso);
+              const depHm = sh.depart_home_iso ? formatBeijingHM(sh.depart_home_iso) : null;
+              const startHm = formatBeijingHM(sh.start_iso) ?? '--:--';
+              const endHm = formatBeijingHM(sh.end_iso) ?? '--:--';
+              const arrHm = formatBeijingHM(sh.arrival_home_iso) ?? '--:--';
               return (
                 <div
                   key={`${sh.start_iso}_${sh.summary}`}
@@ -600,7 +635,7 @@ export const CommutePresenceCard: React.FC<CommutePresenceCardProps> = ({
                     <span className="text-[#FFD5A0]">{mmdd}</span>
                   </div>
                   <div className="mt-0.5 text-[#D8C2AA]/72">
-                    {dep ? `出门 ${hm(dep)} · ` : ''}上班 {hm(s)}–{hm(e)} · 到家 {hm(arr)}
+                    {depHm ? `出门 ${depHm} · ` : ''}上班 {startHm}–{endHm} · 到家 {arrHm}
                   </div>
                 </div>
               );

@@ -1,4 +1,4 @@
-"""Slim V5 unidirectional heating orchestration pipeline (<450 lines)."""
+"""V5.1 unidirectional heating orchestration pipeline (sensing -> FSM -> actuators -> fans)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import logging
 from typing import Any, Callable, Coroutine, Dict, List, Optional
 
 from .billing import anchor_gas_billing_config, build_gas_billing_summary
-from .boiler_parser import parse_boiler_status
+from .boiler_parser import is_boiler_entity_in_scope, parse_boiler_status
 from .boiler_strategy import resolve_control_profile
 from .clock import BEIJING_TZ, Clock, SystemClock
 from .database import Database
@@ -20,10 +20,11 @@ from .fan_synergy import (
     snap_fan_speed,
 )
 from .fusion import SensorFusion
-from .gas_ledger import BeijingGasLedgerService, _safe_float
+from .gas_ledger import BeijingGasLedgerService
 from .ha_client import HAClient, is_supervisor_env
 from .hydronic import analyze_hydronic_balance
 from .learner import SelfLearningEngine
+from .numerics import safe_elapsed_sec, safe_float, sanitize_sensitive_text
 from .models import (
     AppConfig,
     BoilerStatus,
@@ -57,6 +58,7 @@ from .reliability import (
 from .replay import ThermalReplayEngine
 from .schedule_engine import evaluate_schedule, resolve_next_bedtime_coast_start
 from .thermal_fsm import ThermalFSM
+from .version import APP_VERSION
 from .weather import (
     aggregate_forecast_to_days,
     estimate_day_gas,
@@ -114,6 +116,7 @@ class HeatingEngine:
         self._last_step_utc: Optional[datetime] = None
         self._last_prune_at: Optional[datetime] = now_init
         self._last_forecast_fetch: Optional[datetime] = None
+        self._forecast_retry_after: Optional[datetime] = None
         self._cached_forecast_2h: Optional[float] = None
         self._aux_entities_enriched = False
         self._weekly_forecast_cache: Optional[WeatherForecastResponse] = None
@@ -211,9 +214,9 @@ class HeatingEngine:
         flow_eid = (self.config.entities.flow_temp_sensor or "").strip()
         flame_eid = (self.config.entities.flame_sensor or "").strip()
         watched = (
-            "domestic_hot_water_burning" in eid_low
+            ("domestic_hot_water_burning" in eid_low and is_boiler_entity_in_scope(entity_id, self.config.entities))
             or eid_low.startswith("water_heater.")
-            or "cloud_connection" in eid_low
+            or ("cloud_connection" in eid_low and is_boiler_entity_in_scope(entity_id, self.config.entities))
             or entity_id == self.config.entities.climate_entity
             or (bool(flow_eid) and entity_id == flow_eid)
             or (bool(flame_eid) and entity_id == flame_eid)
@@ -230,7 +233,9 @@ class HeatingEngine:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        if bool(self._step_lock is not None and self._step_lock.locked()) or (self._debounce_step_task and not self._debounce_step_task.done()):
+        if bool(self._step_lock is not None and self._step_lock.locked()) or (
+            self._debounce_step_task is not None and not self._debounce_step_task.done()
+        ):
             self._step_rerun_requested = True
             return
         if self._debounce_handle is not None:
@@ -241,7 +246,9 @@ class HeatingEngine:
         self._debounce_handle = None
         if self._stopped:
             return
-        if bool(self._step_lock is not None and self._step_lock.locked()) or (self._debounce_step_task and not self._debounce_step_task.done()):
+        if bool(self._step_lock is not None and self._step_lock.locked()) or (
+            self._debounce_step_task is not None and not self._debounce_step_task.done()
+        ):
             self._step_rerun_requested = True
             return
         try:
@@ -253,12 +260,16 @@ class HeatingEngine:
     async def _debounced_step(self) -> None:
         try:
             if not self._stopped:
+                self._step_rerun_requested = False
                 await self.step_once(force_telemetry=False)
         except asyncio.CancelledError:
             pass
         except Exception as exc:
-            logger.debug("Debounced WS step failed: %s", exc)
+            logger.debug("Debounced WS step failed: %s", sanitize_sensitive_text(str(exc)))
         finally:
+            current_task = asyncio.current_task()
+            if self._debounce_step_task is current_task:
+                self._debounce_step_task = None
             if self._step_rerun_requested and not self._stopped:
                 self._step_rerun_requested = False
                 self._schedule_debounced_step(1.5)
@@ -275,8 +286,11 @@ class HeatingEngine:
             saved_dt = saved_dt if saved_dt.tzinfo else saved_dt.replace(tzinfo=timezone.utc)
         except ValueError:
             return
-        age_sec = (now_utc - saved_dt).total_seconds()
-        if age_sec < 0 or age_sec > float(resolved.state_restore_window_minutes) * 60.0:
+        raw_age_sec = (now_utc - saved_dt).total_seconds()
+        if raw_age_sec < -300.0:
+            return
+        age_sec = safe_elapsed_sec(now_utc.timestamp(), saved_dt.timestamp())
+        if age_sec > float(resolved.state_restore_window_minutes) * 60.0:
             return
         if isinstance(saved.get("fsm"), dict):
             self.fsm.restore_state(saved["fsm"], now_utc)
@@ -285,11 +299,13 @@ class HeatingEngine:
         if isinstance(saved.get("preheat_latch"), dict):
             self._preheat_latch = dict(saved["preheat_latch"])
         if saved.get("last_applied_output") is not None:
-            self._last_applied_output = _safe_float(saved.get("last_applied_output"))
+            self._last_applied_output = safe_float(saved.get("last_applied_output"))
         if saved.get("last_applied_at"):
             self._last_applied_at = str(saved["last_applied_at"])
         if isinstance(saved.get("watchdog"), dict):
             self.watchdog.restore_state(saved["watchdog"], now_utc)
+        if isinstance(saved.get("notifier_cooldowns"), dict):
+            self.notifier.restore_cooldown_state(saved["notifier_cooldowns"])
 
     def _persist_runtime_state(self, now_utc: datetime) -> None:
         resolved = resolve_control_profile(self.config.profile)
@@ -302,6 +318,7 @@ class HeatingEngine:
                 "occupancy": self.occupancy.export_state(),
                 "preheat_latch": dict(self._preheat_latch),
                 "watchdog": self.watchdog.export_state(),
+                "notifier_cooldowns": self.notifier.export_cooldown_state(),
                 "last_applied_output": self._last_applied_output,
                 "last_applied_at": self._last_applied_at,
             }
@@ -327,8 +344,8 @@ class HeatingEngine:
                     pass
         wc = self.db.load_offline_cache("weather")
         if isinstance(wc, dict):
-            self._cached_forecast_2h = _safe_float(wc.get("forecast_2h"))
-            self._last_valid_outdoor_temp = _safe_float(wc.get("outdoor_temp"))
+            self._cached_forecast_2h = safe_float(wc.get("forecast_2h"))
+            self._last_valid_outdoor_temp = safe_float(wc.get("outdoor_temp"))
             if wc.get("outdoor_at"):
                 try:
                     dt = datetime.fromisoformat(str(wc["outdoor_at"]).replace("Z", "+00:00"))
@@ -370,11 +387,24 @@ class HeatingEngine:
             self.db.save_config(self.config)
 
     async def step_once(self, force_telemetry: bool = False) -> ControlSnapshot:
-        async with self._get_step_lock():
+        try:
+            async with self._get_step_lock():
+                return await self._step_once_locked(force_telemetry=force_telemetry)
+        finally:
+            if (
+                self._step_rerun_requested
+                and not self._stopped
+                and (self._debounce_step_task is None or self._debounce_step_task.done())
+            ):
+                self._step_rerun_requested = False
+                self._schedule_debounced_step(1.5)
+
+    async def _step_once_locked(self, force_telemetry: bool = False) -> ControlSnapshot:
+        if True:
             now_utc = self.clock.now_utc()
             now_local = self.clock.now_local()
             dt_sec = float(self.loop_interval_sec) if self._last_step_utc is None else max(
-                0.5, min(120.0, (now_utc - self._last_step_utc).total_seconds())
+                0.5, min(120.0, safe_elapsed_sec(now_utc.timestamp(), self._last_step_utc.timestamp()))
             )
             self._last_step_utc = now_utc
             resolved = resolve_control_profile(self.config.profile)
@@ -386,24 +416,41 @@ class HeatingEngine:
                 if not self._aux_entities_enriched:
                     self._auto_enrich_aux_entities(list(states_map.values()))
             except Exception as exc:
-                conn_ok, conn_msg = False, f"读取 HA 状态失败: {exc}"
+                conn_ok, conn_msg = False, f"读取 HA 状态失败: {sanitize_sensitive_text(str(exc))[:200]}"
                 states_map = self.ha_client.get_cached_states_map()
 
-            if self.config.entities.weather_entity and (
-                self._last_forecast_fetch is None or (now_utc - self._last_forecast_fetch) >= timedelta(minutes=15)
-            ):
-                fc = await self.ha_client.get_weather_forecast(self.config.entities.weather_entity)
+            should_fetch_fc = bool(
+                self.config.entities.weather_entity
+                and (
+                    self._forecast_retry_after is None
+                    or now_utc >= self._forecast_retry_after
+                    or (self._last_forecast_fetch is not None and now_utc < self._last_forecast_fetch - timedelta(minutes=5))
+                )
+            )
+            if should_fetch_fc and self.config.entities.weather_entity:
+                try:
+                    fc = await self.ha_client.get_weather_forecast(self.config.entities.weather_entity)
+                except Exception as exc:
+                    logger.debug("Weather forecast fetch failed: %s", sanitize_sensitive_text(str(exc)))
+                    fc = None
                 if fc is not None:
-                    self._cached_forecast_2h = fc
-                    self.db.save_offline_cache("weather", {"forecast_2h": fc, "outdoor_temp": self._last_valid_outdoor_temp, "outdoor_at": self._last_valid_outdoor_at.isoformat() if self._last_valid_outdoor_at else None})
+                    self._cached_forecast_2h = safe_float(fc)
+                    if self._cached_forecast_2h is not None:
+                        self.db.save_offline_cache("weather", {"forecast_2h": self._cached_forecast_2h, "outdoor_temp": self._last_valid_outdoor_temp, "outdoor_at": self._last_valid_outdoor_at.isoformat() if self._last_valid_outdoor_at else None})
+                        self._forecast_retry_after = now_utc + timedelta(minutes=15)
+                    else:
+                        self._forecast_retry_after = now_utc + timedelta(minutes=2)
+                else:
+                    # Keep previous cached forecast and back off only 2 minutes on transient failure
+                    self._forecast_retry_after = now_utc + timedelta(minutes=2)
                 self._last_forecast_fetch = now_utc
 
-            outdoor_temp = _safe_float(states_map.get(self.config.entities.outdoor_temp_sensor or "", {}).get("state")) if self.config.entities.outdoor_temp_sensor else None
+            outdoor_temp = safe_float(states_map.get(self.config.entities.outdoor_temp_sensor or "", {}).get("state")) if self.config.entities.outdoor_temp_sensor else None
             if outdoor_temp is None and self.config.entities.weather_entity:
-                outdoor_temp = _safe_float((states_map.get(self.config.entities.weather_entity, {}).get("attributes") or {}).get("temperature"))
+                outdoor_temp = safe_float((states_map.get(self.config.entities.weather_entity, {}).get("attributes") or {}).get("temperature"))
             if outdoor_temp is not None:
                 self._last_valid_outdoor_temp, self._last_valid_outdoor_at = outdoor_temp, now_utc
-            elif self._last_valid_outdoor_temp is not None and self._last_valid_outdoor_at and (now_utc - self._last_valid_outdoor_at) <= timedelta(hours=6):
+            elif self._last_valid_outdoor_temp is not None and self._last_valid_outdoor_at and safe_elapsed_sec(now_utc.timestamp(), self._last_valid_outdoor_at.timestamp()) <= 6 * 3600.0:
                 outdoor_temp = self._last_valid_outdoor_temp
 
             occ_cfg = self.config.occupancy
@@ -465,7 +512,9 @@ class HeatingEngine:
                 except Exception as exc:
                     self.watchdog.mark_reload_executed(now_utc, r_kind, r_eid, ok=False, detail=str(exc))
             for a_key, a_title, a_msg, a_cd in wd.alerts:
-                await self.notifier.send_rate_limited_alert(self.config.ha, a_key, a_title, a_msg, now_utc, cooldown_minutes=a_cd)
+                await self.notifier.send_rate_limited_alert(
+                    self.config.ha, a_key, a_title, a_msg, now_utc, cooldown_minutes=a_cd, background=True
+                )
 
             bed_coast = resolve_next_bedtime_coast_start(now_local, self.config.schedules)
             occ_dec = self.occupancy.evaluate(
@@ -514,7 +563,12 @@ class HeatingEngine:
                 primary_room_temp=primary_room_temp,
             )
 
-            current_gw_target = boiler.flow_setpoint if res.breakdown.active_driver_mode == "flow_temp" else boiler.climate_target_temp
+            if res.breakdown.active_driver_mode == "flow_temp":
+                current_gw_target = boiler.flow_setpoint
+            elif res.breakdown.active_driver_mode == "heating_curve":
+                current_gw_target = boiler.heating_curve
+            else:
+                current_gw_target = boiler.climate_target_temp
             if self.config.ha.control_mode == "active" and not res.should_send:
                 await self._run_reconciler(now_utc, current_gw_target, boiler, res.breakdown.active_driver_mode)
 
@@ -575,7 +629,9 @@ class HeatingEngine:
                 self.db.prune_old_records(resolved.retention_days)
                 self._last_prune_at = now_utc
 
-            await self.notifier.process_notifications(self.config.ha, now_utc, rooms, res.status, boiler, occ_dec.status.calendar_warning)
+            await self.notifier.process_notifications(
+                self.config.ha, now_utc, rooms, res.status, boiler, occ_dec.status.calendar_warning, background=True
+            )
             if self.heartbeat.should_publish(now_utc, self.config.reliability.heartbeat_enabled, res.status.state, wd.degraded_mode, self._last_applied_output):
                 if await self.ha_client.publish_sensor_state(self.heartbeat.ENTITY_ID, now_utc.isoformat(), {"friendly_name": "SmartHeat 运行心跳", "device_class": "timestamp", "control_mode": self.config.ha.control_mode, "thermal_state": res.status.state, "degraded_mode": wd.degraded_mode, "applied_output": self._last_applied_output, "weighted_temp": weighted_temp}):
                     self.heartbeat.mark_sent(now_utc, res.status.state, wd.degraded_mode, self._last_applied_output)
@@ -632,7 +688,9 @@ class HeatingEngine:
             self.watchdog.record_event(now_utc, "reconcile_external", "", rec.message, ok=True)
         elif rec.action == "failed":
             self.watchdog.record_event(now_utc, "reconcile_failed", "", rec.message, ok=False)
-            await self.notifier.send_rate_limited_alert(self.config.ha, "command_reconcile_failed", "威能智能供暖：水温指令未生效", rec.message, now_utc, cooldown_minutes=60)
+            await self.notifier.send_rate_limited_alert(
+                self.config.ha, "command_reconcile_failed", "威能智能供暖：水温指令未生效", rec.message, now_utc, cooldown_minutes=60, background=True
+            )
 
     async def _dispatch_boiler_command(self, now_utc: datetime, cmd: Dict[str, Any], prev_gw: Optional[float], driver_mode: str, reason: str) -> bool:
         val = float(cmd["value"])
@@ -679,35 +737,70 @@ class HeatingEngine:
         if not self.config.ha.notify_service:
             return {"ok": False, "message": "请先选择或填写 Home Assistant 通知服务"}
         try:
-            await self.ha_client.send_notification(self.config.ha.notify_service, "威能智能供暖 · 通知测试", "V5.0 通知链路测试成功。")
+            await self.ha_client.send_notification(self.config.ha.notify_service, "威能智能供暖 · 通知测试", f"V{APP_VERSION} 通知链路测试成功。")
             return {"ok": True, "message": f"已向 {self.config.ha.notify_service} 发送测试通知"}
         except Exception as exc:
-            return {"ok": False, "message": f"发送失败: {exc}"}
+            return {"ok": False, "message": f"发送失败: {sanitize_sensitive_text(str(exc))}"}
 
     async def test_ha_connection(self, candidate: Optional[HAConfig] = None) -> Dict[str, Any]:
         if candidate is not None:
-            tmp = HAClient(candidate, clock=self.clock)
+            cand = candidate.model_copy(deep=True)
+            cand_token = (cand.ha_token or "").strip()
+            existing_token = (self.config.ha.ha_token or "").strip()
+            if cand_token == "" and (cand.ha_token_configured or existing_token):
+                cand.ha_token = self.config.ha.ha_token
+                cand.ha_token_configured = bool(existing_token)
+            tmp = HAClient(cand, clock=self.clock)
             try:
-                return await tmp.test_connection()
+                res = await tmp.test_connection()
             finally:
                 await tmp.close()
-        return await self.ha_client.test_connection()
+        else:
+            res = await self.ha_client.test_connection()
+        if isinstance(res, dict):
+            tok = (self.config.ha.ha_token or "").strip()
+            cand_tok = (candidate.ha_token or "").strip() if candidate is not None else ""
+            cleaned: Dict[str, Any] = {}
+            for k, v in res.items():
+                if isinstance(v, str):
+                    sv = sanitize_sensitive_text(v)
+                    for secret in (tok, cand_tok):
+                        if secret:
+                            sv = sv.replace(secret, "<redacted>")
+                    cleaned[k] = sv
+                else:
+                    cleaned[k] = v
+            return cleaned
+        return res
 
     async def scan_ha_entities(self) -> DiscoveredEntities:
         return scan_entities(await self.ha_client.get_states(force_refresh=True))
 
     async def update_ha_config(self, ha_cfg: HAConfig) -> AppConfig:
-        prev_mode, prev_ctrl = self.config.ha.connection_mode, self.config.ha.control_mode
-        self.config.ha = ha_cfg
-        self.ha_client.update_config(ha_cfg)
-        if prev_mode != "ha" and ha_cfg.connection_mode == "ha":
-            self.db.clear_demo_data()
-        if prev_ctrl != "active" and ha_cfg.control_mode == "active":
-            self.fsm.reset_command_cooldown()
-        self.db.save_config(self.config)
-        self._last_forecast_fetch = None
-        await self.step_once(force_telemetry=False)
-        return self.config
+        async with self._get_step_lock():
+            prev_mode, prev_ctrl = self.config.ha.connection_mode, self.config.ha.control_mode
+            new_cfg = ha_cfg.model_copy(deep=True)
+            incoming_token = (new_cfg.ha_token or "").strip()
+            existing_token = (self.config.ha.ha_token or "").strip()
+            if incoming_token == "" and new_cfg.ha_token_configured:
+                new_cfg.ha_token = self.config.ha.ha_token
+                new_cfg.ha_token_configured = bool(existing_token)
+            elif incoming_token != "":
+                new_cfg.ha_token_configured = True
+            else:
+                new_cfg.ha_token = ""
+                new_cfg.ha_token_configured = False
+            self.config.ha = new_cfg
+            self.ha_client.update_config(new_cfg)
+            if prev_mode != "ha" and new_cfg.connection_mode == "ha":
+                self.db.clear_demo_data()
+            if prev_ctrl != "active" and new_cfg.control_mode == "active":
+                self.fsm.reset_command_cooldown()
+            self.db.save_config(self.config)
+            self._last_forecast_fetch = None
+            self._forecast_retry_after = None
+            await self._step_once_locked(force_telemetry=False)
+            return self.config
 
     async def _best_effort_stop_fan(self, eid: Optional[str], reason: str) -> None:
         clean = (eid or "").strip()
@@ -719,84 +812,96 @@ class HeatingEngine:
             await self.ha_client.call_service(cmd["domain"], cmd["service"], cmd["payload"])
             self.db.insert_action(ts, self.config.ha.control_mode, "radiator_fan", clean, f"{cmd['domain']}.{cmd['service']}", cmd["payload"], True, reason)
         except Exception as exc:
-            self.db.insert_action(ts, self.config.ha.control_mode, "radiator_fan", clean, f"{cmd['domain']}.{cmd['service']}", cmd["payload"], False, f"{reason}（失败: {exc}）")
+            self.db.insert_action(ts, self.config.ha.control_mode, "radiator_fan", clean, f"{cmd['domain']}.{cmd['service']}", cmd["payload"], False, f"{reason}（失败: {sanitize_sensitive_text(str(exc))}）")
 
     async def update_entities(self, entities: EntityBinding) -> AppConfig:
-        prev_rooms = {r.id: r for r in self.config.entities.rooms}
-        new_rooms = {r.id: r for r in entities.rooms}
-        for rid, old_r in prev_rooms.items():
-            new_r = new_rooms.get(rid)
-            if new_r is None or old_r.temp_entity != new_r.temp_entity:
-                self.fusion.clear_room_cache(rid)
-            old_fid = (old_r.fan.fan_entity or "").strip() or None
-            new_fid = ((new_r.fan.fan_entity or "").strip() or None) if new_r else None
-            if old_r.fan.enabled and old_fid and (new_r is None or not new_r.fan.enabled or new_fid != old_fid):
-                self.fans.reset_room(rid)
-                await self._best_effort_stop_fan(old_fid, f"{old_r.name}风扇停用或换绑，自动停风")
-        self.config.entities = entities
-        enabled_rooms = [r for r in entities.rooms if r.enabled]
-        for blk in self.config.schedules:
-            blk.room_weights = {k: v for k, v in blk.room_weights.items() if k in new_rooms}
-            if enabled_rooms and not any(k in {r.id for r in enabled_rooms} and float(blk.room_weights.get(k, 0) or 0) > 0 for k in blk.room_weights):
-                tot = sum(max(0.0, r.default_weight) for r in enabled_rooms)
-                blk.room_weights = {r.id: round((r.default_weight / tot) if tot > 0 else (1.0 / len(enabled_rooms)), 2) for r in enabled_rooms}
-        self.db.save_config(self.config)
-        self._weekly_forecast_cache = None
-        await self.step_once(force_telemetry=False)
-        return self.config
+        async with self._get_step_lock():
+            prev_rooms = {r.id: r for r in self.config.entities.rooms}
+            new_rooms = {r.id: r for r in entities.rooms}
+            for rid, old_r in prev_rooms.items():
+                new_r = new_rooms.get(rid)
+                if new_r is None or old_r.temp_entity != new_r.temp_entity:
+                    self.fusion.clear_room_cache(rid)
+                old_fid = (old_r.fan.fan_entity or "").strip() or None
+                new_fid = ((new_r.fan.fan_entity or "").strip() or None) if new_r else None
+                if old_r.fan.enabled and old_fid and (new_r is None or not new_r.fan.enabled or new_fid != old_fid):
+                    self.fans.reset_room(rid)
+                    if self.config.ha.control_mode == "active":
+                        await self._best_effort_stop_fan(old_fid, f"{old_r.name}风扇停用或换绑，自动停风")
+            self.config.entities = entities
+            enabled_rooms = [r for r in entities.rooms if r.enabled]
+            for blk in self.config.schedules:
+                blk.room_weights = {k: v for k, v in blk.room_weights.items() if k in new_rooms}
+                if enabled_rooms and not any(k in {r.id for r in enabled_rooms} and float(blk.room_weights.get(k, 0) or 0) > 0 for k in blk.room_weights):
+                    tot = sum(max(0.0, r.default_weight) for r in enabled_rooms)
+                    blk.room_weights = {r.id: round((r.default_weight / tot) if tot > 0 else (1.0 / len(enabled_rooms)), 2) for r in enabled_rooms}
+            self.db.save_config(self.config)
+            self._weekly_forecast_cache = None
+            await self._step_once_locked(force_telemetry=False)
+            return self.config
 
     async def update_schedules(self, schedules: List[ScheduleBlock]) -> AppConfig:
-        self.config.schedules = schedules
-        self.db.save_config(self.config)
-        self._weekly_forecast_cache = None
-        await self.step_once(force_telemetry=False)
-        return self.config
+        async with self._get_step_lock():
+            self.config.schedules = schedules
+            self.db.save_config(self.config)
+            self._weekly_forecast_cache = None
+            await self._step_once_locked(force_telemetry=False)
+            return self.config
 
-    async def update_profile(self, profile: HeatingSystemProfile) -> AppConfig:
+    async def _update_profile_locked(self, profile: HeatingSystemProfile) -> AppConfig:
         self.config.profile = profile
         self.fsm.sync_strategy(profile.boiler_type)
         self.fsm.reset_command_cooldown()
         self.db.save_config(self.config)
         self.db.save_params_updated_at(self.clock.now_utc().isoformat())
         self._weekly_forecast_cache = None
-        await self.step_once(force_telemetry=False)
+        await self._step_once_locked(force_telemetry=False)
         return self.config
+
+    async def update_profile(self, profile: HeatingSystemProfile) -> AppConfig:
+        async with self._get_step_lock():
+            return await self._update_profile_locked(profile)
 
     async def reset_expert_overrides(self) -> AppConfig:
-        self.config.profile = self.config.profile.model_copy(update={"expert_overrides": type(self.config.profile.expert_overrides)()})
-        return await self.update_profile(self.config.profile)
+        async with self._get_step_lock():
+            reset_prof = self.config.profile.model_copy(
+                update={"expert_overrides": type(self.config.profile.expert_overrides)()}
+            )
+            return await self._update_profile_locked(reset_prof)
 
     async def set_override(self, active: bool, target_temp: float, duration_minutes: int, reason: str) -> AppConfig:
-        self.config.override = ManualOverride(active=False) if not active else ManualOverride(
-            active=True, target_temp=target_temp,
-            expires_at=(self.clock.now_utc() + timedelta(minutes=duration_minutes)).isoformat(),
-            reason=reason,
-        )
-        self.db.save_config(self.config)
-        self.fsm.wake_for_override_or_arrival()
-        await self.step_once(force_telemetry=False)
-        return self.config
+        async with self._get_step_lock():
+            self.config.override = ManualOverride(active=False) if not active else ManualOverride(
+                active=True, target_temp=target_temp,
+                expires_at=(self.clock.now_utc() + timedelta(minutes=duration_minutes)).isoformat(),
+                reason=reason,
+            )
+            self.db.save_config(self.config)
+            self.fsm.wake_for_override_or_arrival()
+            await self._step_once_locked(force_telemetry=False)
+            return self.config
 
     async def control_dhw(self, operation_mode: Optional[str] = None, temperature: Optional[float] = None) -> ControlSnapshot:
-        wh_eid = self.config.entities.water_heater_entity or (self._latest_snapshot.boiler.water_heater_entity if self._latest_snapshot else None)
-        d_min = self._latest_snapshot.boiler.dhw_min_temp if self._latest_snapshot else 35.0
-        d_max = self._latest_snapshot.boiler.dhw_max_temp if self._latest_snapshot else 65.0
-        if not wh_eid:
-            cands = sorted((s["entity_id"] for s in await self.ha_client.get_states() if str(s.get("entity_id", "")).startswith("water_heater.")), key=lambda e: (0 if "vaillant" in e.lower() else 1, e))
-            wh_eid = cands[0] if cands else None
-        if not wh_eid:
-            raise ValueError("未发现威能生活热水控制实体（water_heater.*）")
-        now_iso = self.clock.now_utc().isoformat()
-        if operation_mode is not None:
-            payload = {"entity_id": wh_eid, "operation_mode": operation_mode}
-            await self.ha_client.call_service("water_heater", "set_operation_mode", payload)
-            self.db.insert_action(now_iso, self.config.ha.control_mode, "dhw", wh_eid, "water_heater.set_operation_mode", payload, True, f"切换生活热水为 {operation_mode}")
-        if temperature is not None:
-            clamped = round(max(d_min, min(d_max, float(temperature))) * 2.0) / 2.0
-            payload = {"entity_id": wh_eid, "temperature": clamped}
-            await self.ha_client.call_service("water_heater", "set_temperature", payload)
-            self.db.insert_action(now_iso, self.config.ha.control_mode, "dhw", wh_eid, "water_heater.set_temperature", payload, True, f"设置生活热水目标 {clamped:.1f}°C")
-        return await self.step_once(force_telemetry=False)
+        async with self._get_step_lock():
+            wh_eid = self.config.entities.water_heater_entity or (self._latest_snapshot.boiler.water_heater_entity if self._latest_snapshot else None)
+            d_min = self._latest_snapshot.boiler.dhw_min_temp if self._latest_snapshot else 35.0
+            d_max = self._latest_snapshot.boiler.dhw_max_temp if self._latest_snapshot else 65.0
+            if not wh_eid:
+                cands = sorted((s["entity_id"] for s in await self.ha_client.get_states() if str(s.get("entity_id", "")).startswith("water_heater.")), key=lambda e: (0 if "vaillant" in e.lower() else 1, e))
+                wh_eid = cands[0] if cands else None
+            if not wh_eid:
+                raise ValueError("未发现威能生活热水控制实体（water_heater.*）")
+            now_iso = self.clock.now_utc().isoformat()
+            if operation_mode is not None:
+                payload = {"entity_id": wh_eid, "operation_mode": operation_mode}
+                await self.ha_client.call_service("water_heater", "set_operation_mode", payload)
+                self.db.insert_action(now_iso, self.config.ha.control_mode, "dhw", wh_eid, "water_heater.set_operation_mode", payload, True, f"切换生活热水为 {operation_mode}")
+            if temperature is not None:
+                clamped = round(max(d_min, min(d_max, float(temperature))) * 2.0) / 2.0
+                payload = {"entity_id": wh_eid, "temperature": clamped}
+                await self.ha_client.call_service("water_heater", "set_temperature", payload)
+                self.db.insert_action(now_iso, self.config.ha.control_mode, "dhw", wh_eid, "water_heater.set_temperature", payload, True, f"设置生活热水目标 {clamped:.1f}°C")
+            return await self._step_once_locked(force_telemetry=False)
 
     async def get_weekly_forecast(self, force: bool = False) -> WeatherForecastResponse:
         now_utc = self.clock.now_utc()
@@ -824,7 +929,12 @@ class HeatingEngine:
             self._weekly_forecast_cache, self._weekly_forecast_at = resp, now_utc
             return resp
         except Exception as exc:
-            return WeatherForecastResponse(available=False, message=f"获取天气预报失败: {exc}", weather_entity=entity, updated_at=now_utc.isoformat())
+            err_msg = sanitize_sensitive_text(str(exc))[:200]
+            if self._weekly_forecast_cache is not None:
+                cached = self._weekly_forecast_cache.model_copy(deep=True)
+                cached.message = f"获取最新预报失败，已保留缓存数据: {err_msg}"
+                return cached
+            return WeatherForecastResponse(available=False, message=f"获取天气预报失败: {err_msg}", weather_entity=entity, updated_at=now_utc.isoformat())
 
     def run_learning(self, apply_changes: Optional[bool] = None) -> LearningSnapshot:
         eff_apply = self.config.profile.auto_apply_learning if apply_changes is None else bool(apply_changes)
@@ -870,90 +980,117 @@ class HeatingEngine:
             self._calendar_sync_error = None
             self.db.save_offline_cache("shifts", {"synced_at": now_utc.isoformat(), "shifts": [s.model_dump() for s in self._cached_shifts]})
         except Exception as exc:
-            self._calendar_sync_error = str(exc)
+            self._calendar_sync_error = sanitize_sensitive_text(str(exc))[:240]
         self._last_calendar_sync = now_utc
 
     async def update_occupancy(self, occupancy: OccupancyConfig) -> AppConfig:
-        self.config.occupancy = occupancy
-        self.db.save_config(self.config)
-        self._last_calendar_sync = None
-        if occupancy.enabled and (occupancy.ics_url.strip() or self.config.ha.connection_mode == "demo"):
-            await self._sync_calendar_internal(self.clock.now_utc())
-        else:
-            self._cached_shifts, self._calendar_sync_error = [], None
-        await self.step_once(force_telemetry=False)
-        return self.config
+        async with self._get_step_lock():
+            new_occ = occupancy.model_copy(deep=True)
+            incoming_url = (new_occ.ics_url or "").strip()
+            existing_url = (self.config.occupancy.ics_url or "").strip()
+            if incoming_url == "" and new_occ.ics_url_configured:
+                new_occ.ics_url = self.config.occupancy.ics_url
+                new_occ.ics_url_configured = bool(existing_url)
+            elif incoming_url != "":
+                new_occ.ics_url_configured = True
+            else:
+                new_occ.ics_url = ""
+                new_occ.ics_url_configured = False
+            self.config.occupancy = new_occ
+            self.db.save_config(self.config)
+            self._last_calendar_sync = None
+            if new_occ.enabled and (new_occ.ics_url.strip() or self.config.ha.connection_mode == "demo"):
+                await self._sync_calendar_internal(self.clock.now_utc())
+            else:
+                self._cached_shifts, self._calendar_sync_error = [], None
+            await self._step_once_locked(force_telemetry=False)
+            return self.config
 
     async def sync_work_calendar(self) -> ControlSnapshot:
-        await self._sync_calendar_internal(self.clock.now_utc())
-        return await self.step_once(force_telemetry=False)
+        async with self._get_step_lock():
+            await self._sync_calendar_internal(self.clock.now_utc())
+            return await self._step_once_locked(force_telemetry=False)
 
     async def trigger_coming_home(self) -> ControlSnapshot:
-        self.occupancy.trigger_coming_home(self.clock.now_utc(), self.config.occupancy.arrival_boost_minutes)
-        self.fsm.wake_for_override_or_arrival()
-        return await self.step_once(force_telemetry=False)
+        async with self._get_step_lock():
+            self.occupancy.trigger_coming_home(self.clock.now_utc(), self.config.occupancy.arrival_boost_minutes)
+            self.fsm.wake_for_override_or_arrival()
+            return await self._step_once_locked(force_telemetry=False)
 
     async def cancel_arrival_boost(self) -> ControlSnapshot:
-        self.occupancy.cancel_arrival_boost()
-        self.fsm.reset_command_cooldown()
-        return await self.step_once(force_telemetry=False)
+        async with self._get_step_lock():
+            self.occupancy.cancel_arrival_boost()
+            self.fsm.reset_command_cooldown()
+            return await self._step_once_locked(force_telemetry=False)
 
     async def update_gas_billing(self, gas_billing: GasBillingConfig) -> AppConfig:
-        boiler = self._latest_snapshot.boiler if self._latest_snapshot else BoilerStatus()
-        self.config.gas_billing = anchor_gas_billing_config(gas_billing, self.config.gas_billing, boiler, self.clock.now_beijing())
-        self.db.save_config(self.config)
-        await self.step_once(force_telemetry=False)
-        return self.config
+        async with self._get_step_lock():
+            boiler = self._latest_snapshot.boiler if self._latest_snapshot else BoilerStatus()
+            self.config.gas_billing = anchor_gas_billing_config(gas_billing, self.config.gas_billing, boiler, self.clock.now_beijing())
+            self.db.save_config(self.config)
+            await self._step_once_locked(force_telemetry=False)
+            return self.config
 
     async def update_reliability_config(self, reliability: ReliabilityConfig) -> AppConfig:
-        self.config.reliability = reliability
-        self.db.save_config(self.config)
-        await self.step_once(force_telemetry=False)
-        return self.config
+        async with self._get_step_lock():
+            self.config.reliability = reliability
+            self.db.save_config(self.config)
+            await self._step_once_locked(force_telemetry=False)
+            return self.config
 
     async def test_room_fan(self, req: FanTestRequest) -> Dict[str, Any]:
-        room = next((r for r in self.config.entities.rooms if r.id == req.room_id), None) if req.room_id else None
-        if room is None:
-            room = next((r for r in self.config.entities.rooms if r.fan.fan_entity), None) or (self.config.entities.rooms[0] if self.config.entities.rooms else None)
-        rid = room.id if room else (req.room_id or "default")
-        eid = ((req.fan_entity or (room.fan.fan_entity if room else None)) or "").strip()
-        if not eid:
-            return {"ok": False, "message": "请先选择或填写风扇实体 ID"}
-        prev_t = self._fan_test_tasks.pop(rid, None)
-        if prev_t and not prev_t.done():
-            prev_t.cancel()
-        unit = self.fans.get_unit(rid)
-        if req.action == "stop":
-            unit.stop_test()
-            await self._best_effort_stop_fan(eid, "手动点击立即停风")
-            await self.step_once(force_telemetry=False)
-            return {"ok": True, "action": "stop", "entity_id": eid, "message": f"已向 {eid} 下发停风指令"}
-        states_map = await self.ha_client.get_states_map()
-        _avail, actual_on, _pct, attrs = parse_fan_actual_state(states_map.get(eid))
-        req_pct = req.speed_pct if req.speed_pct is not None else (room.fan.boost_speed_pct if room else 50)
-        snapped, gear_label, step, supports_pct = snap_fan_speed(req_pct, attrs, eid.split(".", 1)[0] if "." in eid else "fan")
-        cmd = build_fan_service_call(eid, True, snapped, actual_on, supports_pct)
-        dur = max(5, min(60, int(req.duration_sec)))
-        now_utc = self.clock.now_utc()
-        try:
-            await self.ha_client.call_service(cmd["domain"], cmd["service"], cmd["payload"])
-        except Exception as exc:
-            return {"ok": False, "action": "start", "entity_id": eid, "message": f"试转失败: {exc}"}
-        unit.start_test(now_utc, eid, snapped, dur)
-        unit.mark_dispatched(now_utc, True, snapped, False)
-        self.db.insert_action(now_utc.isoformat(), self.config.ha.control_mode, "radiator_fan", eid, f"{cmd['domain']}.{cmd['service']}", cmd["payload"], True, f"手动试转：{gear_label}（{dur}s）")
-        async def _auto_stop() -> None:
-            try:
-                await asyncio.sleep(dur)
+        async with self._get_step_lock():
+            room = next((r for r in self.config.entities.rooms if r.id == req.room_id), None) if req.room_id else None
+            if room is None:
+                room = next((r for r in self.config.entities.rooms if r.fan.fan_entity), None) or (self.config.entities.rooms[0] if self.config.entities.rooms else None)
+            rid = room.id if room else (req.room_id or "default")
+            eid = ((req.fan_entity or (room.fan.fan_entity if room else None)) or "").strip()
+            if not eid:
+                return {"ok": False, "message": "请先选择或填写风扇实体 ID"}
+            prev_t = self._fan_test_tasks.pop(rid, None)
+            if prev_t and not prev_t.done():
+                prev_t.cancel()
+            unit = self.fans.get_unit(rid)
+            if req.action == "stop":
                 unit.stop_test()
-                if not (room and room.fan.enabled and self.config.ha.control_mode == "active"):
-                    await self._best_effort_stop_fan(eid, "试转自检结束，自动停风")
-                await self.step_once(force_telemetry=False)
-            except asyncio.CancelledError:
-                pass
-        self._fan_test_tasks[rid] = asyncio.create_task(_auto_stop())
-        await self.step_once(force_telemetry=False)
-        return {"ok": True, "action": "start", "entity_id": eid, "speed_pct": snapped, "gear_label": gear_label, "percentage_step": step, "duration_sec": dur, "message": f"已启动试转：{gear_label}（{dur} 秒后自动恢复）"}
+                await self._best_effort_stop_fan(eid, "手动点击立即停风")
+                await self._step_once_locked(force_telemetry=False)
+                return {"ok": True, "action": "stop", "entity_id": eid, "message": f"已向 {eid} 下发停风指令"}
+            states_map = await self.ha_client.get_states_map()
+            _avail, actual_on, _pct, attrs = parse_fan_actual_state(states_map.get(eid))
+            req_pct = req.speed_pct if req.speed_pct is not None else (room.fan.boost_speed_pct if room else 50)
+            snapped, gear_label, step, supports_pct = snap_fan_speed(req_pct, attrs, eid.split(".", 1)[0] if "." in eid else "fan")
+            cmd = build_fan_service_call(eid, True, snapped, actual_on, supports_pct)
+            dur = max(5, min(60, int(req.duration_sec)))
+            now_utc = self.clock.now_utc()
+            try:
+                await self.ha_client.call_service(cmd["domain"], cmd["service"], cmd["payload"])
+            except Exception as exc:
+                return {"ok": False, "action": "start", "entity_id": eid, "message": f"试转失败: {sanitize_sensitive_text(str(exc))}"}
+            unit.start_test(now_utc, eid, snapped, dur)
+            unit.mark_dispatched(now_utc, True, snapped, False)
+            self.db.insert_action(now_utc.isoformat(), self.config.ha.control_mode, "radiator_fan", eid, f"{cmd['domain']}.{cmd['service']}", cmd["payload"], True, f"手动试转：{gear_label}（{dur}s）")
+            async def _auto_stop() -> None:
+                try:
+                    await asyncio.sleep(dur)
+                    unit.stop_test()
+                    latest_room = next((r for r in self.config.entities.rooms if r.id == rid), None)
+                    latest_fid = ((latest_room.fan.fan_entity or "").strip() if latest_room else "")
+                    still_managed_active = bool(
+                        latest_room
+                        and latest_room.enabled
+                        and latest_room.fan.enabled
+                        and latest_fid == eid
+                        and self.config.ha.control_mode == "active"
+                    )
+                    if not still_managed_active:
+                        await self._best_effort_stop_fan(eid, "试转自检结束，自动停风")
+                    await self.step_once(force_telemetry=False)
+                except asyncio.CancelledError:
+                    pass
+            self._fan_test_tasks[rid] = asyncio.create_task(_auto_stop())
+            await self._step_once_locked(force_telemetry=False)
+            return {"ok": True, "action": "start", "entity_id": eid, "speed_pct": snapped, "gear_label": gear_label, "percentage_step": step, "duration_sec": dur, "message": f"已启动试转：{gear_label}（{dur} 秒后自动恢复）"}
 
     def run_replay(self, req: ReplayRequest) -> ReplayReport:
         rows = self.db.query_telemetry(hours=req.hours)
@@ -963,22 +1100,24 @@ class HeatingEngine:
         )
 
     async def trigger_manual_reload(self, target: str) -> Dict[str, Any]:
-        now_utc = self.clock.now_utc()
-        if target == "boiler":
-            eid, kind = (self.config.entities.climate_entity or self.config.entities.flow_temp_number or self.config.entities.flow_temp_sensor), "boiler"
-        else:
-            p = [r for r in self.config.entities.rooms if r.enabled and r.default_weight > 0] or [r for r in self.config.entities.rooms if r.enabled]
-            eid, kind = (p[0].temp_entity if p else None), "sensors"
-        if not eid:
-            return {"ok": False, "message": "未找到可重载的目标实体"}
-        try:
-            ok = await self.ha_client.reload_config_entry(eid)
-            self.watchdog.mark_reload_executed(now_utc, kind, eid, ok=ok, detail=f"手动触发重载（{eid}）")  # type: ignore[arg-type]
-            self._persist_runtime_state(now_utc)
-            return {"ok": ok, "entity_id": eid, "message": f"已向 HA 发送重载指令（{eid}）"}
-        except Exception as exc:
-            self.watchdog.mark_reload_executed(now_utc, kind, eid, ok=False, detail=f"手动重载失败: {exc}")  # type: ignore[arg-type]
-            return {"ok": False, "entity_id": eid, "message": f"重载调用失败: {exc}"}
+        async with self._get_step_lock():
+            now_utc = self.clock.now_utc()
+            if target == "boiler":
+                eid, kind = (self.config.entities.climate_entity or self.config.entities.flow_temp_number or self.config.entities.flow_temp_sensor), "boiler"
+            else:
+                p = [r for r in self.config.entities.rooms if r.enabled and r.default_weight > 0] or [r for r in self.config.entities.rooms if r.enabled]
+                eid, kind = (p[0].temp_entity if p else None), "sensors"
+            if not eid:
+                return {"ok": False, "message": "未找到可重载的目标实体"}
+            try:
+                ok = await self.ha_client.reload_config_entry(eid)
+                self.watchdog.mark_reload_executed(now_utc, kind, eid, ok=ok, detail=f"手动触发重载（{eid}）")  # type: ignore[arg-type]
+                self._persist_runtime_state(now_utc)
+                return {"ok": ok, "entity_id": eid, "message": f"已向 HA 发送重载指令（{eid}）"}
+            except Exception as exc:
+                msg = sanitize_sensitive_text(str(exc))
+                self.watchdog.mark_reload_executed(now_utc, kind, eid, ok=False, detail=f"手动重载失败: {msg}")  # type: ignore[arg-type]
+                return {"ok": False, "entity_id": eid, "message": f"重载调用失败: {msg}"}
 
     def get_ha_watchdog_blueprint(self) -> Dict[str, Any]:
         mode = self._latest_snapshot.strategy.active_driver_mode if self._latest_snapshot else "flow_temp"
@@ -986,4 +1125,10 @@ class HeatingEngine:
         return {"entity_id": self.heartbeat.ENTITY_ID, "control_entity": ctrl, "safe_flow_temp": self.config.reliability.failsafe_standby_temp, "yaml": build_ha_watchdog_blueprint_yaml(ctrl, mode, self.config.ha.notify_service, self.config.reliability.failsafe_standby_temp)}
 
     def get_hydronic_balance(self, hours: int = 72) -> HydronicBalanceReport:
-        return analyze_hydronic_balance(self.db.query_telemetry(hours=max(6, min(168, hours))), self.config.entities.rooms, self.config.schedules)
+        clamped_hours = max(6, min(168, hours))
+        return analyze_hydronic_balance(
+            self.db.query_telemetry(hours=clamped_hours),
+            self.config.entities.rooms,
+            self.config.schedules,
+            window_hours=clamped_hours,
+        )

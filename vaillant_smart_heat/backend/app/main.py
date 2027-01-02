@@ -56,13 +56,18 @@ def create_app(
     app.state.db = db
     app.state.engine = engine
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    cors_raw = os.environ.get("SMARTHEAT_CORS_ORIGINS", "").strip()
+    if cors_raw:
+        origins = [o.strip() for o in cors_raw.split(",") if o.strip()]
+        if origins:
+            allow_creds = "*" not in origins
+            app.add_middleware(
+                CORSMiddleware,
+                allow_origins=origins,
+                allow_credentials=allow_creds,
+                allow_methods=["*"],
+                allow_headers=["*"],
+            )
     app.include_router(api_router)
 
     dist_dir = _resolve_frontend_dist()
@@ -80,9 +85,14 @@ def create_app(
                 status_code=404,
                 detail="前端尚未构建，请先运行 cd frontend && npm run build",
             )
-        target = dist_dir / full_path
-        if full_path and target.is_file():
-            return FileResponse(str(target))
+        base = dist_dir.resolve()
+        if full_path:
+            try:
+                target = (dist_dir / full_path).resolve()
+                if target.is_relative_to(base) and target.is_file():
+                    return FileResponse(str(target))
+            except (ValueError, OSError):
+                pass
         return FileResponse(str(index_file))
 
     return app

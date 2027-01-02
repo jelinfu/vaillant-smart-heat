@@ -666,6 +666,9 @@ button,
   .animate-pulse {
     animation: none !important;
   }
+  .animate-spin {
+    animation: none !important;
+  }
 }
 
 .safe-top {

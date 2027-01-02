@@ -14,6 +14,20 @@ import numpy as np
 from .clock import Clock, SystemClock
 from .database import Database
 from .models import HeatingSystemProfile, LearningSnapshot
+from .numerics import safe_float
+
+
+def _parse_utc_ts(raw: Any) -> Optional[datetime]:
+    """Parse an ISO timestamp string into a timezone-aware UTC datetime."""
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 class SelfLearningEngine:
@@ -38,27 +52,28 @@ class SelfLearningEngine:
         for i in range(1, len(rows)):
             prev = rows[i - 1]
             curr = rows[i]
-            t_in_prev = prev.get("weighted_temp")
-            t_in_curr = curr.get("weighted_temp")
-            t_out = curr.get("outdoor_temp")
-            flow = curr.get("flow_temp") or curr.get("recommended_output")
+            t_in_prev = safe_float(prev.get("weighted_temp"))
+            t_in_curr = safe_float(curr.get("weighted_temp"))
+            t_out = safe_float(curr.get("outdoor_temp"))
+            flow = safe_float(curr.get("flow_temp"))
+            if flow is None:
+                flow = safe_float(curr.get("recommended_output"))
             if None in (t_in_prev, t_in_curr, t_out, flow):
                 continue
-            try:
-                dt_h = (
-                    datetime.fromisoformat(str(curr["ts"]).replace("Z", "+00:00"))
-                    - datetime.fromisoformat(str(prev["ts"]).replace("Z", "+00:00"))
-                ).total_seconds() / 3600.0
-            except ValueError:
+            prev_dt = _parse_utc_ts(prev.get("ts"))
+            curr_dt = _parse_utc_ts(curr.get("ts"))
+            if prev_dt is None or curr_dt is None:
                 continue
+            dt_h = (curr_dt - prev_dt).total_seconds() / 3600.0
             if dt_h <= 0.01 or dt_h > 0.5:
                 continue
-            dtemp_dt = (float(t_in_curr) - float(t_in_prev)) / dt_h
-            if abs(dtemp_dt) > 3.0 or abs(float(t_in_curr) - float(t_in_prev)) > 1.2:
+            assert t_in_prev is not None and t_in_curr is not None and t_out is not None and flow is not None
+            dtemp_dt = (t_in_curr - t_in_prev) / dt_h
+            if abs(dtemp_dt) > 3.0 or abs(t_in_curr - t_in_prev) > 1.2:
                 continue
             burning = 1.0 if curr.get("boiler_burning") else 0.15
-            drive = burning * max(0.0, float(flow) - float(t_in_curr))
-            loss_term = -(float(t_in_curr) - float(t_out))
+            drive = burning * max(0.0, flow - t_in_curr)
+            loss_term = -(t_in_curr - t_out)
             xs.append([drive, loss_term, 1.0])
             ys.append(dtemp_dt)
 
@@ -93,75 +108,66 @@ class SelfLearningEngine:
         span_hours = 1.0
 
         for r in rows:
-            wt = r.get("weighted_temp")
-            tg = r.get("target_temp")
-            out_t = r.get("outdoor_temp")
+            wt = safe_float(r.get("weighted_temp"))
+            tg = safe_float(r.get("target_temp"))
+            out_t = safe_float(r.get("outdoor_temp"))
             t_state = str(r.get("thermal_state") or "active_burn")
             s_phase = str(r.get("schedule_phase") or "steady")
             o_mode = str(r.get("occupancy_mode") or r.get("commute_state") or "disabled")
 
-            row_ts: Optional[datetime] = None
-            raw_ts = r.get("ts")
-            if raw_ts:
-                try:
-                    row_ts = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00"))
-                    if row_ts.tzinfo is None:
-                        row_ts = row_ts.replace(tzinfo=timezone.utc)
-                except ValueError:
-                    row_ts = None
+            row_ts = _parse_utc_ts(r.get("ts"))
 
             if prev_target is not None and tg is not None:
-                tg_val = float(tg)
-                if tg_val >= prev_target + 0.15:
+                if tg >= prev_target + 0.15:
                     cooldown_until = None
-                    ramp_peak_target = tg_val
-                elif tg_val >= prev_target + 0.05:
-                    ramp_peak_target = tg_val
-                elif tg_val <= prev_target - 0.15 and row_ts is not None:
+                    ramp_peak_target = tg
+                elif tg >= prev_target + 0.05:
+                    ramp_peak_target = tg
+                elif tg <= prev_target - 0.15 and row_ts is not None:
                     cooldown_until = row_ts + timedelta(minutes=120)
                     ramp_peak_target = max(ramp_peak_target, prev_target) if ramp_peak_target is not None else prev_target
-                elif tg_val < prev_target - 0.005:
+                elif tg < prev_target - 0.005:
                     if ramp_peak_target is None:
                         ramp_peak_target = prev_target
-                    if (ramp_peak_target - tg_val) >= 0.15 and row_ts is not None:
+                    if (ramp_peak_target - tg) >= 0.15 and row_ts is not None:
                         cooldown_until = row_ts + timedelta(minutes=120)
 
             in_step_cooldown = False
             if cooldown_until is not None and row_ts is not None:
-                if row_ts > cooldown_until or (wt is not None and tg is not None and float(wt) <= float(tg) + 0.15):
+                if row_ts > cooldown_until or (wt is not None and tg is not None and wt <= tg + 0.15):
                     cooldown_until = None
-                    ramp_peak_target = float(tg) if tg is not None else None
+                    ramp_peak_target = tg
                 else:
                     in_step_cooldown = True
 
             # Strictly structured enum filtering — zero text matching on guard_reason
             is_excluded = (
-                t_state in ("dhw_recover", "open_loop_failsafe")
-                or s_phase in ("early_coast", "ramp_down")
-                or o_mode in ("away_eco", "eco_active")
+                t_state in ("dhw_recover", "open_loop_failsafe", "preheat_boost")
+                or s_phase in ("early_coast", "ramp_down", "preheat")
+                or o_mode in ("away_eco", "eco_active", "arrival_boost", "commute_preheat")
                 or in_step_cooldown
-                or (prev_target is not None and tg is not None and float(tg) < prev_target - 0.01)
+                or (prev_target is not None and tg is not None and tg < prev_target - 0.01)
             )
             if wt is not None and tg is not None and not is_excluded:
-                diff = float(wt) - float(tg)
+                diff = wt - tg
                 errors.append(diff)
                 overshoots.append(max(0.0, diff))
                 if out_t is not None and not r.get("dhw_active"):
-                    regime_points.append((float(out_t), diff))
+                    regime_points.append((out_t, diff))
 
             if tg is not None:
-                prev_target = float(tg)
+                prev_target = tg
             b = bool(r.get("boiler_burning"))
             if prev_burn is False and b is True:
                 ignitions += 1
             prev_burn = b
 
         if len(rows) >= 2:
-            try:
-                t0 = datetime.fromisoformat(str(rows[0]["ts"]).replace("Z", "+00:00"))
-                t1 = datetime.fromisoformat(str(rows[-1]["ts"]).replace("Z", "+00:00"))
+            t0 = _parse_utc_ts(rows[0].get("ts"))
+            t1 = _parse_utc_ts(rows[-1].get("ts"))
+            if t0 is not None and t1 is not None:
                 span_hours = max(1.0, (t1 - t0).total_seconds() / 3600.0)
-            except ValueError:
+            else:
                 span_hours = max(1.0, len(rows) / 12.0)
 
         return errors, overshoots, ignitions, span_hours, regime_points
@@ -196,18 +202,23 @@ class SelfLearningEngine:
     ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], bool]:
         rows = [r for r in all_rows if (r.get("data_quality") or "clean") == "clean"]
         used_post = False
-        if since_ts:
-            post_rows = [r for r in rows if str(r.get("ts") or "") >= since_ts]
+        since_dt = _parse_utc_ts(since_ts) if since_ts else None
+        if since_dt is not None:
+            def _is_after_since(row: Dict[str, Any]) -> bool:
+                rt = _parse_utc_ts(row.get("ts"))
+                return rt is not None and rt >= since_dt
+
+            post_rows = [r for r in rows if _is_after_since(r)]
             if len(post_rows) >= 12:
-                try:
-                    pt0 = datetime.fromisoformat(str(post_rows[0]["ts"]).replace("Z", "+00:00"))
-                    pt1 = datetime.fromisoformat(str(post_rows[-1]["ts"]).replace("Z", "+00:00"))
+                pt0 = _parse_utc_ts(post_rows[0].get("ts"))
+                pt1 = _parse_utc_ts(post_rows[-1].get("ts"))
+                if pt0 is not None and pt1 is not None:
                     post_span_h = (pt1 - pt0).total_seconds() / 3600.0
-                except ValueError:
+                else:
                     post_span_h = len(post_rows) / 12.0
                 if post_span_h >= 6.0:
                     rows = post_rows
-                    all_rows = [r for r in all_rows if str(r.get("ts") or "") >= since_ts]
+                    all_rows = [r for r in all_rows if _is_after_since(r)]
                     used_post = True
         return rows, all_rows, used_post
 
@@ -290,11 +301,11 @@ class SelfLearningEngine:
 
             # Calibrate positive warm-up rate for Optimal Start
             warmup_rates = [
-                float(r["indoor_slope_c_per_h"])
+                sl
                 for r in rows
                 if r.get("boiler_burning")
-                and r.get("indoor_slope_c_per_h") is not None
-                and 0.15 < float(r["indoor_slope_c_per_h"]) <= 3.0
+                and (sl := safe_float(r.get("indoor_slope_c_per_h"))) is not None
+                and 0.15 < sl <= 3.0
             ]
             if len(warmup_rates) >= 6:
                 obs_rate = float(np.median(warmup_rates))
@@ -376,5 +387,7 @@ class SelfLearningEngine:
         updated = profile.model_copy(deep=True)
         for key, (lo, hi) in bounds.items():
             if key in values:
-                setattr(updated, key, max(lo, min(hi, float(values[key]))))
+                parsed = safe_float(values[key])
+                if parsed is not None:
+                    setattr(updated, key, max(lo, min(hi, parsed)))
         return updated

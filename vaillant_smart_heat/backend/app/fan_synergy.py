@@ -7,7 +7,7 @@ state, and NEVER mutate boiler flow temperature setpoints or lag guards.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from .models import (
@@ -23,11 +23,20 @@ from .models import (
     SchedulePhase,
     ThermalState,
 )
+from .numerics import safe_elapsed_sec, safe_float
 
 FAN_SWITCH_COOLDOWN_SEC: float = 45.0
 GEAR_CHANGE_COOLDOWN_SEC: float = 180.0
 GEAR_DOWNSHIFT_DWELL_SEC: float = 240.0
 PUMP_OFF_SCAVENGE_MAX_SEC: float = 180.0
+
+
+def _elapsed_sec(now: datetime, prev: Optional[datetime]) -> float:
+    if prev is None:
+        return 0.0
+    now_aw = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    prev_aw = prev if prev.tzinfo else prev.replace(tzinfo=timezone.utc)
+    return safe_elapsed_sec(now_aw.timestamp(), prev_aw.timestamp())
 
 
 def _parse_hhmm_minutes(hhmm: str) -> int:
@@ -48,12 +57,7 @@ def is_in_quiet_hours(now_local: datetime, start_hhmm: str, end_hhmm: str) -> bo
 
 
 def _safe_float(val: Any) -> Optional[float]:
-    try:
-        if val in (None, "", "unknown", "unavailable"):
-            return None
-        return float(val)
-    except (TypeError, ValueError):
-        return None
+    return safe_float(val)
 
 
 def snap_fan_speed(
@@ -221,7 +225,7 @@ class RoomFanUnit:
             domain = eid.split(".", 1)[0] if "." in eid else "fan"
             available, actual_on, actual_pct, attrs = parse_fan_actual_state(fan_state_obj)
             snapped_pct, gear_label, step, supports_pct = snap_fan_speed(self._test_speed_pct, attrs, domain)
-            rem = max(0, int((self._test_until - now_utc).total_seconds())) if self._test_until else 0
+            rem = max(0, int(_elapsed_sec(self._test_until, now_utc))) if self._test_until else 0
             cmd: Optional[Dict[str, Any]] = None
             if available:
                 tol = max(1.0, (step or 1.0) / 2.0)
@@ -266,7 +270,12 @@ class RoomFanUnit:
 
         domain = eid.split(".", 1)[0] if "." in eid else "fan"
         available, actual_on, actual_pct, attrs = parse_fan_actual_state(fan_state_obj)
-        flow_temp = boiler.flow_temp
+        flow_temp = safe_float(boiler.flow_temp)
+        return_temp = safe_float(boiler.return_temp)
+        room_temp = safe_float(room_temp)
+        safe_tgt = safe_float(target_temp, 20.5)
+        assert safe_tgt is not None
+        target_temp = safe_tgt
         room_deficit = (target_temp - room_temp) if room_temp is not None else 0.0
 
         desired_on = False
@@ -311,7 +320,7 @@ class RoomFanUnit:
             if can_defer:
                 if self._low_flow_pending_since is None:
                     self._low_flow_pending_since = now_utc
-                elapsed_low = (now_utc - self._low_flow_pending_since).total_seconds()
+                elapsed_low = _elapsed_sec(now_utc, self._low_flow_pending_since)
                 if elapsed_low < float(resolved.fan_low_flow_confirm_sec):
                     state = "scavenge"
                     desired_on = True
@@ -335,8 +344,8 @@ class RoomFanUnit:
             post_dhw_stagnant = bool(
                 not boiler.burning
                 and boiler.pump_running is None
-                and boiler.return_temp is not None
-                and flow_temp <= boiler.return_temp + 1.5
+                and return_temp is not None
+                and flow_temp <= return_temp + 1.5
             )
             if ch_circulating:
                 self._pump_stopped_at = None
@@ -347,7 +356,7 @@ class RoomFanUnit:
                 self._was_heating_on
                 and pump_known_stopped
                 and self._pump_stopped_at is not None
-                and (now_utc - self._pump_stopped_at).total_seconds() >= PUMP_OFF_SCAVENGE_MAX_SEC
+                and _elapsed_sec(now_utc, self._pump_stopped_at) >= PUMP_OFF_SCAVENGE_MAX_SEC
             )
             if scavenge_expired:
                 self._clear_heating_memory()
@@ -388,7 +397,7 @@ class RoomFanUnit:
                 if self._was_heating_on:
                     if self._downshift_pending_since is None:
                         self._downshift_pending_since = now_utc
-                    dwell_elapsed = (now_utc - self._downshift_pending_since).total_seconds()
+                    dwell_elapsed = _elapsed_sec(now_utc, self._downshift_pending_since)
                     if (
                         schedule_phase not in ("early_coast", "ramp_down")
                         and self._last_heating_gear_pct is not None
@@ -425,7 +434,7 @@ class RoomFanUnit:
             ):
                 if self._downshift_pending_since is None:
                     self._downshift_pending_since = now_utc
-                dwell_elapsed = (now_utc - self._downshift_pending_since).total_seconds()
+                dwell_elapsed = _elapsed_sec(now_utc, self._downshift_pending_since)
                 if dwell_elapsed < GEAR_DOWNSHIFT_DWELL_SEC:
                     held_pct, held_label, step, supports_pct = snap_fan_speed(actual_pct, attrs, domain)
                     snapped_pct = held_pct
@@ -458,8 +467,9 @@ class RoomFanUnit:
                     is_gear = bool(desired_on and actual_on is True and supports_pct)
                     ref_ts = (self._last_gear_change_at or self._last_command_at) if is_gear else self._last_command_at
                     cd_limit = GEAR_CHANGE_COOLDOWN_SEC if is_gear else FAN_SWITCH_COOLDOWN_SEC
-                    if not emergency_off and ref_ts is not None and (now_utc - ref_ts).total_seconds() < cd_limit:
-                        rem_cd = max(1, int(cd_limit - (now_utc - ref_ts).total_seconds()))
+                    ref_elapsed = _elapsed_sec(now_utc, ref_ts)
+                    if not emergency_off and ref_ts is not None and ref_elapsed < cd_limit:
+                        rem_cd = max(1, int(cd_limit - ref_elapsed))
                         reason = f"{reason}（切档冷却剩 {rem_cd}s）"
                     else:
                         cmd_out = build_fan_service_call(eid, desired_on, snapped_pct, actual_on, supports_pct)

@@ -13,6 +13,7 @@ import {
 import { api } from '../api';
 import { GlassConfirmModal } from '../components/GlassConfirmModal';
 import { CommutePresenceCard } from '../components/schedule/CommutePresenceCard';
+import { getBeijingTomorrowWeekday } from '../utils/time';
 import type {
   EntityCandidate,
   GasBillingSummary,
@@ -56,22 +57,24 @@ function build24hPreview(
   warmupRate: number,
   outdoorHigh: number,
   outdoorLow: number,
+  targetWeekday: number,
 ) {
-  if (!schedules.length) return [];
+  const daySchedules = schedules.filter((b) => b.days.includes(targetWeekday));
+  if (!daySchedules.length) return [];
   const baseRows: { time: string; target: number; phase: string }[] = [];
   const outdoor = (outdoorHigh + outdoorLow) / 2;
   const coldFactor = Math.max(0.85, Math.min(1.45, 1.0 + Math.max(0, (10.0 - outdoor) * 0.025)));
   const effRate = Math.max(0.35, warmupRate / coldFactor);
 
   for (let m = 0; m < 1440; m += 15) {
-    const active = schedules.find((b) => blockMatches(b, m)) ?? schedules[0];
+    const active = daySchedules.find((b) => blockMatches(b, m)) ?? daySchedules[0];
     let target = active.target_temp;
     let phase = '恒温';
 
-    // Find next distinct block within 24h
+    // Find next distinct block within 24h for the target day
     let nextBlk: ScheduleBlock | null = null;
     let minsToNext = 9999;
-    for (const blk of schedules) {
+    for (const blk of daySchedules) {
       if (blk.id === active.id) continue;
       const sm = parseHHMM(blk.start_time);
       let diff = sm - m;
@@ -112,8 +115,8 @@ function build24hPreview(
     const rampDown = active.ramp_down_minutes ?? 0;
     if (!handled && rampDown > 0) {
       const prevBlk =
-        schedules.find((b) => b.id !== active.id && b.end_time === active.start_time) ??
-        schedules.find((b) => b.id !== active.id);
+        daySchedules.find((b) => b.id !== active.id && b.end_time === active.start_time) ??
+        daySchedules.find((b) => b.id !== active.id);
       if (prevBlk && prevBlk.target_temp > active.target_temp) {
         const startM = parseHHMM(active.start_time);
         const elapsed = (m - startM + 1440) % 1440;
@@ -200,11 +203,15 @@ export const Schedule: React.FC<ScheduleProps> = ({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const normalizeOccupancy = (occ?: OccupancyConfig): OccupancyConfig => ({
+    ...(occ ?? DEFAULT_OCCUPANCY),
+    ics_url: '',
+    ics_url_configured: Boolean(occ?.ics_url_configured),
+  });
+
   const [forecast, setForecast] = useState<WeatherForecastResponse | null>(null);
-  const [calCfg, setCalCfg] = useState<OccupancyConfig>(
-    () => occupancy ?? DEFAULT_OCCUPANCY
-  );
-  const lastServerCalRef = useRef<string>(JSON.stringify(occupancy ?? DEFAULT_OCCUPANCY));
+  const [calCfg, setCalCfg] = useState<OccupancyConfig>(() => normalizeOccupancy(occupancy));
+  const lastServerCalRef = useRef<string>(JSON.stringify(normalizeOccupancy(occupancy)));
   const [occCandidates, setOccCandidates] = useState<EntityCandidate[]>([]);
   const [illuminanceCandidates, setIlluminanceCandidates] = useState<EntityCandidate[]>([]);
   const [calSaving, setCalSaving] = useState(false);
@@ -222,10 +229,11 @@ export const Schedule: React.FC<ScheduleProps> = ({
 
   useEffect(() => {
     if (!occupancy) return;
-    const incoming = JSON.stringify(occupancy);
+    const normalized = normalizeOccupancy(occupancy);
+    const incoming = JSON.stringify(normalized);
     if (incoming !== lastServerCalRef.current) {
       lastServerCalRef.current = incoming;
-      setCalCfg(occupancy);
+      setCalCfg(normalized);
     }
   }, [occupancy]);
 
@@ -241,6 +249,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
   }, []);
 
   const tomorrowFc = forecast?.available ? forecast.days[1] ?? forecast.days[0] : undefined;
+  const targetWeekday = tomorrowFc?.weekday ?? getBeijingTomorrowWeekday();
   const outHigh = tomorrowFc?.temp_high ?? (outdoorTemp != null ? outdoorTemp + 2.5 : 8.0);
   const outLow = tomorrowFc?.temp_low ?? (outdoorTemp != null ? outdoorTemp - 2.5 : 2.0);
   const outMean = tomorrowFc?.temp_mean ?? (outdoorTemp ?? (outHigh + outLow) / 2);
@@ -248,8 +257,8 @@ export const Schedule: React.FC<ScheduleProps> = ({
   const isDirty = useMemo(() => JSON.stringify(items) !== lastServerJsonRef.current, [items]);
   const calDirty = useMemo(() => JSON.stringify(calCfg) !== lastServerCalRef.current, [calCfg]);
   const previewData = useMemo(
-    () => build24hPreview(items, warmupRate, outHigh, outLow),
-    [items, warmupRate, outHigh, outLow]
+    () => build24hPreview(items, warmupRate, outHigh, outLow, targetWeekday),
+    [items, warmupRate, outHigh, outLow, targetWeekday]
   );
 
   const estTomorrowGas = useMemo(() => {
@@ -358,6 +367,14 @@ export const Schedule: React.FC<ScheduleProps> = ({
   };
 
   const handleSave = async () => {
+    const emptyDaysBlock = items.find((b) => b.days.length === 0);
+    if (emptyDaysBlock) {
+      setMessage({
+        ok: false,
+        text: `保存失败：时段「${emptyDaysBlock.name}」至少需要选择 1 个生效星期。`,
+      });
+      return;
+    }
     setSaving(true);
     setMessage(null);
     try {
@@ -500,12 +517,14 @@ export const Schedule: React.FC<ScheduleProps> = ({
                         })
                       }
                       className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-[#F5E8D8] hover:border-amber-300/45 disabled:opacity-40"
+                      aria-label={`时段 ${blk.name} 降温 0.1 摄氏度`}
                       title="降温 0.1°C"
                     >
                       <Minus className="h-3 w-3" />
                     </button>
                     <input
                       type="number"
+                      aria-label={`时段 ${blk.name} 目标室温`}
                       step="0.1"
                       min="12"
                       max="28"
@@ -527,6 +546,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                         })
                       }
                       className="flex h-7 w-7 items-center justify-center rounded-lg glass-button text-[#F5E8D8] hover:border-amber-300/45 disabled:opacity-40"
+                      aria-label={`时段 ${blk.name} 升温 0.1 摄氏度`}
                       title="升温 0.1°C"
                     >
                       <Plus className="h-3 w-3" />
@@ -538,6 +558,7 @@ export const Schedule: React.FC<ScheduleProps> = ({
                     type="button"
                     disabled={items.length <= 1}
                     onClick={() => removeBlock(blk)}
+                    aria-label={items.length <= 1 ? '至少保留一个供暖时段' : `删除时段 ${blk.name}`}
                     className="glass-press rounded-lg p-2 text-[#D8C2AA]/72 transition-colors duration-150 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-30"
                     title={items.length <= 1 ? '至少保留一个供暖时段' : '删除该时段'}
                   >
@@ -689,8 +710,19 @@ export const Schedule: React.FC<ScheduleProps> = ({
             setCalSaving(true);
             setCalMsg(null);
             try {
-              await onSaveOccupancy(calCfg);
-              lastServerCalRef.current = JSON.stringify(calCfg);
+              const payload: OccupancyConfig = {
+                ...calCfg,
+                ics_url_configured: Boolean(calCfg.ics_url_configured),
+              };
+              await onSaveOccupancy(payload);
+              const clearedLocal: OccupancyConfig = {
+                ...calCfg,
+                ics_url: '',
+                ics_url_configured:
+                  calCfg.ics_url.trim().length > 0 ? true : Boolean(calCfg.ics_url_configured),
+              };
+              lastServerCalRef.current = JSON.stringify(clearedLocal);
+              setCalCfg(clearedLocal);
               setCalMsg({ ok: true, text: '日历订阅与多人在室节能规则已保存生效。' });
             } catch (e: unknown) {
               setCalMsg({ ok: false, text: e instanceof Error ? e.message : '保存失败' });

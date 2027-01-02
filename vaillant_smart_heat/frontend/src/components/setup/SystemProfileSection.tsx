@@ -59,15 +59,15 @@ const OVERRIDE_FIELDS: {
   { key: 'min_active_flow_temp', label: '有效燃烧最低水温', step: 0.5, min: 30, max: 75, unit: '°C' },
   { key: 'max_flow_temp', label: '最高安全出水温度', step: 0.5, min: 40, max: 80, unit: '°C' },
   { key: 'standby_flow_temp', label: '待机滑行目标水温', step: 0.5, min: 20, max: 45, unit: '°C' },
-  { key: 'upper_deadband_c', label: '上死区关火阈值', step: 0.01, min: 0.02, max: 1.5, unit: '°C' },
-  { key: 'wake_margin_c', label: '下死区唤醒裕度', step: 0.01, min: 0.02, max: 1.5, unit: '°C' },
+  { key: 'upper_deadband_c', label: '上死区关火阈值', step: 0.01, min: 0.05, max: 1.0, unit: '°C' },
+  { key: 'wake_margin_c', label: '下死区唤醒裕度', step: 0.01, min: 0.02, max: 1.0, unit: '°C' },
   { key: 'kp', label: '比例增益 Kp', step: 0.1, min: 0.1, max: 20 },
-  { key: 'ki', label: '积分增益 Ki', step: 0.05, min: 0, max: 10 },
+  { key: 'ki', label: '积分增益 Ki', step: 0.05, min: 0, max: 5.0 },
   { key: 'kd', label: '斜率阻尼 Kd', step: 0.1, min: 0, max: 20 },
   { key: 'forecast_weight', label: '天气预报前馈权重', step: 0.05, min: 0, max: 1 },
   { key: 'command_min_interval_sec', label: '网关下发冷却', step: 30, min: 30, max: 1800, unit: 's' },
   { key: 'open_window_drop_c', label: '开窗识别骤降', step: 0.1, min: 0.4, max: 5.0, unit: '°C' },
-  { key: 'open_window_window_min', label: '开窗检测窗口', step: 1, min: 2, max: 60, unit: '分' },
+  { key: 'open_window_window_min', label: '开窗检测窗口', step: 1, min: 3, max: 30, unit: '分' },
   { key: 'max_step_jump_c', label: '单步异常突变拦截', step: 0.1, min: 0.5, max: 5.0, unit: '°C' },
   { key: 'trv_rise_rate_alert_c_per_min', label: 'TRV 憋闷温升告警', step: 0.1, min: 0.5, max: 10, unit: '°C/m' },
   { key: 'sensor_stale_minutes', label: '传感器掉线判定', step: 10, min: 10, max: 720, unit: '分' },
@@ -77,9 +77,9 @@ const OVERRIDE_FIELDS: {
   { key: 'deficit_relax_c', label: '持续欠温放宽阈值', step: 0.05, min: 0.1, max: 1.5, unit: '°C' },
   { key: 'deficit_relax_minutes', label: '持续欠温放宽等待', step: 5, min: 0, max: 180, unit: '分' },
   { key: 'state_restore_window_minutes', label: '重启热状态保留窗', step: 10, min: 0, max: 720, unit: '分' },
-  { key: 'fan_on_flow_temp', label: '风扇启动水温阈值', step: 0.5, min: 30, max: 70, unit: '°C' },
-  { key: 'fan_off_flow_temp', label: '风扇停风水温阈值', step: 0.5, min: 25, max: 65, unit: '°C' },
-  { key: 'fan_low_flow_confirm_sec', label: '低温停风确认延时', step: 10, min: 10, max: 600, unit: 's' },
+  { key: 'fan_on_flow_temp', label: '风扇启动水温阈值', step: 0.5, min: 35, max: 65, unit: '°C' },
+  { key: 'fan_off_flow_temp', label: '风扇停风水温阈值', step: 0.5, min: 30, max: 60, unit: '°C' },
+  { key: 'fan_low_flow_confirm_sec', label: '低温停风确认延时', step: 10, min: 0, max: 300, unit: 's' },
 ];
 
 export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
@@ -122,7 +122,7 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
           <div>
             <h2 className="text-base font-semibold tracking-[-0.015em] text-[#FFF9F0]">3. 锅炉物理画像与舒适预设</h2>
             <p className="text-xs text-[#D8C2AA]/72">
-              只需选择锅炉类型与舒适偏好；底层参数由策略自动推导。专家覆盖项直接生效，无隐藏上限。
+              只需选择锅炉类型与舒适偏好；底层参数由策略自动推导。专家覆盖项在标注的安全范围内直接生效，无额外隐藏限制。
             </p>
           </div>
         </div>
@@ -230,8 +230,11 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
       {/* Learned curve & retention */}
       <div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
         <div className="rounded-xl glass-well p-3">
-          <div className="text-[11px] text-[#D8C2AA]/72">补偿曲线斜率 (自学习)</div>
+          <label htmlFor="profile-curve-slope" className="block text-[11px] text-[#D8C2AA]/72">
+            补偿曲线斜率 (自学习)
+          </label>
           <input
+            id="profile-curve-slope"
             type="number"
             step="0.01"
             min="0.2"
@@ -242,20 +245,26 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
           />
         </div>
         <div className="rounded-xl glass-well p-3">
-          <div className="text-[11px] text-[#D8C2AA]/72">基础水温截距 °C (自学习)</div>
+          <label htmlFor="profile-curve-intercept" className="block text-[11px] text-[#D8C2AA]/72">
+            基础水温截距 °C (自学习)
+          </label>
           <input
+            id="profile-curve-intercept"
             type="number"
             step="0.5"
-            min="10"
-            max="65"
+            min="15"
+            max="48"
             value={profile.curve_intercept}
             onChange={(e) => onChange({ ...profile, curve_intercept: Number(e.target.value) })}
             className="mt-1.5 w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums text-[#FFF9F0]"
           />
         </div>
         <div className="rounded-xl glass-well p-3">
-          <div className="text-[11px] text-[#D8C2AA]/72">晨间预热速度 °C/h</div>
+          <label htmlFor="profile-warmup-rate" className="block text-[11px] text-[#D8C2AA]/72">
+            晨间预热速度 °C/h
+          </label>
           <input
+            id="profile-warmup-rate"
             type="number"
             step="0.05"
             min="0.3"
@@ -268,8 +277,11 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
           />
         </div>
         <div className="rounded-xl glass-well p-3">
-          <div className="text-[11px] text-[#D8C2AA]/72">历史数据保留天数</div>
+          <label htmlFor="profile-retention-days" className="block text-[11px] text-[#D8C2AA]/72">
+            历史数据保留天数
+          </label>
           <input
+            id="profile-retention-days"
             type="number"
             step="1"
             min="7"
@@ -401,7 +413,7 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
         {drawerOpen && (
           <div className="border-t border-[#ffe8cc]/[0.09] p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#D8C2AA]/72">
-              <span>所有填写的覆盖值均无隐藏上限，会严格按你输入的数值下发。留空即可恢复跟随上方预设。</span>
+              <span>所有填写的覆盖值在输入框标注的安全范围内直接生效，无额外隐藏限制。留空即可恢复跟随上方预设。</span>
               <button
                 type="button"
                 disabled={busy || activeOverrideCount === 0}
@@ -415,10 +427,10 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
               {OVERRIDE_FIELDS.map((field) => {
                 const rawOverride = overrides[field.key];
                 const isOverridden = rawOverride !== undefined && rawOverride !== null;
+                const resolvedValue = resolved ? resolved[field.key] : undefined;
                 const presetPlaceholder =
-                  resolved && field.key in resolved
-                    ? `预设 ${String((resolved as unknown as Record<string, unknown>)[field.key])}`
-                    : '跟随预设';
+                  resolvedValue !== undefined ? `预设 ${String(resolvedValue)}` : '跟随预设';
+                const inputId = `override-${field.key}`;
                 return (
                   <div
                     key={field.key}
@@ -429,10 +441,10 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1 text-[10px]">
-                      <span className="truncate text-[#E6D2BA]">
+                      <label htmlFor={inputId} className="truncate text-[#E6D2BA]">
                         {field.label}
                         {field.unit ? ` (${field.unit})` : ''}
-                      </span>
+                      </label>
                       {isOverridden && (
                         <span className="shrink-0 rounded bg-amber-400/25 px-1 py-0.5 text-[9px] font-semibold text-[#FFE1B3]">
                           覆盖
@@ -440,6 +452,7 @@ export const SystemProfileSection: React.FC<SystemProfileSectionProps> = ({
                       )}
                     </div>
                     <input
+                      id={inputId}
                       type="number"
                       step={field.step}
                       min={field.min}

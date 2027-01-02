@@ -20,6 +20,22 @@ def _format_hhmm(minutes_of_day: int) -> str:
     return f"{m // 60:02d}:{m % 60:02d}"
 
 
+def _is_night_block(blk: ScheduleBlock) -> bool:
+    start_m = _parse_hhmm(blk.start_time)
+    end_m = _parse_hhmm(blk.end_time)
+    return (start_m > end_m) or (start_m == 0 and 0 < end_m <= 720)
+
+
+def _block_ends_on_weekday(blk: ScheduleBlock, end_wd: int) -> bool:
+    if not blk.days:
+        return True
+    start_m = _parse_hhmm(blk.start_time)
+    end_m = _parse_hhmm(blk.end_time)
+    if start_m > end_m:
+        return ((end_wd - 1) % 7) in blk.days
+    return end_wd in blk.days
+
+
 def _block_matches_time(blk: ScheduleBlock, weekday: int, now_min: int) -> bool:
     start_m = _parse_hhmm(blk.start_time)
     end_m = _parse_hhmm(blk.end_time)
@@ -80,10 +96,18 @@ def _find_next_distinct_block(
 def _find_prev_distinct_block(
     schedules: List[ScheduleBlock],
     active_block: ScheduleBlock,
+    weekday: Optional[int] = None,
 ) -> Optional[ScheduleBlock]:
     for blk in schedules:
         if blk.id != active_block.id and blk.end_time == active_block.start_time:
-            return blk
+            if weekday is None or _block_ends_on_weekday(blk, weekday):
+                return blk
+    if weekday is not None:
+        same_day_others = [
+            b for b in schedules
+            if b.id != active_block.id and (not b.days or weekday in b.days)
+        ]
+        return same_day_others[-1] if same_day_others else None
     others = [b for b in schedules if b.id != active_block.id]
     return others[-1] if others else None
 
@@ -115,14 +139,11 @@ def resolve_next_bedtime_coast_start(
     """Return local datetime when the next overnight sleep early-coast begins, if configured."""
     if not schedules:
         return None
-    day_base = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
     best: Optional[datetime] = None
     for blk in schedules:
-        start_m = _parse_hhmm(blk.start_time)
-        end_m = _parse_hhmm(blk.end_time)
-        is_night = (start_m > end_m) or (start_m == 0 and 0 < end_m <= 720)
-        if not is_night:
+        if not _is_night_block(blk):
             continue
+        start_m = _parse_hhmm(blk.start_time)
         effective_start_m = 1440 if start_m == 0 else start_m
         coast_m = max(0, effective_start_m - max(0, int(blk.early_coast_minutes)))
         for day_offset in (0, 1):
@@ -130,7 +151,16 @@ def resolve_next_bedtime_coast_start(
             eff_wd = (now_local.weekday() + day_offset + (1 if start_m == 0 else 0)) % 7
             if blk.days and eff_wd not in blk.days:
                 continue
-            candidate = day_base + timedelta(days=day_offset, minutes=coast_m)
+            target_date = now_local.date() + timedelta(days=day_offset + (coast_m // 1440))
+            coast_min_of_day = coast_m % 1440
+            candidate = datetime(
+                target_date.year,
+                target_date.month,
+                target_date.day,
+                coast_min_of_day // 60,
+                coast_min_of_day % 60,
+                tzinfo=now_local.tzinfo,
+            )
             if candidate >= now_local - timedelta(hours=4):
                 if best is None or candidate < best:
                     best = candidate
@@ -190,7 +220,7 @@ def evaluate_schedule(
             matched_block = blk
             break
     if matched_block is None and schedules:
-        matched_block = schedules[0]
+        matched_block = next((blk for blk in schedules if not blk.days or weekday in blk.days), None)
 
     if eff_override.active:
         if preheat_latch is not None:
@@ -224,7 +254,7 @@ def evaluate_schedule(
     sched_name = matched_block.name
     target_temp = matched_block.target_temp
     weights = dict(matched_block.room_weights)
-    is_night_block = _parse_hhmm(matched_block.start_time) > _parse_hhmm(matched_block.end_time)
+    is_night_block = _is_night_block(matched_block)
 
     next_info = _find_next_distinct_block(now_local, schedules, matched_block)
     if next_info is not None:
@@ -336,7 +366,10 @@ def evaluate_schedule(
 
     # 3) Smooth Ramp-Down at the start of a cooler block
     if matched_block.ramp_down_minutes > 0:
-        prev_blk = _find_prev_distinct_block(schedules, matched_block)
+        active_start = _parse_hhmm(matched_block.start_time)
+        active_end = _parse_hhmm(matched_block.end_time)
+        block_start_wd = (weekday - 1) % 7 if (active_start > active_end and now_min < active_end) else weekday
+        prev_blk = _find_prev_distinct_block(schedules, matched_block, weekday=block_start_wd)
         if prev_blk is not None and prev_blk.target_temp > matched_block.target_temp:
             active_start = _parse_hhmm(matched_block.start_time)
             elapsed_min = (now_min - active_start) % 1440

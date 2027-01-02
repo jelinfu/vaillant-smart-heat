@@ -1,10 +1,11 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   CalendarClock,
   Eye,
   Flame,
   LineChart,
+  RefreshCw,
   Settings2,
   ShieldAlert,
   Wifi,
@@ -12,6 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api, connectStatusSocket } from './api';
+import type { SocketConnectionState, SocketHandle } from './api';
 import { GlassConfirmModal } from './components/GlassConfirmModal';
 import { useBeijingClock } from './hooks/useBeijingClock';
 import { Dashboard } from './pages/Dashboard';
@@ -31,6 +33,8 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [heroClockVisible, setHeroClockVisible] = useState(true);
   const [pendingControlMode, setPendingControlMode] = useState<ControlMode | null>(null);
+  const [wsState, setWsState] = useState<SocketConnectionState>('connecting');
+  const socketRef = useRef<SocketHandle | null>(null);
   const clock = useBeijingClock(snapshot?.timestamp);
   const showTopClock = Boolean(snapshot) && (tab !== 'dashboard' || !heroClockVisible);
 
@@ -47,9 +51,15 @@ export function App() {
 
   useEffect(() => {
     loadInitial();
-    const unsub = connectStatusSocket((snap) => {
-      setSnapshot(snap);
-    });
+    const handle = connectStatusSocket(
+      (snap) => {
+        setSnapshot(snap);
+      },
+      (state) => {
+        setWsState(state);
+      }
+    );
+    socketRef.current = handle;
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         loadInitial();
@@ -61,13 +71,19 @@ export function App() {
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('pageshow', handlePageShow);
     return () => {
-      unsub();
+      handle.close();
+      socketRef.current = null;
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('pageshow', handlePageShow);
     };
   }, [loadInitial]);
 
-  const handleQuickOverride = async (target: number) => {
+  const handleReconnectWs = () => {
+    socketRef.current?.reconnect();
+    loadInitial();
+  };
+
+  const handleQuickOverride = async (target: number): Promise<boolean> => {
     setBusy(true);
     try {
       const updated = await api.setOverride(true, target, 120, '快捷调温');
@@ -75,14 +91,16 @@ export function App() {
       const st = await api.getStatus();
       setSnapshot(st);
       setError(null);
+      return true;
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : '操作失败');
+      return false;
     } finally {
       setBusy(false);
     }
   };
 
-  const handleClearOverride = async () => {
+  const handleClearOverride = async (): Promise<boolean> => {
     setBusy(true);
     try {
       const updated = await api.setOverride(false, 21.0, 60, '');
@@ -90,8 +108,10 @@ export function App() {
       const st = await api.getStatus();
       setSnapshot(st);
       setError(null);
+      return true;
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : '操作失败');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -129,14 +149,16 @@ export function App() {
     setSnapshot(st);
   };
 
-  const handleControlDHW = async (body: { operation_mode?: 'on' | 'off'; temperature?: number }) => {
+  const handleControlDHW = async (body: { operation_mode?: 'on' | 'off'; temperature?: number }): Promise<boolean> => {
     setBusy(true);
     try {
       const st = await api.controlDHW(body);
       setSnapshot(st);
       setError(null);
+      return true;
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : '生活热水控制失败');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -225,10 +247,10 @@ export function App() {
               <h1 className="truncate text-sm font-bold tracking-[-0.015em] text-[#FFF9F0] sm:text-base">
                 威能智能供暖 <span className="hidden font-normal text-[#FFD5A0]/95 sm:inline">SmartHeat</span>
                 <span className="glass-pill ml-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium text-[#FFD5A0]">
-                  V5.0.5
+                  V5.1.0
                 </span>
               </h1>
-              <div className="flex items-center gap-1.5 text-[11px] text-[#E6D2BA]/75">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#E6D2BA]/75">
                 {snapshot?.connection_ok ? (
                   <span className="inline-flex items-center gap-1 truncate text-[#A8E8CA]">
                     <Wifi className="h-3 w-3 shrink-0" />
@@ -238,6 +260,19 @@ export function App() {
                   <span className="inline-flex items-center gap-1 truncate text-rose-300">
                     <WifiOff className="h-3 w-3 shrink-0" />
                     {snapshot?.connection_message || '连接异常'}
+                  </span>
+                )}
+                {wsState === 'closed' && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/35 bg-amber-400/15 px-1.5 py-0.5 text-[10px] text-[#FFD5A0]">
+                    <span>实时通道已断开</span>
+                    <button
+                      type="button"
+                      onClick={handleReconnectWs}
+                      className="inline-flex items-center gap-0.5 font-semibold underline decoration-[#FFD5A0]/60 underline-offset-2 hover:text-[#FFF9F0]"
+                    >
+                      <RefreshCw className="h-2.5 w-2.5" />
+                      重连
+                    </button>
                   </span>
                 )}
                 <span
@@ -254,10 +289,12 @@ export function App() {
           </div>
 
           {/* Desktop Navigation (Liquid Glass Segmented Capsule — zero-animation instant switch) */}
-          <nav className="glass-segment hidden items-center gap-1 rounded-full p-1 lg:flex">
+          <nav aria-label="主导航" className="glass-segment hidden items-center gap-1 rounded-full p-1 lg:flex">
             {navItems.map((item) => (
               <button
                 key={item.key}
+                type="button"
+                aria-current={tab === item.key ? 'page' : undefined}
                 onClick={() => setTab(item.key)}
                 className={`glass-press flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-medium ${
                   tab === item.key
@@ -310,9 +347,23 @@ export function App() {
       {/* Main Content */}
       <main className="safe-x mx-auto max-w-7xl px-3 pt-4 sm:px-4 sm:pt-5">
         {error && (
-          <div className="glass-banner mb-4 flex items-center gap-2 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-xs text-rose-200">
-            <ShieldAlert className="h-4 w-4 shrink-0 text-rose-300" />
-            <span>{error}</span>
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="glass-banner mb-4 flex items-center justify-between gap-2 rounded-2xl border border-rose-400/35 bg-rose-500/12 p-4 text-xs text-rose-200"
+          >
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="h-4 w-4 shrink-0 text-rose-300" />
+              <span>{error}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              aria-label="关闭错误提示"
+              className="shrink-0 rounded-lg px-2 py-1 text-[11px] text-rose-200/80 hover:bg-rose-500/20 hover:text-rose-100"
+            >
+              关闭
+            </button>
           </div>
         )}
 
@@ -331,6 +382,7 @@ export function App() {
             {tab === 'dashboard' && (
               <Dashboard
                 snapshot={snapshot}
+                clock={clock}
                 onQuickOverride={handleQuickOverride}
                 onClearOverride={handleClearOverride}
                 onControlDHW={handleControlDHW}
@@ -372,10 +424,12 @@ export function App() {
 
       {/* Mobile & Foldable Floating Liquid Glass Capsule Dock (iOS 26 Style — zero-animation instant switch) */}
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-[max(0.6rem,env(safe-area-inset-bottom))] lg:hidden">
-        <nav className="glass-dock pointer-events-auto flex w-full max-w-md items-center justify-around gap-1 rounded-full p-1.5">
+        <nav aria-label="底部导航" className="glass-dock pointer-events-auto flex w-full max-w-md items-center justify-around gap-1 rounded-full p-1.5">
           {navItems.map((item) => (
             <button
               key={item.key}
+              type="button"
+              aria-current={tab === item.key ? 'page' : undefined}
               onClick={() => setTab(item.key)}
               className={`glass-press flex min-h-[46px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1 text-[11px] ${
                 tab === item.key

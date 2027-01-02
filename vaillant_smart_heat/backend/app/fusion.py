@@ -11,15 +11,7 @@ from typing import Any, Deque, Dict, List, Literal, Optional, Set, Tuple
 import numpy as np
 
 from .models import ResolvedControlProfile, RoomReading, RoomSensorConfig
-
-
-def _safe_float(val: Any) -> Optional[float]:
-    try:
-        if val in (None, "", "unknown", "unavailable"):
-            return None
-        return float(val)
-    except (ValueError, TypeError):
-        return None
+from .numerics import safe_float as _safe_float
 
 
 def _parse_iso_dt(raw: Any) -> Optional[datetime]:
@@ -128,22 +120,27 @@ class SensorFusion:
             self._slope_weighted_history.append((ts, val))
 
     def seed_room_history(self, rows: List[Dict[str, Any]]) -> None:
-        """Preload recent weighted temps and learned inter-room offsets from SQLite telemetry."""
+        """Preload recent clean weighted temps and learned inter-room offsets from SQLite telemetry."""
         weighted_pts: List[Tuple[datetime, float]] = []
         for r in rows:
-            ts = _parse_iso_dt(r.get("ts"))
-            wt = r.get("weighted_temp")
-            if ts and wt is not None:
-                weighted_pts.append((ts, float(wt)))
-            rtemps = r.get("room_temps") or {}
-            valid_vals = [float(v) for v in rtemps.values() if v is not None]
-            if not valid_vals:
+            dq = r.get("data_quality")
+            if dq is not None and dq != "clean":
                 continue
-            mean_t = sum(valid_vals) / len(valid_vals)
+            ts = _parse_iso_dt(r.get("ts"))
+            wt = _safe_float(r.get("weighted_temp"))
+            if ts and wt is not None:
+                weighted_pts.append((ts, wt))
+            rtemps = r.get("room_temps") or {}
+            clean_rtemps: Dict[str, float] = {}
             for rid, v in rtemps.items():
-                if v is None:
-                    continue
-                fv = float(v)
+                fv = _safe_float(v)
+                if fv is not None:
+                    clean_rtemps[rid] = fv
+            if not clean_rtemps:
+                continue
+            valid_vals = list(clean_rtemps.values())
+            mean_t = sum(valid_vals) / len(valid_vals)
+            for rid, fv in clean_rtemps.items():
                 self._last_room_temp[rid] = fv
                 if len(valid_vals) >= 2:
                     off = fv - mean_t
@@ -207,8 +204,32 @@ class SensorFusion:
     ) -> Tuple[bool, Optional[datetime]]:
         if state is None:
             return True, None
+        temp_dt = _valid_entity_ts(state)
+        stale_sec = stale_minutes * 60
+        max_sibling_mask_sec = stale_sec * 2
+
+        if temp_dt is not None:
+            temp_age_sec = max(0.0, (now - temp_dt).total_seconds())
+            if temp_age_sec <= stale_sec:
+                return False, temp_dt
+            # Sibling humidity/battery/prefix heartbeats may only bridge a brief steady-state gap
+            # and must NEVER indefinitely mask a stuck/dead temperature entity.
+            if temp_age_sec <= max_sibling_mask_sec:
+                sibling_candidates: List[datetime] = []
+                for cand_state in extra_states:
+                    cand_dt = _valid_entity_ts(cand_state)
+                    if cand_dt is not None:
+                        sibling_candidates.append(cand_dt)
+                if entity_id:
+                    dev_prefix = _extract_device_prefix(entity_id)
+                    if dev_prefix and dev_prefix in prefix_latest_ts:
+                        sibling_candidates.append(prefix_latest_ts[dev_prefix])
+                if sibling_candidates and max(0.0, (now - max(sibling_candidates)).total_seconds()) <= stale_sec:
+                    return False, temp_dt
+            return True, temp_dt
+
         ts_candidates: List[datetime] = []
-        for cand_state in (state,) + extra_states:
+        for cand_state in extra_states:
             cand_dt = _valid_entity_ts(cand_state)
             if cand_dt is not None:
                 ts_candidates.append(cand_dt)
@@ -219,7 +240,7 @@ class SensorFusion:
         if not ts_candidates:
             return False, None
         latest_upd = max(ts_candidates)
-        is_stale = (now - latest_upd).total_seconds() > stale_minutes * 60
+        is_stale = (now - latest_upd).total_seconds() > stale_sec
         return is_stale, latest_upd
 
     def compute(
@@ -297,8 +318,13 @@ class SensorFusion:
                     params.sensor_stale_minutes,
                 )
 
-            # Track humidity / sibling activity for cohort-silence detection (independent of temp change)
-            if not primary_stale:
+            # Track humidity / sibling activity only when temp entity itself is not already past stale threshold
+            temp_own_dt = _valid_entity_ts(t_state)
+            temp_own_fresh = (
+                temp_own_dt is None
+                or max(0.0, (now - temp_own_dt).total_seconds()) <= params.sensor_stale_minutes * 60
+            )
+            if not primary_stale and temp_own_fresh:
                 if hum is not None:
                     prev_h = self._last_observed_humidity.get(r.id)
                     if prev_h is None or abs(hum - prev_h) >= 0.1:
@@ -308,6 +334,10 @@ class SensorFusion:
                     prev_act = self._last_activity_at.get(r.id)
                     if prev_act is None or latest_upd > prev_act:
                         self._last_activity_at[r.id] = latest_upd
+            elif not primary_stale and latest_upd is not None:
+                prev_act = self._last_activity_at.get(r.id)
+                if prev_act is None or latest_upd > prev_act:
+                    self._last_activity_at[r.id] = latest_upd
 
             # Seamless failover to room backup_temp_entity when primary is stale/unavailable/frozen
             active_source: Literal["primary", "backup", "simulated", "unavailable"] = "primary"

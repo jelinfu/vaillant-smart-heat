@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrainCircuit, Check, Play, RotateCcw, X } from 'lucide-react';
 import type { LearningSnapshot } from '../../types';
+import { formatBeijingDateTime } from '../../utils/time';
 
 interface LearningReviewPanelProps {
   learning: LearningSnapshot[];
@@ -150,7 +151,7 @@ export const LearningReviewPanel: React.FC<LearningReviewPanelProps> = ({
                   <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
                     {badge.label}
                   </span>
-                  <span className="tabular-nums text-[#D8C2AA]/72">{new Date(snap.ts).toLocaleString()}</span>
+                  <span className="tabular-nums text-[#D8C2AA]/72">{formatBeijingDateTime(snap.ts)}</span>
                   <span className="tabular-nums text-[#A8E8CA]">舒适 {snap.comfort_score} · 节能 {snap.efficiency_score}</span>
                 </div>
                 <p className="text-[#F5E8D8]">{snap.summary}</p>

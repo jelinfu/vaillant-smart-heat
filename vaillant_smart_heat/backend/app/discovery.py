@@ -13,6 +13,7 @@ from .models import (
     ResolvedDriverMode,
     RoomSensorConfig,
 )
+from .numerics import safe_float as _safe_float
 
 
 VAILLANT_KEYWORDS = (
@@ -122,6 +123,12 @@ EXCLUDE_ROOM_TEMP_KEYWORDS = (
     "familyconnect",
     "空调",
     "浴霸",
+    "水温",
+    "冰箱",
+    "体感",
+    "露点",
+    "烤箱",
+    "猫砂",
 )
 FAN_EXCLUDE_KEYWORDS = (
     "purifier",
@@ -187,15 +194,6 @@ FAN_SWITCH_INCLUDE_KEYWORDS = (
     "booster",
     "增效",
 )
-
-
-def _safe_float(val: Any) -> Optional[float]:
-    try:
-        if val in (None, "", "unknown", "unavailable"):
-            return None
-        return float(val)
-    except (ValueError, TypeError):
-        return None
 
 
 def _text_blob(state: Dict[str, Any]) -> str:
@@ -385,10 +383,16 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
             elif (
                 (dclass in ("energy", "gas") or unit.lower() in ("kwh", "wh", "m³", "m3", "mj"))
                 and not _contains_any(blob, DHW_EXCLUDE)
-                and _safe_float(st.get("state")) is not None
+                and (
+                    _safe_float(st.get("state")) is not None
+                    or str(st.get("state", "")).strip().lower() in ("unavailable", "unknown")
+                )
                 and ("gas" in blob or "燃气" in blob or "energy" in blob or "消耗" in blob)
             ):
+                is_unavail_gas = _safe_float(st.get("state")) is None
                 score = 70 + (25 if ("central_heating" in blob or "采暖" in blob) else 0) + (10 if is_vaillant else 0)
+                if is_unavail_gas:
+                    score -= 40
                 if "today" in blob or "今日" in blob:
                     gas_today_sensors.append(_to_candidate(st, score))
                 elif "yesterday" in blob or "昨日" in blob:
@@ -418,7 +422,9 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
                 else:
                     score = 50 + (25 if is_vaillant else 0)
                 flame_sensors.append(_to_candidate(st, score))
-            elif dclass == "humidity" or unit == "%":
+            elif dclass == "humidity" or (
+                unit == "%" and _contains_any(blob, ("humidity", "humi", "relative_humidity", "湿度", "shi_du"))
+            ):
                 if not _contains_any(blob, EXCLUDE_ROOM_TEMP_KEYWORDS):
                     score = 65 if ("xiaomi" in blob or "aqara" in blob or "miaomiaoc" in blob or "小米" in blob) else 45
                     room_humidity_sensors.append(_to_candidate(st, score))
@@ -516,25 +522,33 @@ def scan_entities(states: List[Dict[str, Any]]) -> DiscoveredEntities:
 
     suggested_rooms: List[DiscoveredRoomCandidate] = []
     bound_rooms: List[RoomSensorConfig] = []
+    used_room_ids: set = set()
     total_rooms = max(1, len(room_temp_sensors))
     even_weight = round(1.0 / total_rooms, 2)
 
     for t in room_temp_sensors:
-        rid, cname = _extract_room_base_name(t.entity_id, t.friendly_name)
-        matched_hum = hum_by_key.get(rid)
+        base_rid, cname = _extract_room_base_name(t.entity_id, t.friendly_name)
+        matched_hum = hum_by_key.get(base_rid)
         if matched_hum is None:
             prefix = t.entity_id.rsplit("_", 1)[0]
             for h in room_humidity_sensors:
                 if h.entity_id.startswith(prefix):
                     matched_hum = h
                     break
-        matched_bat = bat_by_key.get(rid)
+        matched_bat = bat_by_key.get(base_rid)
         if matched_bat is None:
             prefix = t.entity_id.rsplit("_", 1)[0]
             for b in room_battery_sensors:
                 if b.entity_id.startswith(prefix):
                     matched_bat = b
                     break
+        rid = base_rid
+        if rid in used_room_ids:
+            suffix = 2
+            while f"{base_rid}_{suffix}" in used_room_ids:
+                suffix += 1
+            rid = f"{base_rid}_{suffix}"
+        used_room_ids.add(rid)
         suggested_rooms.append(
             DiscoveredRoomCandidate(
                 id=rid,

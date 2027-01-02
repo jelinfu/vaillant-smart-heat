@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, List, Optional
+import logging
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 
@@ -27,10 +28,21 @@ from ..models import (
     ReplayRequest,
     ScheduleBlock,
     WeatherForecastResponse,
+    redact_app_config,
 )
+from ..numerics import sanitize_sensitive_text
 from ..version import APP_VERSION
 
+logger = logging.getLogger("smartheat.api")
 router = APIRouter(prefix="/api", tags=["smartheat"])
+
+
+def _safe_error_detail(prefix: str, exc: Exception, max_len: int = 240) -> str:
+    cleaned = sanitize_sensitive_text(str(exc)).strip()
+    msg = f"{prefix}: {cleaned}" if cleaned else prefix
+    if len(msg) > max_len:
+        return msg[: max_len - 1] + "…"
+    return msg
 
 
 def get_engine(request: Request) -> Any:
@@ -52,12 +64,12 @@ async def get_status(engine: Any = Depends(get_engine)) -> ControlSnapshot:
 
 @router.get("/config", response_model=AppConfig)
 async def get_config(engine: Any = Depends(get_engine)) -> AppConfig:
-    return engine.config
+    return redact_app_config(engine.config)
 
 
 @router.put("/config/ha", response_model=AppConfig)
 async def put_ha_config(body: HAConfig, engine: Any = Depends(get_engine)) -> AppConfig:
-    return await engine.update_ha_config(body)
+    return redact_app_config(await engine.update_ha_config(body))
 
 
 @router.post("/config/ha/test")
@@ -68,31 +80,33 @@ async def test_ha_connection(body: HAConfig, engine: Any = Depends(get_engine)) 
 @router.post("/config/control-mode", response_model=AppConfig)
 async def switch_control_mode(body: ControlModeRequest, engine: Any = Depends(get_engine)) -> AppConfig:
     updated = engine.config.ha.model_copy(update={"control_mode": body.control_mode})
-    return await engine.update_ha_config(updated)
+    return redact_app_config(await engine.update_ha_config(updated))
 
 
 @router.put("/config/entities", response_model=AppConfig)
 async def put_entities(body: EntityBinding, engine: Any = Depends(get_engine)) -> AppConfig:
-    return await engine.update_entities(body)
+    return redact_app_config(await engine.update_entities(body))
 
 
 @router.put("/config/profile", response_model=AppConfig)
 async def put_profile(body: HeatingSystemProfile, engine: Any = Depends(get_engine)) -> AppConfig:
-    return await engine.update_profile(body)
+    return redact_app_config(await engine.update_profile(body))
 
 
 @router.post("/config/profile/reset-overrides", response_model=AppConfig)
 async def post_reset_overrides(engine: Any = Depends(get_engine)) -> AppConfig:
-    return await engine.reset_expert_overrides()
+    return redact_app_config(await engine.reset_expert_overrides())
 
 
 @router.post("/override", response_model=AppConfig)
 async def post_override(body: OverrideRequest, engine: Any = Depends(get_engine)) -> AppConfig:
-    return await engine.set_override(
-        active=body.active,
-        target_temp=body.target_temp,
-        duration_minutes=body.duration_minutes,
-        reason=body.reason,
+    return redact_app_config(
+        await engine.set_override(
+            active=body.active,
+            target_temp=body.target_temp,
+            duration_minutes=body.duration_minutes,
+            reason=body.reason,
+        )
     )
 
 
@@ -104,9 +118,9 @@ async def post_dhw_control(body: DHWControlRequest, engine: Any = Depends(get_en
             temperature=body.temperature,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=sanitize_sensitive_text(str(exc))[:240]) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"控制生活热水失败: {exc}") from exc
+        raise HTTPException(status_code=502, detail=_safe_error_detail("控制生活热水失败", exc)) from exc
 
 
 @router.get("/weather/forecast", response_model=WeatherForecastResponse)
@@ -119,7 +133,7 @@ async def discovery_scan(engine: Any = Depends(get_engine)) -> DiscoveredEntitie
     try:
         return await engine.scan_ha_entities()
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"扫描 HA 实体失败: {exc}") from exc
+        raise HTTPException(status_code=502, detail=_safe_error_detail("扫描 HA 实体失败", exc)) from exc
 
 
 @router.get("/discovery/notify-services")
@@ -127,7 +141,7 @@ async def discovery_notify_services(engine: Any = Depends(get_engine)) -> Dict[s
     try:
         return {"services": await engine.list_notify_services()}
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"获取通知服务失败: {exc}") from exc
+        raise HTTPException(status_code=502, detail=_safe_error_detail("获取通知服务失败", exc)) from exc
 
 
 @router.post("/notify/test")
@@ -142,12 +156,12 @@ async def get_schedules(engine: Any = Depends(get_engine)) -> List[ScheduleBlock
 
 @router.put("/schedules", response_model=AppConfig)
 async def put_schedules(body: List[ScheduleBlock], engine: Any = Depends(get_engine)) -> AppConfig:
-    return await engine.update_schedules(body)
+    return redact_app_config(await engine.update_schedules(body))
 
 
 @router.put("/config/occupancy", response_model=AppConfig)
 async def put_occupancy(body: OccupancyConfig, engine: Any = Depends(get_engine)) -> AppConfig:
-    return await engine.update_occupancy(body)
+    return redact_app_config(await engine.update_occupancy(body))
 
 
 @router.post("/commute/sync", response_model=ControlSnapshot)
@@ -167,12 +181,12 @@ async def post_cancel_arrival_boost(engine: Any = Depends(get_engine)) -> Contro
 
 @router.put("/config/gas-billing", response_model=AppConfig)
 async def put_gas_billing(body: GasBillingConfig, engine: Any = Depends(get_engine)) -> AppConfig:
-    return await engine.update_gas_billing(body)
+    return redact_app_config(await engine.update_gas_billing(body))
 
 
 @router.put("/config/reliability", response_model=AppConfig)
 async def put_reliability(body: ReliabilityConfig, engine: Any = Depends(get_engine)) -> AppConfig:
-    return await engine.update_reliability_config(body)
+    return redact_app_config(await engine.update_reliability_config(body))
 
 
 @router.post("/fans/test")
@@ -205,7 +219,7 @@ async def get_hydronic_balance(hours: int = 72, engine: Any = Depends(get_engine
 @router.get("/telemetry")
 async def get_telemetry(
     hours: int = 24,
-    scope: str = "rolling",
+    scope: Literal["today", "rolling"] = "today",
     engine: Any = Depends(get_engine),
 ) -> Dict[str, Any]:
     if scope == "today":
@@ -286,6 +300,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         await queue.put(payload)
 
     engine.add_ws_subscriber(on_snapshot)
+    pending: set = set()
     try:
         latest = engine.get_latest_snapshot()
         if latest is not None:
@@ -298,13 +313,21 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             )
             for t in pending:
                 t.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+                pending = set()
             if sender in done:
                 await websocket.send_json(sender.result())
             if receiver in done:
                 _ = receiver.result()
     except WebSocketDisconnect:
-        pass
-    except Exception:
-        pass
+        logger.debug("WebSocket client disconnected")
+    except Exception as exc:
+        logger.debug("WebSocket session ended with error: %s", exc)
     finally:
+        for t in pending:
+            if not t.done():
+                t.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
         engine.remove_ws_subscriber(on_snapshot)

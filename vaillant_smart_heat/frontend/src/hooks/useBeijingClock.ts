@@ -1,33 +1,28 @@
 import { useEffect, useState } from 'react';
+import { formatBeijingClock } from '../utils/time';
 
-const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
-
-function toBeijingShiftedDate(ms: number): Date {
-  return new Date(ms + 8 * 3600 * 1000);
+export interface BeijingClockValue {
+  label: string;
+  hm: string;
+  isStale: boolean;
+  snapshotHm: string;
 }
 
-export function formatBeijingClock(ms: number): { dateWeekTime: string; hm: string } {
-  const d = toBeijingShiftedDate(ms);
-  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(d.getUTCDate()).padStart(2, '0');
-  const wk = WEEKDAY_CN[d.getUTCDay()];
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const min = String(d.getUTCMinutes()).padStart(2, '0');
-  return {
-    dateWeekTime: `${mm}/${dd} ${wk} ${hh}:${min}`,
-    hm: `${hh}:${min}`,
-  };
-}
+export { formatBeijingClock };
 
-export function useBeijingClock(snapshotTimestamp?: string | null) {
+export function useBeijingClock(
+  snapshotTimestamp?: string | null,
+  enabled = true
+): BeijingClockValue {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
+    if (!enabled) return;
     const id = setInterval(() => {
       setNowMs(Date.now());
     }, 10000);
     return () => clearInterval(id);
-  }, []);
+  }, [enabled]);
 
   const { dateWeekTime, hm } = formatBeijingClock(nowMs);
 

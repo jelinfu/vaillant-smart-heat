@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
+import math
 
 from .models import (
     BoilerStatus,
@@ -14,20 +15,18 @@ from .models import (
     StrategyBreakdown,
     ThermalState,
 )
+from .numerics import safe_float
 
 
 def is_flow_temp_climate_attrs(climate_attrs: Optional[Dict[str, Any]]) -> bool:
     """Return True when a climate entity directly sets boiler flow water temperature (e.g. 30..75°C)."""
     if not climate_attrs:
         return False
-    try:
-        max_t = float(climate_attrs.get("max_temp"))
-    except (TypeError, ValueError):
+    max_t = safe_float(climate_attrs.get("max_temp"))
+    if max_t is None:
         return False
-    try:
-        min_t = float(climate_attrs.get("min_temp")) if climate_attrs.get("min_temp") is not None else 20.0
-    except (TypeError, ValueError):
-        min_t = 20.0
+    min_t = safe_float(climate_attrs.get("min_temp"), 20.0)
+    assert min_t is not None
     return max_t >= 55.0 and min_t >= 20.0
 
 
@@ -201,9 +200,12 @@ class ActuatorDriver:
                 {"domain": "number", "service": "set_value", "entity_id": entities.flow_temp_number, "payload": payload, "value": cmd_val},
             )
         if driver_mode == "flow_temp" and entities.climate_entity:
-            min_t = float((climate_attrs or {}).get("min_temp", 30.0))
-            max_t = float((climate_attrs or {}).get("max_temp", 75.0))
-            step = float((climate_attrs or {}).get("target_temp_step", 0.5) or 0.5)
+            min_t = safe_float((climate_attrs or {}).get("min_temp"), 30.0)
+            max_t = safe_float((climate_attrs or {}).get("max_temp"), 75.0)
+            step = safe_float((climate_attrs or {}).get("target_temp_step"), 0.5)
+            assert min_t is not None and max_t is not None and step is not None
+            if step <= 0.0:
+                step = 0.5
             clamped = max(min_t, min(max_t, desired_flow))
             cmd_val = round(round(clamped / step) * step, 1)
             payload = {"entity_id": entities.climate_entity, "temperature": cmd_val}
@@ -229,11 +231,13 @@ class ActuatorDriver:
             )
 
         # Mode C: virtual setpoint offset relative to panel sensor
-        panel_temp = boiler.climate_current_temp if boiler.climate_current_temp is not None else t_in
+        panel_cand = safe_float(boiler.climate_current_temp)
+        panel_temp = panel_cand if panel_cand is not None else t_in
         flow_span = max(1.0, resolved.max_flow_temp - resolved.standby_flow_temp)
         bias = ((desired_flow - feedforward) / flow_span) * 3.0
-        min_t = float((climate_attrs or {}).get("min_temp", 12.0))
-        max_t = float((climate_attrs or {}).get("max_temp", 30.0))
+        min_t = safe_float((climate_attrs or {}).get("min_temp"), 12.0)
+        max_t = safe_float((climate_attrs or {}).get("max_temp"), 30.0)
+        assert min_t is not None and max_t is not None
         cmd_val = round(max(min_t, min(max_t, panel_temp + error + bias)) * 2.0) / 2.0
         payload = {"entity_id": entities.climate_entity, "temperature": cmd_val}
         return (
@@ -259,14 +263,23 @@ class BaseBoilerStrategy:
         self._integral = 0.0
 
     def export_integral(self) -> float:
+        if not math.isfinite(self._integral):
+            self._integral = 0.0
         return round(float(self._integral), 6)
 
     def restore_integral(self, value: float) -> None:
-        self._integral = max(-3.5, min(4.2, float(value)))
+        parsed = safe_float(value, 0.0)
+        assert parsed is not None
+        self._integral = max(-3.5, min(4.2, parsed))
 
     def decay_positive_integral(self, factor: float = 0.4) -> None:
+        if not math.isfinite(self._integral):
+            self._integral = 0.0
+            return
+        parsed_factor = safe_float(factor, 0.4)
+        assert parsed_factor is not None
         if self._integral > 0.0:
-            self._integral *= max(0.0, min(1.0, float(factor)))
+            self._integral *= max(0.0, min(1.0, parsed_factor))
 
     def clear_positive_integral(self) -> None:
         if self._integral > 0.0:
@@ -326,18 +339,45 @@ class BaseBoilerStrategy:
         min_active_floor_override: Optional[float] = None,
         stall_escalation_bias_c: float = 0.0,
     ) -> Tuple[StrategyBreakdown, Dict[str, Any]]:
-        t_out = outdoor_temp if outdoor_temp is not None else 5.0
-        t_fc = forecast_temp_2h if forecast_temp_2h is not None else t_out
+        if not math.isfinite(self._integral):
+            self._integral = 0.0
+
+        safe_target = safe_float(target_temp, 20.5)
+        assert safe_target is not None
+        target_temp = safe_target
+        weighted_temp = safe_float(weighted_temp)
+        safe_slope = safe_float(indoor_slope_c_per_h, 0.0)
+        assert safe_slope is not None
+        indoor_slope_c_per_h = safe_slope
+        safe_dt = safe_float(dt_seconds, 30.0)
+        assert safe_dt is not None
+        dt_seconds = max(0.0, safe_dt)
+        safe_boost = safe_float(arrival_boost_delta_c, 0.0)
+        assert safe_boost is not None
+        arrival_boost_delta_c = max(0.0, safe_boost)
+        safe_fs_max = safe_float(failsafe_max_flow_temp, 55.0)
+        assert safe_fs_max is not None
+        failsafe_max_flow_temp = safe_fs_max
+        min_active_floor_override = safe_float(min_active_floor_override)
+        safe_esc = safe_float(stall_escalation_bias_c, 0.0)
+        assert safe_esc is not None
+        stall_escalation_bias_c = max(0.0, safe_esc)
+
+        t_out_opt = safe_float(outdoor_temp)
+        t_out = t_out_opt if t_out_opt is not None else 5.0
+        t_fc_opt = safe_float(forecast_temp_2h)
+        t_fc = t_fc_opt if t_fc_opt is not None else t_out
         w_f = resolved.forecast_weight
         t_out_eff = (1.0 - w_f) * t_out + w_f * t_fc
         feedforward = self._compute_feedforward(target_temp, t_out_eff, resolved)
         eff_min_floor = (
-            min(resolved.max_flow_temp, float(min_active_floor_override))
+            min(resolved.max_flow_temp, min_active_floor_override)
             if min_active_floor_override is not None
             else min(resolved.min_active_flow_temp, resolved.max_flow_temp)
         )
         control_base = self._compute_control_base(feedforward, resolved, floor_override=eff_min_floor)
-        t_in = weighted_temp if weighted_temp is not None else (boiler.climate_current_temp or target_temp)
+        panel_t = safe_float(boiler.climate_current_temp)
+        t_in = weighted_temp if weighted_temp is not None else (panel_t if panel_t is not None else target_temp)
         error = target_temp - t_in
         is_coasting = schedule_phase in ("early_coast", "ramp_down")
 
@@ -419,7 +459,8 @@ class BaseBoilerStrategy:
 
         # Thermodynamic 30-min forward prediction
         if thermal_state != "standby_coast":
-            eff_flow = boiler.flow_temp if (boiler.burning and boiler.flow_temp) else desired_flow
+            boiler_ft = safe_float(boiler.flow_temp)
+            eff_flow = boiler_ft if (boiler.burning and boiler_ft is not None) else desired_flow
             raw_thermal_slope = 0.042 * max(0.0, eff_flow - t_in) - 0.028 * max(0.0, t_in - t_out_eff)
             if not boiler.burning:
                 raw_thermal_slope *= 0.7

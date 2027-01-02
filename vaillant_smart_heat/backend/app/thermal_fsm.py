@@ -18,6 +18,15 @@ from .models import (
     ThermalState,
     ThermalStatus,
 )
+from .numerics import safe_elapsed_sec, safe_float
+
+
+def _elapsed_sec(now: datetime, prev: Optional[datetime]) -> float:
+    if prev is None:
+        return 0.0
+    now_aw = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    prev_aw = prev if prev.tzinfo else prev.replace(tzinfo=timezone.utc)
+    return safe_elapsed_sec(now_aw.timestamp(), prev_aw.timestamp())
 
 SENSOR_LAG_MIN_MINUTES: float = 12.0
 SENSOR_LAG_MAX_HOLD_MINUTES: float = 35.0
@@ -53,17 +62,26 @@ def is_sensor_lag_guard_active(
     Automatically unlocks past 35 minutes (equilibrium stall), during cooling, stall escalation,
     and skips preheat/arrival boost.
     """
+    lag_val = safe_float(sensor_lag_minutes)
+    burn_val = safe_float(recent_burn_min)
+    wt_val = safe_float(weighted_temp)
+    tgt_val = safe_float(target_temp)
+    slope_val = safe_float(indoor_slope_c_per_h, 0.0)
+    assert slope_val is not None
     if (
         approaching_preheat
         or arrival_boost_active
         or stall_escalation_active
-        or indoor_slope_c_per_h < -0.05
+        or slope_val < -0.05
         or schedule_phase in ("early_coast", "ramp_down", "preheat")
-        or sensor_lag_minutes < SENSOR_LAG_MIN_MINUTES
-        or sensor_lag_minutes > SENSOR_LAG_MAX_HOLD_MINUTES
-        or recent_burn_min < 4.0
-        or weighted_temp is None
-        or weighted_temp < target_temp - 0.15 - 1e-9
+        or lag_val is None
+        or lag_val < SENSOR_LAG_MIN_MINUTES
+        or lag_val > SENSOR_LAG_MAX_HOLD_MINUTES
+        or burn_val is None
+        or burn_val < 4.0
+        or wt_val is None
+        or tgt_val is None
+        or wt_val < tgt_val - 0.15 - 1e-9
     ):
         return False
     return True
@@ -207,18 +225,18 @@ class ThermalFSM:
             return
 
         if active and not self._last_dhw_active:
-            if self._last_dhw_ended_at is None or (now - self._last_dhw_ended_at).total_seconds() > gap_sec:
+            if self._last_dhw_ended_at is None or _elapsed_sec(now, self._last_dhw_ended_at) > gap_sec:
                 self._dhw_session_accum_sec = 0.0
             self._dhw_active_since = now
         elif active and self._last_dhw_active:
             if self._dhw_active_since is not None:
-                total = self._dhw_session_accum_sec + max(0.0, (now - self._dhw_active_since).total_seconds())
+                total = self._dhw_session_accum_sec + _elapsed_sec(now, self._dhw_active_since)
                 if total >= min_dur:
                     self._post_dhw_recovery_until = now + timedelta(seconds=rec_win)
         elif not active and self._last_dhw_active:
             self._last_dhw_ended_at = now
             if self._dhw_active_since is not None:
-                self._dhw_session_accum_sec += max(0.0, (now - self._dhw_active_since).total_seconds())
+                self._dhw_session_accum_sec += _elapsed_sec(now, self._dhw_active_since)
                 self._dhw_active_since = None
             if self._dhw_session_accum_sec >= min_dur:
                 self._post_dhw_recovery_until = now + timedelta(seconds=rec_win)
@@ -250,33 +268,37 @@ class ThermalFSM:
             if ch_burning:
                 recent_flicker = (
                     self._last_burn_ended_at is not None
-                    and (now - self._last_burn_ended_at).total_seconds() < 180.0
+                    and _elapsed_sec(now, self._last_burn_ended_at) < 180.0
                 )
                 recent_cycle = bool(self._ignition_timestamps) and (
-                    (now - self._ignition_timestamps[-1]).total_seconds() < 240.0
+                    _elapsed_sec(now, self._ignition_timestamps[-1]) < 240.0
                 )
                 recent_dhw = (
                     self._last_dhw_ended_at is not None
-                    and (now - self._last_dhw_ended_at).total_seconds() < 90.0
+                    and _elapsed_sec(now, self._last_dhw_ended_at) < 90.0
                 )
                 self._pending_ignition_at = now if (not recent_flicker and not recent_cycle and not recent_dhw) else None
             else:
                 if self._pending_ignition_at is not None:
-                    if (now - self._pending_ignition_at).total_seconds() >= 60.0:
+                    if _elapsed_sec(now, self._pending_ignition_at) >= 60.0:
                         self._ignition_timestamps.append(self._pending_ignition_at)
                     self._pending_ignition_at = None
                 self._last_burn_ended_at = now
             self._last_burning = ch_burning
             self._state_changed_at = now
         elif ch_burning and self._pending_ignition_at is not None:
-            if (now - self._pending_ignition_at).total_seconds() >= 60.0:
+            if _elapsed_sec(now, self._pending_ignition_at) >= 60.0:
                 self._ignition_timestamps.append(self._pending_ignition_at)
                 self._pending_ignition_at = None
 
-        if ch_burning and flow_temp is not None and return_temp is not None:
-            self._last_burning_delta_t = round(flow_temp - return_temp, 2)
+        flow_val = safe_float(flow_temp)
+        ret_val = safe_float(return_temp)
+        if ch_burning and flow_val is not None and ret_val is not None:
+            self._last_burning_delta_t = round(flow_val - ret_val, 2)
         if ch_burning:
-            self._burn_history.append((now, max(0.0, min(120.0, float(dt_seconds)))))
+            dt_clean = safe_float(dt_seconds, 0.0)
+            assert dt_clean is not None
+            self._burn_history.append((now, max(0.0, min(120.0, dt_clean))))
 
         one_hour_ago = now - timedelta(hours=1)
         while self._ignition_timestamps and self._ignition_timestamps[0] < one_hour_ago:
@@ -296,17 +318,19 @@ class ThermalFSM:
         cycles_last_hour: int,
         resolved: ResolvedControlProfile,
     ) -> Tuple[bool, Optional[str]]:
-        burn_elapsed = int((now - self._state_changed_at).total_seconds()) if (ch_burning and self._state_changed_at) else 0
-        if flow_temp is not None and not dhw_active:
-            self._flow_history.append((now, flow_temp))
+        burn_elapsed = int(_elapsed_sec(now, self._state_changed_at)) if (ch_burning and self._state_changed_at) else 0
+        flow_val = safe_float(flow_temp)
+        ret_val = safe_float(return_temp)
+        if flow_val is not None and not dhw_active:
+            self._flow_history.append((now, flow_val))
             recent = [(ts, f) for ts, f in self._flow_history if ts >= now - timedelta(minutes=3)]
             if (
                 len(recent) >= 2
                 and ch_burning
                 and burn_elapsed >= 180
-                and flow_temp > desired_flow + 3.0
+                and flow_val > desired_flow + 3.0
             ):
-                dt_min = max(0.2, (recent[-1][0] - recent[0][0]).total_seconds() / 60.0)
+                dt_min = max(0.2, _elapsed_sec(recent[-1][0], recent[0][0]) / 60.0)
                 rise_rate = (recent[-1][1] - recent[0][1]) / dt_min
                 if rise_rate >= resolved.trv_rise_rate_alert_c_per_min and (
                     weighted_temp is not None and weighted_temp < target_temp - 0.3
@@ -318,8 +342,8 @@ class ThermalFSM:
                     )
 
         eff_dt = (
-            (flow_temp - return_temp)
-            if (ch_burning and flow_temp is not None and return_temp is not None)
+            (flow_val - ret_val)
+            if (ch_burning and flow_val is not None and ret_val is not None)
             else self._last_burning_delta_t
         )
         if (
@@ -360,6 +384,31 @@ class ThermalFSM:
         primary_room_temp: Optional[float] = None,
     ) -> ThermalStepResult:
         """Execute one deterministic 5-state FSM + strategy + anti-short-cycling cycle."""
+        weighted_temp = safe_float(weighted_temp)
+        fallback_tgt = self._last_target_temp if self._last_target_temp is not None else 20.5
+        safe_tgt = safe_float(target_temp, fallback_tgt)
+        assert safe_tgt is not None
+        target_temp = safe_tgt
+        safe_slope = safe_float(indoor_slope_c_per_h, 0.0)
+        assert safe_slope is not None
+        indoor_slope_c_per_h = safe_slope
+        outdoor_temp = safe_float(outdoor_temp)
+        forecast_temp_2h = safe_float(forecast_temp_2h)
+        coast_floor_temp = safe_float(coast_floor_temp)
+        safe_lag = safe_float(sensor_lag_minutes, 0.0)
+        assert safe_lag is not None
+        sensor_lag_minutes = max(0.0, safe_lag)
+        safe_dt = safe_float(dt_seconds, 30.0)
+        assert safe_dt is not None
+        dt_seconds = max(0.0, safe_dt)
+        safe_fs_max = safe_float(failsafe_max_flow_temp, 55.0)
+        assert safe_fs_max is not None
+        failsafe_max_flow_temp = safe_fs_max
+        safe_boost = safe_float(arrival_boost_delta_c, 0.0)
+        assert safe_boost is not None
+        arrival_boost_delta_c = max(0.0, safe_boost)
+        primary_room_temp = safe_float(primary_room_temp)
+
         self.sync_strategy(resolved.boiler_type)
         self._update_dhw_state(now, boiler.dhw_active, resolved)
         ch_burning = bool(boiler.burning and not boiler.dhw_active)
@@ -415,15 +464,19 @@ class ThermalFSM:
             else min(resolved.max_flow_temp, eff_min_floor + 4.0)
         )
         floor_eq_elapsed_sec = (
-            (now - self._floor_cruise_since).total_seconds()
+            _elapsed_sec(now, self._floor_cruise_since)
             if self._floor_cruise_since is not None
             else 0.0
         )
         floor_eq_triggered = False
         arrival_active = occupancy_mode in ("arrival_boost", "commute_preheat")
-        current_gw_target = boiler.flow_setpoint if (
-            entities.flow_temp_number or (climate_attrs and float(climate_attrs.get("max_temp", 0) or 0) >= 55.0)
-        ) else boiler.climate_target_temp
+        driver_mode_hint = ActuatorDriver.resolve_driver_mode(entities, climate_attrs)
+        if driver_mode_hint == "flow_temp":
+            current_gw_target = safe_float(boiler.flow_setpoint)
+        elif driver_mode_hint == "heating_curve":
+            current_gw_target = safe_float(boiler.heating_curve)
+        else:
+            current_gw_target = safe_float(boiler.climate_target_temp)
 
         # Pre-evaluate stall escalation stage from persisted timer (never resets mid-escalation)
         stall_threshold_min = (
@@ -444,7 +497,7 @@ class ThermalFSM:
             and self._stall_since is not None
             and weighted_temp is not None
         ):
-            stall_elapsed_min = max(0.0, (now - self._stall_since).total_seconds() / 60.0)
+            stall_elapsed_min = _elapsed_sec(now, self._stall_since) / 60.0
             # Keep already-active escalation latched until standby_coast (avoid dropping back to 64°C mud at target)
             if self._stall_escalation_stage >= 1:
                 if stall_elapsed_min >= 2.0 * stall_threshold_min and t_in < target_temp - 1e-9:
@@ -501,13 +554,18 @@ class ThermalFSM:
         elif post_dhw_recovery:
             # Never let post-DHW recovery erroneously wake standby_coast or early_coast
             keep_standby_after_dhw = (
-                (self._in_standby and t_in > target_temp - wake_margin + 1e-9)
+                (self._in_standby and (weighted_temp is None or t_in > target_temp - wake_margin + 1e-9))
                 or (
-                    schedule_phase in ("early_coast", "ramp_down")
+                    weighted_temp is not None
+                    and schedule_phase in ("early_coast", "ramp_down")
                     and (t_in >= floor_t - 0.1 or self._in_standby)
                     and t_in > floor_t - 0.1
                 )
-                or (not weighted_from_simulation and t_in >= target_temp + upper_deadband - 1e-9)
+                or (
+                    weighted_temp is not None
+                    and not weighted_from_simulation
+                    and t_in >= target_temp + upper_deadband - 1e-9
+                )
             )
             if keep_standby_after_dhw:
                 self._in_standby = True
@@ -523,25 +581,28 @@ class ThermalFSM:
         else:
             eq_min_temp = target_temp - min(0.06, wake_margin * 0.6)
             if schedule_phase in ("early_coast", "ramp_down"):
-                if not weighted_from_simulation and (
-                    t_in >= target_temp + 0.1 or (t_in >= floor_t + 0.15 and t_in >= target_temp - 0.5)
+                if (
+                    weighted_temp is not None
+                    and not weighted_from_simulation
+                    and (t_in >= target_temp + 0.1 or (t_in >= floor_t + 0.15 and t_in >= target_temp - 0.5))
                 ):
                     self._in_standby = True
                     self._standby_reason_kind = "coast"
-                elif t_in <= floor_t - 0.1:
+                elif weighted_temp is not None and t_in <= floor_t - 0.1:
                     self._in_standby = False
                     self._standby_reason_kind = "deadband"
             else:
-                if (arrival_active and t_in < target_temp - 0.1) or (
-                    schedule_phase == "preheat" and t_in < target_temp + 0.05 - 1e-9
+                if (arrival_active and (weighted_temp is None or t_in < target_temp - 0.1)) or (
+                    schedule_phase == "preheat" and (weighted_temp is None or t_in < target_temp + 0.05 - 1e-9)
                 ):
                     self._in_standby = False
                     self._standby_reason_kind = "deadband"
-                elif not weighted_from_simulation and t_in >= target_temp + upper_deadband - 1e-9:
+                elif weighted_temp is not None and not weighted_from_simulation and t_in >= target_temp + upper_deadband - 1e-9:
                     self._in_standby = True
                     self._standby_reason_kind = "deadband"
                 elif (
                     sensor_lag_guard
+                    and weighted_temp is not None
                     and not was_standby
                     and not weighted_from_simulation
                     and not ch_burning
@@ -553,6 +614,7 @@ class ThermalFSM:
                     lag_triggered_standby = True
                 elif (
                     resolved.boiler_type == "standard_radiator"
+                    and driver_mode_hint == "flow_temp"
                     and schedule_phase == "steady"
                     and not was_standby
                     and not arrival_active
@@ -569,25 +631,32 @@ class ThermalFSM:
                     self._in_standby = True
                     self._standby_reason_kind = "equilibrium"
                     floor_eq_triggered = True
-                elif t_in <= target_temp - wake_margin + 1e-9:
+                elif weighted_temp is not None and t_in <= target_temp - wake_margin + 1e-9:
                     self._in_standby = False
                     self._standby_reason_kind = "deadband"
                 elif (
                     schedule_phase == "steady"
                     and self._in_standby
+                    and weighted_temp is not None
                     and not weighted_from_simulation
                     and not ch_burning
                     and indoor_slope_c_per_h <= -eff_predict_min_slope
                     and self._standby_since is not None
-                    and (now - self._standby_since).total_seconds() >= PREDICT_MIN_HOLD_MIN * 60.0
+                    and _elapsed_sec(now, self._standby_since) >= PREDICT_MIN_HOLD_MIN * 60.0
                     and t_in + indoor_slope_c_per_h * (eff_predict_lead_min / 60.0) <= target_temp - wake_margin + 1e-9
                 ):
                     self._in_standby = False
                     self._standby_reason_kind = "deadband"
                     predictive_wake = True
-                elif self._last_command_at is None and not self._in_standby and not weighted_from_simulation:
+                elif (
+                    self._last_command_at is None
+                    and not self._in_standby
+                    and not weighted_from_simulation
+                    and weighted_temp is not None
+                ):
                     if (
-                        current_gw_target is not None
+                        driver_mode_hint == "flow_temp"
+                        and current_gw_target is not None
                         and current_gw_target <= resolved.standby_flow_temp + 0.5
                         and t_in > target_temp - wake_margin
                     ) or (t_in >= target_temp + upper_deadband - 1e-9 and not ch_burning):
@@ -630,7 +699,7 @@ class ThermalFSM:
         else:
             self._deficit_since = None
 
-        deficit_sec = (now - self._deficit_since).total_seconds() if self._deficit_since is not None else 0.0
+        deficit_sec = _elapsed_sec(now, self._deficit_since) if self._deficit_since is not None else 0.0
         deficit_min = max(0, int(deficit_sec // 60))
         deficit_relaxed = bool(
             resolved.deficit_relax_minutes > 0 and deficit_sec >= float(resolved.deficit_relax_minutes) * 60.0
@@ -679,7 +748,9 @@ class ThermalFSM:
         # ignore transient burst slope ripples while accumulating stall duration)
         # Check whether the boiler is actually stuck at the low-efficiency floor (gw setpoint or desired)
         gw_pinned_at_floor = (
-            current_gw_target is not None and current_gw_target <= eff_min_floor + 1.0 + 1e-9
+            driver_mode_hint == "flow_temp"
+            and current_gw_target is not None
+            and current_gw_target <= eff_min_floor + 1.0 + 1e-9
         )
         stall_eligible = (
             next_state == "active_burn"
@@ -709,6 +780,7 @@ class ThermalFSM:
         floor_cruise_eligible = (
             next_state == "active_burn"
             and resolved.boiler_type == "standard_radiator"
+            and driver_mode_hint == "flow_temp"
             and schedule_phase == "steady"
             and not arrival_active
             and not approaching_preheat
@@ -727,7 +799,8 @@ class ThermalFSM:
 
         # Ensure standby command uses hardware min bound in flow_temp mode
         if next_state == "standby_coast" and breakdown.active_driver_mode == "flow_temp":
-            hw_min = float((climate_attrs or {}).get("min_temp", 20.0) or 20.0)
+            hw_min = safe_float((climate_attrs or {}).get("min_temp"), 20.0)
+            assert hw_min is not None
             standby_val = round(max(hw_min, min(resolved.standby_flow_temp, resolved.min_active_flow_temp)) * 2.0) / 2.0
             ActuatorDriver.set_flow_payload(final_cmd, standby_val)
             breakdown.desired_flow_temp = standby_val
@@ -817,14 +890,14 @@ class ThermalFSM:
             throttled = True
             should_send = False
         elif self._last_command_at is not None:
-            since_cmd = int((now - self._last_command_at).total_seconds())
+            since_cmd = int(_elapsed_sec(now, self._last_command_at))
             eff_delta = abs(new_val - ref_val)
             is_upward = new_val > ref_val + 0.01
             is_downward = new_val < ref_val - 0.01
             mode_switch = self._last_command_standby is not None and self._last_command_standby != self._in_standby
             post_burn_lock_sec = max(900, resolved.command_min_interval_sec * 3)
             fast_upward_lock_sec = max(300, resolved.command_min_interval_sec)
-            since_burn_end = int((now - self._last_burn_ended_at).total_seconds()) if self._last_burn_ended_at else None
+            since_burn_end = int(_elapsed_sec(now, self._last_burn_ended_at)) if self._last_burn_ended_at else None
             is_hw_anti_cycle = (boiler.burn_status_code in (7, 8)) or boiler.s08_lockout
             is_hw_idle = boiler.burn_status_code == 0
             eff_min_delta = 1.0 if stall_escalation_active else min_effective_delta
@@ -945,7 +1018,7 @@ class ThermalFSM:
             breakdown.desired_flow_temp, weighted_temp, target_temp, cycles_last_hour, resolved,
         )
         post_dhw_rem = (
-            max(0, int((self._post_dhw_recovery_until - now).total_seconds()))
+            int(_elapsed_sec(self._post_dhw_recovery_until, now))
             if (post_dhw_recovery and self._post_dhw_recovery_until is not None)
             else 0
         )
@@ -1023,10 +1096,7 @@ class ThermalFSM:
                 return None
 
         if data.get("pid_integral") is not None:
-            try:
-                self.strategy.restore_integral(float(data["pid_integral"]))
-            except (TypeError, ValueError):
-                pass
+            self.strategy.restore_integral(data["pid_integral"])
         self._in_standby = bool(data.get("in_standby", False))
         self._standby_since = _parse(data.get("standby_since")) if self._in_standby else None
         if self._in_standby and self._standby_since is None:
@@ -1038,20 +1108,12 @@ class ThermalFSM:
             self._standby_reason_kind = "deadband"
         self._floor_cruise_since = None if self._in_standby else _parse(data.get("floor_cruise_since"))
         self._stall_since = None if self._in_standby else _parse(data.get("stall_since"))
-        try:
-            self._stall_escalation_stage = max(0, min(2, int(data.get("stall_escalation_stage", 0) or 0))) if not self._in_standby else 0
-        except (TypeError, ValueError):
-            self._stall_escalation_stage = 0
-        raw_lt = data.get("last_target_temp")
-        try:
-            self._last_target_temp = float(raw_lt) if raw_lt is not None else None
-        except (TypeError, ValueError):
-            self._last_target_temp = None
-        raw_desired = data.get("last_desired_flow")
-        try:
-            self._last_desired_flow = float(raw_desired) if raw_desired is not None else None
-        except (TypeError, ValueError):
-            self._last_desired_flow = None
+        parsed_stage = safe_float(data.get("stall_escalation_stage"), 0.0)
+        self._stall_escalation_stage = (
+            max(0, min(2, int(parsed_stage or 0))) if not self._in_standby else 0
+        )
+        self._last_target_temp = safe_float(data.get("last_target_temp"))
+        self._last_desired_flow = safe_float(data.get("last_desired_flow"))
         raw_state = data.get("state")
         if raw_state in ("standby_coast", "preheat_boost", "active_burn", "dhw_recover", "open_loop_failsafe"):
             self._state = raw_state
@@ -1059,19 +1121,15 @@ class ThermalFSM:
             self._last_burning = bool(data["last_burning"])
         self._state_changed_at = _parse(data.get("state_changed_at"))
         self._last_burn_ended_at = _parse(data.get("last_burn_ended_at"))
-        dt_val = data.get("last_burning_delta_t")
-        self._last_burning_delta_t = float(dt_val) if dt_val is not None else None
+        self._last_burning_delta_t = safe_float(data.get("last_burning_delta_t"))
         self._last_command_at = _parse(data.get("last_command_at"))
-        cmd_val = data.get("last_command_value")
-        self._last_command_value = float(cmd_val) if cmd_val is not None else None
+        self._last_command_value = safe_float(data.get("last_command_value"))
         sb_val = data.get("last_command_standby")
         self._last_command_standby = bool(sb_val) if sb_val is not None else None
         self._last_dhw_active = bool(data.get("last_dhw_active", False))
         self._last_dhw_ended_at = _parse(data.get("last_dhw_ended_at"))
-        try:
-            self._dhw_session_accum_sec = max(0.0, float(data.get("dhw_session_accum_sec", 0.0)))
-        except (TypeError, ValueError):
-            self._dhw_session_accum_sec = 0.0
+        accum_val = safe_float(data.get("dhw_session_accum_sec"), 0.0)
+        self._dhw_session_accum_sec = max(0.0, accum_val if accum_val is not None else 0.0)
         rec_until = _parse(data.get("post_dhw_recovery_until"))
         self._post_dhw_recovery_until = rec_until if (rec_until and rec_until > now_utc) else None
 
@@ -1087,10 +1145,8 @@ class ThermalFSM:
         for entry in data.get("burn_history") or []:
             if isinstance(entry, (list, tuple)) and len(entry) == 2:
                 dt = _parse(entry[0])
-                try:
-                    sec = float(entry[1])
-                except (TypeError, ValueError):
-                    sec = 0.0
+                sec_opt = safe_float(entry[1], 0.0)
+                sec = sec_opt if sec_opt is not None else 0.0
                 if dt is not None and dt >= burn_cutoff and sec > 0.0:
                     self._burn_history.append((dt, min(120.0, sec)))
         self._deficit_since = _parse(data.get("deficit_since"))

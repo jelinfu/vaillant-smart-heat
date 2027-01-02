@@ -18,20 +18,14 @@ from .models import (
     SchedulePhase,
     ShiftEvent,
 )
+from .numerics import safe_float as _safe_float, sanitize_sensitive_text
 
 try:
     from zoneinfo import ZoneInfo  # Python 3.9+
 except ImportError:  # pragma: no cover
     ZoneInfo = None  # type: ignore
 
-
-def _safe_float(val: Any) -> Optional[float]:
-    try:
-        if val in (None, "", "unknown", "unavailable"):
-            return None
-        return float(val)
-    except (TypeError, ValueError):
-        return None
+_MAX_ICS_BYTES = 2 * 1024 * 1024  # 2 MiB safety cap against oversized calendar payloads
 
 
 def normalize_ics_url(url: str) -> str:
@@ -226,11 +220,26 @@ async def fetch_ics_text(ics_url: str, now_utc: datetime, demo_mode: bool = Fals
     if not (url.startswith("https://") or url.startswith("http://")):
         raise ValueError("日历链接格式无效，请填写 webcal:// 或 https:// 订阅地址")
     timeout = aiohttp.ClientTimeout(total=12)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.get(url, headers={"User-Agent": "Vaillant-SmartHeat/5.0"}) as resp:
-            if resp.status >= 400:
-                raise RuntimeError(f"HTTP {resp.status}")
-            return await resp.text()
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(url, headers={"User-Agent": "Vaillant-SmartHeat/5.0"}) as resp:
+                if resp.status >= 400:
+                    raise RuntimeError(f"HTTP {resp.status}")
+                cl_raw = resp.headers.get("Content-Length")
+                if cl_raw is not None:
+                    cl_val = _safe_float(cl_raw)
+                    if cl_val is not None and cl_val > _MAX_ICS_BYTES:
+                        raise RuntimeError("日历订阅响应体超过 2MB 上限")
+                chunks: List[bytes] = []
+                total = 0
+                async for chunk in resp.content.iter_chunked(65536):
+                    total += len(chunk)
+                    if total > _MAX_ICS_BYTES:
+                        raise RuntimeError("日历订阅响应体超过 2MB 上限")
+                    chunks.append(chunk)
+                return b"".join(chunks).decode("utf-8", errors="replace")
+    except Exception as exc:
+        raise RuntimeError(sanitize_sensitive_text(str(exc))) from None
 
 
 def parse_occupancy_state(state_obj: Optional[Dict[str, Any]]) -> Optional[bool]:
@@ -243,10 +252,10 @@ def parse_occupancy_state(state_obj: Optional[Dict[str, Any]]) -> Optional[bool]
         return True
     if raw in ("off", "not_home", "away", "false", "closed", "clear"):
         return False
-    try:
-        return float(raw) > 0.0
-    except ValueError:
-        return None
+    num = _safe_float(raw)
+    if num is not None:
+        return num > 0.0
+    return None
 
 
 def parse_iso_utc(iso_str: str) -> datetime:
@@ -709,7 +718,8 @@ class OccupancyEngine:
         warning: Optional[str] = None
         if cfg.enabled:
             if sync_error:
-                warning = f"日历同步异常（{sync_error}），请检查日历订阅链接（ICS）是否有效"
+                safe_err = sanitize_sensitive_text(sync_error)
+                warning = f"日历同步异常（{safe_err}），请检查日历订阅链接（ICS）是否有效"
             elif cfg.ics_url.strip() and within_7d == 0:
                 warning = "未来 7 天未读到任何排班日程，请检查日历订阅链接是否过期或排班关键词是否正确"
 

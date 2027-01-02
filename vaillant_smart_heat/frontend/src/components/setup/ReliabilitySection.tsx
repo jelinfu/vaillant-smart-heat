@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, Copy, RefreshCw, Save, ShieldCheck } from 'lucide-react';
 import { api } from '../../api';
 import type { ControlSnapshot, ReliabilityConfig } from '../../types';
+import { formatBeijingTime } from '../../utils/time';
 
 interface ReliabilitySectionProps {
   config: ReliabilityConfig;
@@ -33,17 +34,31 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
   onToast,
   onRefresh,
 }) => {
-  const [form, setForm] = useState<ReliabilityConfig>({ ...DEFAULT_RELIABILITY, ...config });
+  const [form, setForm] = useState<ReliabilityConfig>(() => ({ ...DEFAULT_RELIABILITY, ...config }));
+  const lastServerJsonRef = useRef<string>(JSON.stringify({ ...DEFAULT_RELIABILITY, ...config }));
+  const isDirty = useMemo(() => JSON.stringify(form) !== lastServerJsonRef.current, [form]);
   const [reloading, setReloading] = useState<'sensors' | 'boiler' | null>(null);
   const [showBlueprint, setShowBlueprint] = useState(false);
   const [blueprintYaml, setBlueprintYaml] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [showEvents, setShowEvents] = useState(false);
 
+  useEffect(() => {
+    const merged = { ...DEFAULT_RELIABILITY, ...config };
+    const incoming = JSON.stringify(merged);
+    if (incoming !== lastServerJsonRef.current) {
+      if (!isDirty) {
+        lastServerJsonRef.current = incoming;
+        setForm(merged);
+      }
+    }
+  }, [config, isDirty]);
+
   const rel = snapshot.reliability;
 
   const handleSave = async () => {
     await onSave(form);
+    lastServerJsonRef.current = JSON.stringify(form);
   };
 
   const handleManualReload = async (target: 'sensors' | 'boiler') => {
@@ -102,7 +117,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           disabled={busy}
           className="glass-press inline-flex items-center gap-1.5 rounded-xl border border-[#91e0bc]/45 bg-gradient-to-b from-[#98e0c0] to-[#4EA885] px-3.5 py-2 text-xs font-semibold text-[#0a1c14] shadow-[inset_0_1px_0_rgba(244,255,249,0.55),0_6px_18px_-8px_rgba(78,168,133,0.55)] hover:brightness-105 disabled:opacity-50"
         >
-          <Save className="h-3.5 w-3.5" /> 保存可靠性配置
+          <Save className="h-3.5 w-3.5" /> {isDirty ? '保存可靠性配置 (未保存)' : '保存可靠性配置'}
         </button>
       </div>
 
@@ -209,8 +224,9 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
       {/* Numeric Thresholds */}
       <div className="mb-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
         <div>
-          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">传感器冻结判定 (分钟)</label>
+          <label htmlFor="rel-sensor-freeze" className="mb-1 block text-[11px] text-[#D8C2AA]/72">传感器冻结判定 (分钟)</label>
           <input
+            id="rel-sensor-freeze"
             type="number"
             min={15}
             max={180}
@@ -220,8 +236,9 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">威能离线重载等待 (分钟)</label>
+          <label htmlFor="rel-boiler-offline" className="mb-1 block text-[11px] text-[#D8C2AA]/72">威能离线重载等待 (分钟)</label>
           <input
+            id="rel-boiler-offline"
             type="number"
             min={3}
             max={60}
@@ -231,8 +248,9 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">单次重载冷却 (分钟)</label>
+          <label htmlFor="rel-reload-cooldown" className="mb-1 block text-[11px] text-[#D8C2AA]/72">单次重载冷却 (分钟)</label>
           <input
+            id="rel-reload-cooldown"
             type="number"
             min={10}
             max={240}
@@ -242,8 +260,9 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">24 小时熔断上限 (次)</label>
+          <label htmlFor="rel-reload-max" className="mb-1 block text-[11px] text-[#D8C2AA]/72">24 小时熔断上限 (次)</label>
           <input
+            id="rel-reload-max"
             type="number"
             min={1}
             max={10}
@@ -253,8 +272,9 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">开环保底最高出水 (°C)</label>
+          <label htmlFor="rel-failsafe-max" className="mb-1 block text-[11px] text-[#D8C2AA]/72">开环保底最高出水 (°C)</label>
           <input
+            id="rel-failsafe-max"
             type="number"
             step={0.5}
             min={40}
@@ -265,8 +285,9 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-[#D8C2AA]/72">宕机接管安全水温 (°C)</label>
+          <label htmlFor="rel-failsafe-standby" className="mb-1 block text-[11px] text-[#D8C2AA]/72">宕机接管安全水温 (°C)</label>
           <input
+            id="rel-failsafe-standby"
             type="number"
             step={0.5}
             min={40}
@@ -348,7 +369,7 @@ export const ReliabilitySection: React.FC<ReliabilitySectionProps> = ({
             >
               <span className={ev.ok ? 'text-[#F5E8D8]' : 'text-[#FFD5A0]'}>{ev.message}</span>
               <span className="shrink-0 font-mono tabular-nums text-[#D8C2AA]/62">
-                {new Date(ev.ts).toLocaleTimeString('zh-CN', { hour12: false })}
+                {formatBeijingTime(ev.ts)}
               </span>
             </div>
           ))}

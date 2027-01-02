@@ -31,6 +31,7 @@ export interface HAConfig {
   connection_mode: ConnectionMode;
   ha_url: string;
   ha_token: string;
+  ha_token_configured?: boolean;
   control_mode: ControlMode;
   notify_enabled?: boolean;
   notify_service?: string;
@@ -194,6 +195,7 @@ export interface ManualOverride {
 export interface OccupancyConfig {
   enabled: boolean;
   ics_url: string;
+  ics_url_configured?: boolean;
   work_keywords: string;
   leave_early_minutes: number;
   commute_minutes: number;

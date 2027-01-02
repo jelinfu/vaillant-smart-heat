@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from .boiler_strategy import resolve_control_profile
@@ -22,6 +23,7 @@ from .models import (
     RoomSensorConfig,
     SchedulePhase,
 )
+from .numerics import safe_float
 from .thermal_fsm import ThermalFSM
 
 
@@ -53,7 +55,7 @@ def _build_steps_from_telemetry(
     """Expand 5-minute historical telemetry rows into 30s ReplayStepInput ticks."""
     if not rows:
         return [], 20.4
-    valid_t = [float(r["weighted_temp"]) for r in rows if r.get("weighted_temp") is not None]
+    valid_t = [t for r in rows if (t := safe_float(r.get("weighted_temp"))) is not None]
     initial_temp = valid_t[0] if valid_t else 20.4
     steps: List[ReplayStepInput] = []
     for idx, r in enumerate(rows):
@@ -64,9 +66,12 @@ def _build_steps_from_telemetry(
                 dt = dt.replace(tzinfo=timezone.utc)
         except ValueError:
             continue
-        out_t = float(r["outdoor_temp"]) if r.get("outdoor_temp") is not None else 5.0
-        fc_t = float(r["forecast_temp_2h"]) if r.get("forecast_temp_2h") is not None else out_t
-        tgt_t = float(r["target_temp"]) if r.get("target_temp") is not None else 20.8
+        out_t_opt = safe_float(r.get("outdoor_temp"))
+        out_t = out_t_opt if out_t_opt is not None else 5.0
+        fc_t_opt = safe_float(r.get("forecast_temp_2h"))
+        fc_t = fc_t_opt if fc_t_opt is not None else out_t
+        tgt_t_opt = safe_float(r.get("target_temp"))
+        tgt_t = tgt_t_opt if tgt_t_opt is not None else 20.8
         phase_raw = str(r.get("schedule_phase") or "steady")
         s_phase: SchedulePhase = phase_raw if phase_raw in ("steady", "preheat", "ramp_down", "early_coast", "override") else "steady"  # type: ignore[assignment]
         occ_raw = str(r.get("occupancy_mode") or r.get("commute_state") or "occupied_comfort")
@@ -372,20 +377,34 @@ class ThermalReplayEngine:
         heat_gain: float = 0.036,
         loss_u: float = 0.028,
         hours: float = 24.0,
+        short_cycle_model: bool = False,
+        high_output_boiler: Optional[bool] = None,
     ) -> ReplayReport:
         steps, init_temp = _build_steps_from_telemetry(rows, step_sec=30)
         if not steps:
-            # Synthesize a representative 24h mild-to-cool Beijing winter cycle when DB is empty
+            # Synthesize a smooth 24h mild-to-cool Beijing winter cycle when DB is empty
             base_dt = datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc)
             for k in range(288):
                 ts = base_dt + timedelta(minutes=5 * k)
-                hr = (ts.hour + 8) % 24
-                out_t = 5.5 + 4.0 * ((hr - 6) / 12.0 if hr <= 18 else (24 - hr) / 12.0)
-                tgt = 20.8 if 7 <= hr < 22 else 19.8
-                steps.append(ReplayStepInput(ts=ts, outdoor_temp=round(out_t, 1), forecast_temp_2h=round(out_t, 1), target_temp=tgt))
+                hr_f = ((ts.hour + 8) % 24) + ts.minute / 60.0
+                out_t = 5.5 + 3.5 * math.sin((hr_f - 9.0) * math.pi / 12.0)
+                tgt = 20.8 if 7.0 <= hr_f < 22.0 else 19.8
+                steps.append(
+                    ReplayStepInput(
+                        ts=ts,
+                        outdoor_temp=round(out_t, 1),
+                        forecast_temp_2h=round(out_t, 1),
+                        target_temp=tgt,
+                    )
+                )
             init_temp = 20.4
 
-        high_out = baseline_profile.boiler_type == "standard_radiator"
+        # Keep the physical boiler hardware identical across baseline and candidate runs
+        physical_high_out = (
+            high_output_boiler
+            if high_output_boiler is not None
+            else (baseline_profile.boiler_type == "standard_radiator")
+        )
         base_m, base_s, _ = cls.simulate(
             steps=steps,
             profile=baseline_profile,
@@ -393,7 +412,8 @@ class ThermalReplayEngine:
             initial_indoor_temp=init_temp,
             heat_gain=heat_gain,
             loss_u=loss_u,
-            high_output_boiler=high_out,
+            high_output_boiler=physical_high_out,
+            short_cycle_model=short_cycle_model,
         )
         cand_m, cand_s, _ = cls.simulate(
             steps=steps,
@@ -402,7 +422,8 @@ class ThermalReplayEngine:
             initial_indoor_temp=init_temp,
             heat_gain=heat_gain,
             loss_u=loss_u,
-            high_output_boiler=(candidate_profile.boiler_type == "standard_radiator"),
+            high_output_boiler=physical_high_out,
+            short_cycle_model=short_cycle_model,
         )
 
         gas_delta_pct = (

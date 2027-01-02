@@ -12,6 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import type { TelemetryPoint } from '../../types';
+import { formatBeijingHM, formatBeijingMMDDHM } from '../../utils/time';
 
 interface TelemetryEventChartProps {
   telemetry: TelemetryPoint[];
@@ -21,7 +22,8 @@ interface TelemetryEventChartProps {
 }
 
 interface ChartPoint {
-  time: string;
+  keyTs: string;
+  label: string;
   weighted_temp: number | null;
   target_temp: number | null;
   outdoor_temp: number | null;
@@ -43,16 +45,16 @@ function buildContiguousRanges(
       startIdx = i;
     } else if (!active && startIdx !== null) {
       ranges.push({
-        x1: points[startIdx].time,
-        x2: points[Math.min(points.length - 1, i)].time,
+        x1: points[startIdx].keyTs,
+        x2: points[Math.min(points.length - 1, i)].keyTs,
       });
       startIdx = null;
     }
   }
   if (startIdx !== null && points.length > 0) {
     ranges.push({
-      x1: points[startIdx].time,
-      x2: points[points.length - 1].time,
+      x1: points[startIdx].keyTs,
+      x2: points[points.length - 1].keyTs,
     });
   }
   return ranges;
@@ -70,16 +72,14 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
 
   const chartData = useMemo<ChartPoint[]>(
     () =>
-      telemetry.map((p) => {
-        const d = new Date(p.ts);
-        const hh = String(d.getHours()).padStart(2, '0');
-        const mm = String(d.getMinutes()).padStart(2, '0');
+      telemetry.map((p, idx) => {
         const label =
           range === 72
-            ? `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${hh}:${mm}`
-            : `${hh}:${mm}`;
+            ? formatBeijingMMDDHM(p.ts)
+            : formatBeijingHM(p.ts) ?? p.ts.slice(11, 16);
         return {
-          time: label,
+          keyTs: `${p.ts}#${p.id ?? idx}`,
+          label,
           weighted_temp: p.weighted_temp,
           target_temp: p.target_temp,
           outdoor_temp: p.outdoor_temp,
@@ -91,6 +91,14 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
       }),
     [telemetry, range]
   );
+
+  const labelByKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const pt of chartData) {
+      map.set(pt.keyTs, pt.label);
+    }
+    return map;
+  }, [chartData]);
 
   const dhwRanges = useMemo(
     () => (showDhwLayer ? buildContiguousRanges(chartData, (pt) => pt.dhw_active) : []),
@@ -104,6 +112,8 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
     () => (showBurnLayer ? buildContiguousRanges(chartData, (pt) => pt.boiler_burning) : []),
     [chartData, showBurnLayer]
   );
+
+  const formatTick = (key: string) => labelByKey.get(key) ?? key.split('#')[0].slice(11, 16);
 
   return (
     <div className="glass-surface rounded-[28px] p-4 sm:p-5">
@@ -124,6 +134,8 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
             ).map((opt) => (
               <button
                 key={String(opt.key)}
+                type="button"
+                aria-pressed={range === opt.key}
                 onClick={() => onChangeRange(opt.key)}
                 className={`glass-press whitespace-nowrap rounded-lg px-2.5 py-1.5 sm:px-3 ${
                   range === opt.key ? 'glass-button-primary font-semibold' : 'text-[#E6D2BA]/75 hover:bg-white/[0.06] hover:text-[#FFF9F0]'
@@ -134,6 +146,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
             ))}
           </div>
           <button
+            type="button"
             onClick={onClearTelemetry}
             className="glass-button inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs text-[#E6D2BA] hover:border-rose-400/35 hover:text-rose-300"
             title="清空历史记录并从当前真实状态重新采集"
@@ -148,6 +161,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
         <span className="text-[#D8C2AA]/72">事件底色图层：</span>
         <button
           type="button"
+          aria-pressed={showBurnLayer}
           onClick={() => setShowBurnLayer((v) => !v)}
           className={`glass-press inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 ${
             showBurnLayer
@@ -159,6 +173,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
         </button>
         <button
           type="button"
+          aria-pressed={showDhwLayer}
           onClick={() => setShowDhwLayer((v) => !v)}
           className={`glass-press inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 ${
             showDhwLayer
@@ -170,6 +185,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
         </button>
         <button
           type="button"
+          aria-pressed={showEcoLayer}
           onClick={() => setShowEcoLayer((v) => !v)}
           className={`glass-press inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 ${
             showEcoLayer
@@ -185,12 +201,18 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chartData}>
             <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,236,210,0.08)" />
-            <XAxis dataKey="time" stroke="rgba(232,212,190,0.56)" fontSize={11} minTickGap={30} />
+            <XAxis
+              dataKey="keyTs"
+              tickFormatter={formatTick}
+              stroke="rgba(232,212,190,0.56)"
+              fontSize={11}
+              minTickGap={30}
+            />
             <YAxis yAxisId="room" width={40} domain={['auto', 'auto']} stroke="rgba(238,220,200,0.68)" fontSize={11} unit="°C" />
             <YAxis yAxisId="flow" width={40} orientation="right" domain={[0, 75]} stroke="#EE943E" fontSize={11} unit="°C" />
-            {ecoRanges.map((r, idx) => (
+            {ecoRanges.map((r) => (
               <ReferenceArea
-                key={`eco-${idx}`}
+                key={`eco-${r.x1}-${r.x2}`}
                 yAxisId="room"
                 x1={r.x1}
                 x2={r.x2}
@@ -199,9 +221,9 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
                 ifOverflow="extendDomain"
               />
             ))}
-            {burnRanges.map((r, idx) => (
+            {burnRanges.map((r) => (
               <ReferenceArea
-                key={`burn-${idx}`}
+                key={`burn-${r.x1}-${r.x2}`}
                 yAxisId="room"
                 x1={r.x1}
                 x2={r.x2}
@@ -210,9 +232,9 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
                 ifOverflow="extendDomain"
               />
             ))}
-            {dhwRanges.map((r, idx) => (
+            {dhwRanges.map((r) => (
               <ReferenceArea
-                key={`dhw-${idx}`}
+                key={`dhw-${r.x1}-${r.x2}`}
                 yAxisId="room"
                 x1={r.x1}
                 x2={r.x2}
@@ -221,7 +243,7 @@ export const TelemetryEventChart: React.FC<TelemetryEventChartProps> = ({
                 ifOverflow="extendDomain"
               />
             ))}
-            <Tooltip />
+            <Tooltip labelFormatter={(val) => formatTick(String(val))} />
             <Legend wrapperStyle={{ fontSize: '12px' }} />
             <Line
               yAxisId="room"

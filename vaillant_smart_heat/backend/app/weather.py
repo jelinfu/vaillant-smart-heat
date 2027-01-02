@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from .schedule_engine import _block_matches_time
+from .clock import BEIJING_TZ
 from .models import ScheduleBlock
-
-BEIJING_TZ = timezone(timedelta(hours=8))
+from .numerics import safe_float
+from .schedule_engine import _block_matches_time
 
 CONDITION_LABELS: Dict[str, str] = {
     "sunny": "晴",
@@ -31,12 +31,7 @@ CONDITION_LABELS: Dict[str, str] = {
 
 
 def _to_float(val: Any) -> Optional[float]:
-    try:
-        if val is None:
-            return None
-        return float(val)
-    except (TypeError, ValueError):
-        return None
+    return safe_float(val)
 
 
 def _parse_dt_bj(val: Any) -> Optional[datetime]:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 SCHEMA_VERSION = 5
 
@@ -49,6 +49,7 @@ class HAConfig(BaseModel):
     connection_mode: ConnectionMode = "demo"
     ha_url: str = "http://homeassistant.local:8123"
     ha_token: str = ""
+    ha_token_configured: bool = False
     control_mode: ControlMode = "shadow"
     notify_enabled: bool = True
     notify_service: str = ""
@@ -68,11 +69,15 @@ class RoomFanConfig(BaseModel):
     quiet_end: str = "07:00"
 
     @model_validator(mode="after")
-    def _validate_quiet_hours(self) -> "RoomFanConfig":
+    def _validate_quiet_hours_and_speeds(self) -> "RoomFanConfig":
         if not _HHMM_RE.match(self.quiet_start):
             raise ValueError("静音开始时间 (quiet_start) 须为 HH:MM 格式（00:00–23:59）")
         if not _HHMM_RE.match(self.quiet_end):
             raise ValueError("静音结束时间 (quiet_end) 须为 HH:MM 格式（00:00–23:59）")
+        if not (self.normal_speed_pct <= self.boost_speed_pct <= self.high_speed_pct):
+            raise ValueError(
+                "风扇档位须满足常规档 ≤ 增强档 ≤ 高速档（normal_speed_pct <= boost_speed_pct <= high_speed_pct）"
+            )
         return self
 
 
@@ -142,6 +147,26 @@ class ScheduleBlock(BaseModel):
     max_preheat_minutes: int = Field(default=120, ge=0, le=240)
     ramp_down_minutes: int = Field(default=0, ge=0, le=240)
     early_coast_minutes: int = Field(default=25, ge=0, le=90)
+
+    @field_validator("days", mode="before")
+    @classmethod
+    def _reject_bool_days(cls, value: Any) -> Any:
+        if isinstance(value, list):
+            for day in value:
+                if isinstance(day, bool):
+                    raise ValueError("日程星期 (days) 元素不能为布尔值，须为 0–6 的整数")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_schedule_times_and_days(self) -> "ScheduleBlock":
+        if not _HHMM_RE.match(self.start_time):
+            raise ValueError("日程开始时间 (start_time) 须为 HH:MM 格式（00:00–23:59）")
+        if not _HHMM_RE.match(self.end_time):
+            raise ValueError("日程结束时间 (end_time) 须为 HH:MM 格式（00:00–23:59）")
+        for day in self.days:
+            if isinstance(day, bool) or not isinstance(day, int) or day < 0 or day > 6:
+                raise ValueError("日程星期 (days) 元素须为 0–6 的整数（0=周一，6=周日）")
+        return self
 
 
 class ExpertOverrides(BaseModel):
@@ -240,11 +265,12 @@ class OccupancyConfig(BaseModel):
 
     enabled: bool = False
     ics_url: str = ""
+    ics_url_configured: bool = False
     work_keywords: str = "班,值班"
     leave_early_minutes: int = Field(default=60, ge=0, le=180)
     commute_minutes: int = Field(default=35, ge=0, le=180)
     preheat_grace_minutes: int = Field(default=45, ge=0, le=180)
-    eco_target_temp: float = Field(default=19.9, ge=15.0, le=25.0)
+    eco_target_temp: float = Field(default=19.9, ge=18.0, le=25.0)
     away_mode_scope: Literal["shift_only", "any_away"] = "shift_only"
     away_debounce_minutes: int = Field(default=15, ge=0, le=60)
     home_occupancy_entities: List[str] = Field(default_factory=list)
@@ -333,6 +359,12 @@ class GasBillingConfig(BaseModel):
     month_bill_manual_yuan: Optional[float] = Field(default=None, ge=0.0)
     month_bill_anchor_boiler_monthly_m3: float = 0.0
 
+    @model_validator(mode="after")
+    def _validate_tier_limits(self) -> "GasBillingConfig":
+        if not (self.tier1_limit_m3 < self.tier2_limit_m3):
+            raise ValueError("第一阶梯用气上限 (tier1_limit_m3) 须小于第二阶梯上限 (tier2_limit_m3)")
+        return self
+
 
 class GasBillingSummary(BaseModel):
     """Live computed tiered gas prices and RMB cost summary."""
@@ -390,6 +422,14 @@ class ReliabilityConfig(BaseModel):
     command_reconcile_enabled: bool = True
     heartbeat_enabled: bool = True
 
+    @model_validator(mode="after")
+    def _validate_failsafe_temps(self) -> "ReliabilityConfig":
+        if self.failsafe_standby_temp > self.failsafe_max_flow_temp:
+            raise ValueError(
+                "开环保底待机水温 (failsafe_standby_temp) 不得高于开环保底最高出水温度 (failsafe_max_flow_temp)"
+            )
+        return self
+
 
 class ReliabilityEvent(BaseModel):
     """Single self-healing, failover, or command reconciliation audit record."""
@@ -445,6 +485,16 @@ class AppConfig(BaseModel):
     occupancy: OccupancyConfig = Field(default_factory=OccupancyConfig)
     gas_billing: GasBillingConfig = Field(default_factory=GasBillingConfig)
     reliability: ReliabilityConfig = Field(default_factory=ReliabilityConfig)
+
+
+def redact_app_config(cfg: AppConfig) -> AppConfig:
+    """Return a deep-copied AppConfig with sensitive tokens and ICS URLs redacted."""
+    redacted = cfg.model_copy(deep=True)
+    redacted.ha.ha_token_configured = bool((cfg.ha.ha_token or "").strip())
+    redacted.ha.ha_token = ""
+    redacted.occupancy.ics_url_configured = bool((cfg.occupancy.ics_url or "").strip())
+    redacted.occupancy.ics_url = ""
+    return redacted
 
 
 class RoomReading(BaseModel):

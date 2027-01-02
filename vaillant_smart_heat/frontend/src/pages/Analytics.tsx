@@ -1,16 +1,18 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Coins,
   Flame,
   History,
   Sliders,
   Wrench,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
 import { GlassConfirmModal } from '../components/GlassConfirmModal';
 import { LearningReviewPanel } from '../components/analytics/LearningReviewPanel';
 import { ReplaySandboxCard } from '../components/analytics/ReplaySandboxCard';
 import { TelemetryEventChart } from '../components/analytics/TelemetryEventChart';
+import { formatBeijingTime } from '../utils/time';
 import type {
   ControlActionLog,
   ControlSnapshot,
@@ -64,6 +66,8 @@ export const Analytics: React.FC<AnalyticsProps> = ({
   const [runningLearn, setRunningLearn] = useState(false);
   const [showAllLearning, setShowAllLearning] = useState(false);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadAbortRef = useRef<AbortController | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
     title: string;
     description: string;
@@ -82,24 +86,51 @@ export const Analytics: React.FC<AnalyticsProps> = ({
     }
   }, [gasBilling]);
 
-  const loadAll = async (r = range) => {
-    const [telResp, learnList, actResp, hydResp, fcResp] = await Promise.all([
-      r === 'today' ? api.getTelemetry(24, 'today') : api.getTelemetry(r, 'rolling'),
-      api.getLearningHistory(),
-      api.getActions(30),
-      api.getHydronicBalance(72).catch(() => null),
-      api.getWeatherForecast().catch(() => null),
-    ]);
-    setTelemetry(telResp.items);
-    setLearning(learnList);
-    setActions(actResp.items);
-    if (hydResp) setHydronic(hydResp);
-    if (fcResp) setForecast(fcResp);
-  };
+  const loadAll = useCallback(
+    async (r: 'today' | 6 | 24 | 72 = range) => {
+      loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+      const { signal } = controller;
+
+      try {
+        const [telResp, learnList, actResp, hydResp, fcResp] = await Promise.all([
+          r === 'today'
+            ? api.getTelemetry(24, 'today', { signal })
+            : api.getTelemetry(r, 'rolling', { signal }),
+          api.getLearningHistory({ signal }),
+          api.getActions(30, { signal }),
+          api.getHydronicBalance(72, { signal }).catch((e: unknown) => {
+            if (e instanceof Error && e.name === 'AbortError') throw e;
+            return null;
+          }),
+          api.getWeatherForecast(false, { signal }).catch((e: unknown) => {
+            if (e instanceof Error && e.name === 'AbortError') throw e;
+            return null;
+          }),
+        ]);
+        if (signal.aborted) return;
+        setTelemetry(telResp.items);
+        setLearning(learnList);
+        setActions(actResp.items);
+        if (hydResp) setHydronic(hydResp);
+        if (fcResp) setForecast(fcResp);
+        setLoadError(null);
+      } catch (e: unknown) {
+        if (signal.aborted) return;
+        if (e instanceof Error && e.name === 'AbortError') return;
+        setLoadError(e instanceof Error ? e.message : '加载趋势与复盘数据失败，请稍后重试');
+      }
+    },
+    [range]
+  );
 
   useEffect(() => {
-    loadAll(range).catch(() => {});
-  }, [range]);
+    loadAll(range);
+    return () => {
+      loadAbortRef.current?.abort();
+    };
+  }, [range, loadAll]);
 
   const handleRunLearning = async () => {
     setRunningLearn(true);
@@ -236,15 +267,52 @@ export const Analytics: React.FC<AnalyticsProps> = ({
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="flex items-center justify-between gap-2 rounded-xl border border-rose-400/35 bg-rose-500/12 px-4 py-3 text-xs text-rose-200"
+        >
+          <span>{loadError}</span>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => loadAll(range)}
+              className="rounded-lg border border-rose-300/30 bg-rose-500/20 px-2.5 py-1 text-[11px] font-medium hover:bg-rose-500/30"
+            >
+              重试
+            </button>
+            <button
+              type="button"
+              onClick={() => setLoadError(null)}
+              aria-label="关闭错误提示"
+              className="rounded-lg p-1 opacity-75 hover:bg-white/10 hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {toast && (
         <div
-          className={`rounded-xl border px-4 py-3 text-xs ${
+          role="status"
+          aria-live="polite"
+          className={`flex items-center justify-between gap-2 rounded-xl border px-4 py-3 text-xs ${
             toast.ok
               ? 'border-amber-300/30 bg-amber-500/10 text-amber-200'
               : 'border-rose-400/35 bg-rose-500/12 text-rose-300'
           }`}
         >
-          {toast.text}
+          <span>{toast.text}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="关闭提示"
+            className="shrink-0 rounded-lg p-1 text-current opacity-75 hover:bg-white/10 hover:opacity-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
@@ -782,7 +850,7 @@ export const Analytics: React.FC<AnalyticsProps> = ({
                   </span>
                   <span className="ml-2 break-all text-[#D8C2AA]/72">{JSON.stringify(a.payload)}</span>
                 </div>
-                <div className="tabular-nums text-[#D8C2AA]/62">{new Date(a.ts).toLocaleTimeString()}</div>
+                <div className="tabular-nums text-[#D8C2AA]/62">{formatBeijingTime(a.ts)}</div>
               </div>
             ))
           )}

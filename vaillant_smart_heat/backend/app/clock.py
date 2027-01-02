@@ -9,13 +9,15 @@ BEIJING_TZ = timezone(timedelta(hours=8))
 
 
 def resolve_local_time(now_utc: datetime) -> datetime:
-    """Convert UTC timestamp to local wall-clock time, defaulting container UTC to Beijing CST."""
+    """Convert UTC timestamp to local wall-clock time, defaulting unset container UTC to Beijing CST."""
     if now_utc.tzinfo is None:
         now_utc = now_utc.replace(tzinfo=timezone.utc)
     local_dt = now_utc.astimezone()
-    tz_env = os.environ.get("TZ", "").strip().upper()
-    if local_dt.utcoffset() == timedelta(0) and tz_env not in ("UTC", "GMT", "ETC/UTC"):
-        return now_utc.astimezone(BEIJING_TZ)
+    tz_env = os.environ.get("TZ", "").strip()
+    if local_dt.utcoffset() == timedelta(0) and not tz_env:
+        tz_name = (local_dt.tzname() or "").strip().upper()
+        if tz_name in ("", "UTC"):
+            return now_utc.astimezone(BEIJING_TZ)
     return local_dt
 
 

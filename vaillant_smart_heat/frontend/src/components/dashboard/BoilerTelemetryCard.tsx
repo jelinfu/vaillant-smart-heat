@@ -329,6 +329,7 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
                 disabled={busy || displayedDhwTemp <= dhwMin}
                 onClick={() => onNudgeDhwTemp(-0.5)}
                 className="glass-button flex h-9 w-9 items-center justify-center rounded-xl text-[#FFF9F0] hover:border-sky-200/45 disabled:opacity-40"
+                aria-label="生活热水降温 0.5 摄氏度"
                 title="生活热水降温 0.5°C"
               >
                 <Minus className="h-3.5 w-3.5" />
@@ -341,6 +342,7 @@ export const BoilerTelemetryCard: React.FC<BoilerTelemetryCardProps> = ({
                 disabled={busy || displayedDhwTemp >= dhwMax}
                 onClick={() => onNudgeDhwTemp(0.5)}
                 className="glass-button flex h-9 w-9 items-center justify-center rounded-xl text-[#FFF9F0] hover:border-sky-200/45 disabled:opacity-40"
+                aria-label="生活热水升温 0.5 摄氏度"
                 title="生活热水升温 0.5°C"
               >
                 <Plus className="h-3.5 w-3.5" />
